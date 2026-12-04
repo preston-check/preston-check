@@ -1,13 +1,7 @@
 {
-  "last_run": "2026-12-04T16:54:33.720097+00:00",
-  "last_successful_fetch": "2026-12-04T16:54:37.346196+00:00",
+  "last_run": "2026-12-04T23:50:37.681907+00:00",
+  "last_successful_fetch": "2026-12-04T23:50:41.215237+00:00",
   "processed_ids": [
-    "github:CVEProject/cve-documents",
-    "github:hacbs-release-tests/collectors-no-cve-b756f6b3",
-    "github:nascimentosantana91/Simulador-viabilidade-CVE",
-    "github:badchars/cve-mcp",
-    "github:TipsyPhiber/CVE_Parakeet_PoC",
-    "github:git010100/new_cves",
     "github:Ch4120N/Ch4120N-CVE-Pulse",
     "github:marianweie/cvedjk",
     "github:muchdogesec/cve2stix",
@@ -5001,7 +4995,13 @@
     "github:lcdie/cve-concentracion",
     "github:lovelisy/CVE-2026-98260-GhostKeyNext",
     "github:sv-vibe/cveta2",
-    "github:J4Day/cvepulse"
+    "github:J4Day/cvepulse",
+    "github:lore-kernel-org-archives/linux-cve-announce.0",
+    "github:valentina-hayajneh/CVE-2011-2523-vsftpd-2.3.4-Backdoor",
+    "github:mprunet/axis1.4-cve-2026-90436-backport",
+    "github:dpustelnik/CVE-Risk-Analyzer",
+    "github:yadavnikhil17102004/CVE-Intel",
+    "github:im0xfay/CVE-2026-126542"
   ],
   "source_id": "github_trending",
   "stats": {
