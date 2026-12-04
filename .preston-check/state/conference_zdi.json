@@ -1,6 +1,6 @@
 {
-  "last_run": "2026-12-03T07:10:04.936241+00:00",
-  "last_successful_fetch": "2026-12-03T07:10:04.938197+00:00",
+  "last_run": "2026-12-04T07:53:06.332037+00:00",
+  "last_successful_fetch": "2026-12-04T07:53:06.334949+00:00",
   "processed_ids": [
     "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-307/",
     "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-306/",
@@ -1061,7 +1061,21 @@
     "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-1163/",
     "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-1162/",
     "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-1161/",
-    "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-1160/"
+    "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-1160/",
+    "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-1181/",
+    "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-1180/",
+    "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-1179/",
+    "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-1178/",
+    "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-1177/",
+    "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-1176/",
+    "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-1175/",
+    "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-1174/",
+    "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-1173/",
+    "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-1172/",
+    "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-1171/",
+    "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-1170/",
+    "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-1169/",
+    "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-1168/"
   ],
   "source_id": "conference_zdi",
   "stats": {
