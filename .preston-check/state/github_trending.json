@@ -1,17 +1,7 @@
 {
-  "last_run": "2026-12-04T07:49:39.635506+00:00",
-  "last_successful_fetch": "2026-12-04T07:49:43.401626+00:00",
+  "last_run": "2026-12-04T16:54:33.720097+00:00",
+  "last_successful_fetch": "2026-12-04T16:54:37.346196+00:00",
   "processed_ids": [
-    "github:sys0xFF/CVE-2025-61155",
-    "github:hacbs-release-tests/collectors-no-cve-26154ee4",
-    "github:oscerd/CVE-2026-40022",
-    "github:imbas007/CVE-2026-48282-POC",
-    "github:K3ysTr0K3R/CVE-2012-2122",
-    "github:hacbs-release-tests/collectors-no-cve-ea1bf491",
-    "github:mornefanfr/cvefia",
-    "github:srknzl/cvesse-action",
-    "github:Dragonliff/IaCVeterinaria",
-    "github:portbuster1337/CVE-2026-52806",
     "github:CVEProject/cve-documents",
     "github:hacbs-release-tests/collectors-no-cve-b756f6b3",
     "github:nascimentosantana91/Simulador-viabilidade-CVE",
@@ -5001,7 +4991,17 @@
     "github:nyanfox87/CVE-2024-30088-IORING",
     "github:gshiva1975/cvebench",
     "github:drinkflower/cve-exploit-service",
-    "github:amarchakitus/cvenv"
+    "github:amarchakitus/cvenv",
+    "github:alpha-bet-404/CVE-2026-133469-Exploit",
+    "github:minisolar/telegram-desktop-rce",
+    "github:ThomasAtlantis/CVE-2026-125742",
+    "github:Christbowel/CVE-2026-127148-POC",
+    "github:Quaerendir/cve-2026-98232-usb2shell-audit",
+    "github:CR7sun10/CVE",
+    "github:lcdie/cve-concentracion",
+    "github:lovelisy/CVE-2026-98260-GhostKeyNext",
+    "github:sv-vibe/cveta2",
+    "github:J4Day/cvepulse"
   ],
   "source_id": "github_trending",
   "stats": {
