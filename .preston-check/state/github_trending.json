@@ -1,12 +1,7 @@
 {
-  "last_run": "2026-12-04T23:50:37.681907+00:00",
-  "last_successful_fetch": "2026-12-04T23:50:41.215237+00:00",
+  "last_run": "2026-12-05T07:31:06.302086+00:00",
+  "last_successful_fetch": "2026-12-05T07:31:09.483190+00:00",
   "processed_ids": [
-    "github:Ch4120N/Ch4120N-CVE-Pulse",
-    "github:marianweie/cvedjk",
-    "github:muchdogesec/cve2stix",
-    "github:Byungju/cve-research-lab",
-    "github:BiiTts/CVE-2026-54350-Budibase-NoSQL-Injection",
     "github:Jenderal92/CVE-2026-48908",
     "github:moazhussien2006-blip/wordpress-cve-factory",
     "github:HORKimhab/CVE-2026-53359",
@@ -5001,7 +4996,12 @@
     "github:mprunet/axis1.4-cve-2026-90436-backport",
     "github:dpustelnik/CVE-Risk-Analyzer",
     "github:yadavnikhil17102004/CVE-Intel",
-    "github:im0xfay/CVE-2026-126542"
+    "github:im0xfay/CVE-2026-126542",
+    "github:5ilver-bullet/cve-2026-114432-lab",
+    "github:NISCHALvemula/CVEgle",
+    "github:ashkash04/cve-research",
+    "github:dciancio/ocp-cve-scanner",
+    "github:liangliangwenxian8-tech/cve-2026-98260-annibale"
   ],
   "source_id": "github_trending",
   "stats": {
