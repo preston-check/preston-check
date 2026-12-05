@@ -1,14 +1,7 @@
 {
-  "last_run": "2026-12-05T07:31:06.302086+00:00",
-  "last_successful_fetch": "2026-12-05T07:31:09.483190+00:00",
+  "last_run": "2026-12-05T17:05:22.673250+00:00",
+  "last_successful_fetch": "2026-12-05T17:05:29.452611+00:00",
   "processed_ids": [
-    "github:Jenderal92/CVE-2026-48908",
-    "github:moazhussien2006-blip/wordpress-cve-factory",
-    "github:HORKimhab/CVE-2026-53359",
-    "github:shurikgo/cve-2026-25262-sm8450-research",
-    "github:lche511/cve",
-    "github:limulu-k/cve_matcher",
-    "github:skyhaven-ltd/app-cvengine-portfolio",
     "github:meishigana/CVE_2",
     "github:2427775883/CvEgZOhQQg",
     "github:0xBlackash/CVE-2026-53359",
@@ -5001,7 +4994,14 @@
     "github:NISCHALvemula/CVEgle",
     "github:ashkash04/cve-research",
     "github:dciancio/ocp-cve-scanner",
-    "github:liangliangwenxian8-tech/cve-2026-98260-annibale"
+    "github:liangliangwenxian8-tech/cve-2026-98260-annibale",
+    "github:2gu2gu/cve-study-kits",
+    "github:AndyVale/CVEAgent",
+    "github:Rahimi0t0/CVE-IN-POCKET",
+    "github:enak223/cvetriage",
+    "github:Truvo-Cyber/cve-kev-statistics-2026",
+    "github:googlesky/CVE-2026-145364",
+    "github:moovingGun/cvehunt"
   ],
   "source_id": "github_trending",
   "stats": {
