@@ -1,15 +1,7 @@
 {
-  "last_run": "2026-12-05T23:11:51.123803+00:00",
-  "last_successful_fetch": "2026-12-05T23:11:54.827190+00:00",
+  "last_run": "2026-12-06T07:19:26.293753+00:00",
+  "last_successful_fetch": "2026-12-06T07:19:29.553321+00:00",
   "processed_ids": [
-    "github:rafaelchriss/RedTeamBrasil-CVE-2025-64459",
-    "github:c-fido/cve-triage-agent",
-    "github:dima17evst/Cveti-site",
-    "github:canaknesil/cve-checker",
-    "github:xorandd/CVE-2025-69212-PoC",
-    "github:szybnev/cve-2026-20896-gitea-poc",
-    "github:A17-ba/CVE-2026-51119",
-    "github:AlexisLafontaine1995/cve",
     "github:chuzhongyun/CVE-2026-53359-Kernel-Fix",
     "github:MEDIA2027/reviewphim_Isgoni9hCVE",
     "github:Ayumu3746221/cve-2024-7254-app-lab",
@@ -5001,7 +4993,15 @@
     "github:vaibhav1466/CVE-2026-142700",
     "github:vaibhav1466/CVE-2026-142699",
     "github:vaibhav1466/CVE-2026-142698",
-    "github:newscve-svg/news-cve-daily"
+    "github:newscve-svg/news-cve-daily",
+    "github:VoxellInc/cve-conflict-benchmark",
+    "github:Cbdlll/cve-2025-analysis",
+    "github:kerlos/cve-monitor",
+    "github:jkancher/cve-triage-agent",
+    "github:specstream/nvd-cve-vulnerabilities-2026-python",
+    "github:Shiho-Patch/cve-2026-99491-kernel-elevate",
+    "github:FatBrother1/CVE-2026-99235-f171",
+    "github:SdebM/tz-08-cvetochnaya-masterskaya-lepestok24"
   ],
   "source_id": "github_trending",
   "stats": {
