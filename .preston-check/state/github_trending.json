@@ -1,14 +1,7 @@
 {
-  "last_run": "2026-12-06T17:00:07.423548+00:00",
-  "last_successful_fetch": "2026-12-06T17:00:10.908329+00:00",
+  "last_run": "2026-12-06T23:16:06.782429+00:00",
+  "last_successful_fetch": "2026-12-06T23:16:10.266956+00:00",
   "processed_ids": [
-    "github:realbloody/cveckq",
-    "github:SecureWithUmer/CVE-2026-PoCs",
-    "github:Jenderal92/CVE-2026-56290",
-    "github:junghyeonkum/CVE-2022-24706",
-    "github:hptcybersecurity/CVE",
-    "github:BekirKayraCigdem/lansweeper-cve-scanner",
-    "github:mondalanshu2006-wq/CVE-UI-CLONE",
     "github:hacbs-release-tests/collectors-no-cve-42c6ccdc",
     "github:eunho87/CVE-2021-42013",
     "github:hacbs-release-tests/collectors-no-cve-017decca",
@@ -5001,7 +4994,14 @@
     "github:googlesky/CVE-2026-145366",
     "github:capivara-research/CVE-2026-120218",
     "github:capivara-research/CVE-2026-122158",
-    "github:capivara-research/CVE-2026-139978"
+    "github:capivara-research/CVE-2026-139978",
+    "github:initconf/CVE-2020-16898-Bad-Neighbor",
+    "github:swolg/cvec-app",
+    "github:Teycir/portkey-gateway-cve",
+    "github:pjdelgadov/CVE-2026-103085-WP-User-Manager",
+    "github:theluckystrike/almalinux-errata-security-cve-mcp",
+    "github:chizarz1337-sys/cve_analisys_UniShop",
+    "github:grisuno/CVE-2022-22077"
   ],
   "source_id": "github_trending",
   "stats": {
