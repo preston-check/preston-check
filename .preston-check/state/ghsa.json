@@ -1,11 +1,7 @@
 {
-  "last_run": "2026-12-07T07:53:38.876019+00:00",
-  "last_successful_fetch": "2026-12-07T07:53:38.876365+00:00",
+  "last_run": "2026-12-07T21:46:18.113593+00:00",
+  "last_successful_fetch": "2026-12-07T21:46:18.114156+00:00",
   "processed_ids": [
-    "GHSA-xxhq-69mf-w8cr",
-    "GHSA-7cqp-7cfv-6c3q",
-    "GHSA-phv5-334h-mxcw",
-    "GHSA-qxvg-h7q2-hcxh",
     "GHSA-j67x-q29f-qcvv",
     "GHSA-rw9q-97r9-8gvh",
     "GHSA-29hf-rm4x-xxph",
@@ -5001,7 +4997,11 @@
     "GHSA-vm84-8c4p-64hx",
     "GHSA-395p-pj7r-jm42",
     "GHSA-w3gc-668g-rf8f",
-    "GHSA-9239-v992-p74f"
+    "GHSA-9239-v992-p74f",
+    "GHSA-grm3-hcqf-hm28",
+    "GHSA-rh46-vc3j-w2w3",
+    "GHSA-5qxq-cgm8-6j7r",
+    "GHSA-343g-5v7x-x325"
   ],
   "source_id": "ghsa",
   "stats": {
