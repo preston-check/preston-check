@@ -1,11 +1,7 @@
 {
-  "last_run": "2026-12-06T23:16:06.782429+00:00",
-  "last_successful_fetch": "2026-12-06T23:16:10.266956+00:00",
+  "last_run": "2026-12-07T07:53:38.931702+00:00",
+  "last_successful_fetch": "2026-12-07T07:53:43.083918+00:00",
   "processed_ids": [
-    "github:hacbs-release-tests/collectors-no-cve-42c6ccdc",
-    "github:eunho87/CVE-2021-42013",
-    "github:hacbs-release-tests/collectors-no-cve-017decca",
-    "github:shane-snyder/ocp-cve-fixes",
     "github:Amine-NAHLI/cve-dataset-generator",
     "github:jmg0929/CVE-2021-40346",
     "github:porterludi/cvespw",
@@ -5001,7 +4997,11 @@
     "github:pjdelgadov/CVE-2026-103085-WP-User-Manager",
     "github:theluckystrike/almalinux-errata-security-cve-mcp",
     "github:chizarz1337-sys/cve_analisys_UniShop",
-    "github:grisuno/CVE-2022-22077"
+    "github:grisuno/CVE-2022-22077",
+    "github:theluckystrike/first-epss-cve-exploit-scoring-mcp",
+    "github:jeongbeannnn/CVE-write",
+    "github:gccodesai/cve-explorer",
+    "github:fax77829yz/CVE-2026-53362_ipv6_frag_escape"
   ],
   "source_id": "github_trending",
   "stats": {
