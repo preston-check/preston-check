@@ -194,6 +194,32 @@ jobs:
             || echo "$BRANCH_URL")
           echo "pr_url=$PR_URL" >> "$GITHUB_OUTPUT"
 
+      # Every cycle regenerates each candidate that is not on master yet, so an
+      # earlier promotion PR that failed to merge is wholly superseded by the one
+      # this run just opened. Left open they pile up: from 2026-11-01, forty-six
+      # (#1014-#1059) accumulated behind a broken quality gate, several carrying
+      # the same check, each with a shadow-deploy window that lapsed while it
+      # waited. Closing them here keeps at most one open, and lets the fresh
+      # attestation and shadow window of this run apply. Branches are kept, so a
+      # closed PR can be reopened. The concurrency group serialises runs, so
+      # nothing closed here belongs to a run still in flight; the PR number list
+      # comes from gh's own JSON, never from a branch name or title.
+      - name: Close superseded promotion PRs
+        if: env.PRESTON_AUTOMERGE_ENABLED == 'true' && steps.open_pr.outputs.pr_url != ''
+        run: |
+          set -euo pipefail
+          OWN="threat-intel/automerge-${RUN_ID}"
+          closed=0
+          while read -r number branch; do
+            [ -n "$number" ] || continue
+            [ "$branch" = "$OWN" ] && continue
+            if gh pr close "$number" --comment "Superseded: each orchestrate cycle regenerates the candidates not yet on master, so this PR is replaced by the one run ${RUN_ID} opened. Branch kept; reopen if needed." >/dev/null; then
+              closed=$((closed + 1))
+            fi
+          done < <(gh pr list --state open --limit 200 --json number,headRefName,author \
+            --jq '.[] | select(.headRefName | startswith("threat-intel/automerge-")) | select(.author.login == "app/github-actions" or .author.login == "github-actions") | "\(.number) \(.headRefName)"')
+          echo "closed ${closed} superseded promotion PR(s)"
+
       # Workflow runs on a PR opened by github-actions[bot] are created in the
       # `action_required` state and never start on their own. The wait step
       # below therefore polled for a verdict that could never arrive, and

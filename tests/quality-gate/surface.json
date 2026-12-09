@@ -496,6 +496,10 @@
     {
       "id": "inv.browser-runner-pinned",
       "why": "ubuntu-latest rolled to 26.04, where Playwright 1.56 cannot install chromium. The gate died in ~13s on every run and, because it blocks all seven deploy workflows and every promotion PR, froze releases, the website and the check catalogue for 52 days. A browser installer on a floating runner label is that outage waiting for the next image rollover."
+    },
+    {
+      "id": "inv.orchestrate-sweeps-superseded-prs",
+      "why": "Every orchestrate cycle regenerates the candidates not yet on master, so an unmerged promotion PR is superseded by the next. Nothing closed them: behind a broken gate 46 PRs (#1014-#1059) piled up over five weeks, many carrying the same check, with shadow-deploy windows lapsing while they waited. The sweep must exist, run after the new PR opens, and run before the checks wait that fails the run."
     }
   ],
   "artefacts": [
