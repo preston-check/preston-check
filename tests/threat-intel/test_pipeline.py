@@ -1246,6 +1246,60 @@ class NotifyPromotionTests(unittest.TestCase):
         self.assertEqual(meta.get("severity"), "high")
         self.assertEqual(meta.get("cwe"), "CWE-502")
 
+    def _send_against_fake_ses(self, status: int, body: bytes) -> tuple[bool, str]:
+        """Call the real send_email against a local server that answers like SES."""
+        import http.server
+        import threading
+
+        import notify_promotion  # type: ignore[import-not-found]
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802 — http.server API
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            endpoint = f"http://127.0.0.1:{server.server_address[1]}/"
+            env = {"SES_AWS_ACCESS_KEY_ID": "AKIDTEST", "SES_AWS_SECRET_ACCESS_KEY": "secret"}
+            with patch.object(notify_promotion, "SES_ENDPOINT", endpoint), \
+                    patch.dict(os.environ, env):
+                return notify_promotion.send_email("ops@example.com", "subject", "body")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_send_email_names_the_aws_error_behind_an_http_failure(self) -> None:
+        """A bare 'HTTP Error 403: Forbidden' hid why the watchdog's alert mail failed
+        (dead key vs bad signature vs denied policy). The AWS code must be reported."""
+        xml = (
+            b'<ErrorResponse xmlns="http://ses.amazonaws.com/doc/2010-12-01/">'
+            b"<Error><Type>Sender</Type><Code>InvalidClientTokenId</Code>"
+            b"<Message>The security token included in the request is invalid.</Message>"
+            b"</Error><RequestId>abc</RequestId></ErrorResponse>"
+        )
+        ok, msg = self._send_against_fake_ses(403, xml)
+        self.assertFalse(ok)
+        self.assertIn("HTTP Error 403", msg)
+        self.assertIn("InvalidClientTokenId", msg)
+        self.assertIn("security token included in the request is invalid", msg)
+
+    def test_send_email_never_echoes_an_unrecognised_response_body(self) -> None:
+        """Only the AWS Code/Message fields may reach the report; a raw body must not."""
+        ok, msg = self._send_against_fake_ses(403, b"<html>internal-detail-do-not-leak</html>")
+        self.assertFalse(ok)
+        self.assertIn("HTTP Error 403", msg)
+        self.assertIn("no AWS error code in response", msg)
+        self.assertNotIn("internal-detail-do-not-leak", msg)
+
 
 class RunnerIntegrationTests(unittest.TestCase):
     _FIXTURE = ROOT / "checks" / "community" / "proposed" / "700-cve-2026-9999-strict.sh"
