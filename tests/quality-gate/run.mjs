@@ -36,6 +36,7 @@ const wants = (name) => !only || only.split(',').includes(name);
 
 const STRIPE_MOCK_PORT = 8899;
 const SES_MOCK_PORT = 8898;
+const SES_DOWN_MOCK_PORT = 8897;
 
 /** Every id the inventory says must be covered. */
 function expectedIds() {
@@ -57,6 +58,19 @@ async function main() {
   const started = [];
   let stripeMock = null;
   let sesMock = null;
+  let sesDownMock = null;
+
+  // The `finally` below never runs when the process dies on an uncaught error
+  // or an unhandled rejection, which leaves wrangler/workerd listening. Stop
+  // what this run started before exiting; Worker.start refuses occupied ports
+  // as the second line of defence.
+  const crash = (e) => {
+    console.error(e);
+    for (const w of started) w.stop();
+    process.exit(2);
+  };
+  process.on('uncaughtException', crash);
+  process.on('unhandledRejection', crash);
 
   try {
     // ---------- Workers ----------
@@ -170,6 +184,25 @@ async function main() {
       started.push(bw);
 
       await run(results, ROOT, SURFACE.frontend_apps, aw, bw.base);
+
+      // Same page, but the e-mail provider rejects every send (the dead-key
+      // failure of 2026-12-01). Needs its own Worker: ALLOW_ORIGIN must be this
+      // scenario's page origin, and the provider mock must be the failing one.
+      const { FLOW_DOWN_PAGE_ORIGIN, runSendFailure } = await import('./suites/flow.mjs');
+      sesDownMock = await startSesMock(SES_DOWN_MOCK_PORT, { status: 403 });
+      const downSpec = { ...SURFACE.workers.auth, port: SURFACE.workers.auth.port + 70 };
+      const dw = new Worker(ROOT, downSpec, 'auth-flow-ses-down');
+      dw.seed();
+      await dw.start({
+        SESSION_SECRET: 'qg-flow-secret',
+        ALLOW_ORIGIN: FLOW_DOWN_PAGE_ORIGIN,
+        SES_API_BASE: sesDownMock.base,
+        SES_AWS_ACCESS_KEY_ID: SES_KEY_ID,
+        SES_AWS_SECRET_ACCESS_KEY: SES_SECRET,
+        SES_AWS_REGION: SES_REGION,
+      });
+      started.push(dw);
+      await runSendFailure(results, ROOT, SURFACE.frontend_apps, dw, bw.base);
     }
 
     // ---------- The shipped CLI artefact ----------
@@ -202,6 +235,7 @@ async function main() {
     for (const w of started) w.stop();
     if (stripeMock) await stripeMock.close();
     if (sesMock) await sesMock.close();
+    if (sesDownMock) await sesDownMock.close();
   }
 
   // ---------- Coverage reconciliation ----------

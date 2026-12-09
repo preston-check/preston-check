@@ -22,6 +22,11 @@ import { info } from '../lib/harness.mjs';
 
 export const FLOW_PAGE_PORT = 8860;
 export const FLOW_PAGE_ORIGIN = `http://127.0.0.1:${FLOW_PAGE_PORT}`;
+// A second page origin for the send-failure scenario: its Worker must list
+// this origin in ALLOW_ORIGIN, and the primary Worker deliberately lists only
+// FLOW_PAGE_ORIGIN.
+export const FLOW_DOWN_PAGE_PORT = 8870;
+export const FLOW_DOWN_PAGE_ORIGIN = `http://127.0.0.1:${FLOW_DOWN_PAGE_PORT}`;
 
 const MIME = {
   '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
@@ -153,5 +158,85 @@ export async function run(r, root, apps, authWorker, billingBase) {
     await srv.close();
     rmSync(staged.dir, { recursive: true, force: true });
     info('flow: browser and page server closed');
+  }
+}
+
+/**
+ * The same page against a Worker whose e-mail provider rejects every send.
+ *
+ * On 2026-12-01 the production SES key died. The Worker still answered HTTP 200
+ * with {sent:false, via:'ses-error'}, and the page — which treated any 200 as
+ * success — told customers "Code sent … check your inbox" and moved to the code
+ * step, so nobody could sign in and nobody knew why. The happy-path journey
+ * above runs with no provider configured, so it could not see this.
+ */
+export async function runSendFailure(r, root, apps, downWorker, billingBase) {
+  r.suite('Customer sign-in when the e-mail provider rejects the send');
+
+  let chromium;
+  try { chromium = (await import('playwright')).chromium; }
+  catch {
+    r.unreachable('flow.signin-send-failure', 'a failed send is reported honestly',
+      'playwright is not installed');
+    return;
+  }
+
+  const staged = await stageCustomer(root, apps.customer, downWorker.base, billingBase);
+  const srv = await serve(staged.dir, FLOW_DOWN_PAGE_PORT);
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const email = `flow-down-${Date.now()}@preston-check.com`;
+
+  try {
+    await page.goto(`${srv.base}/index.html`, { waitUntil: 'domcontentloaded', timeout: 20000 });
+    await page.waitForTimeout(500);
+    await page.fill('#login-email', email);
+
+    // The handler is attached at creation so a timeout can never surface as an
+    // unhandled rejection while the submit below is still in flight.
+    const responded = page
+      .waitForResponse(res => res.url().endsWith('/request-code') && res.request().method() === 'POST',
+        { timeout: 15000 })
+      .then(res => res.json())
+      .catch(() => null);
+    await page.evaluate(() => document.getElementById('login-email-form').requestSubmit());
+    const workerAnswer = await responded;
+    await page.waitForTimeout(800);
+
+    // Prove the scenario really hit the failure path — otherwise every
+    // assertion below would pass against a Worker that simply sent the mail.
+    r.truthy('flow.signin-send-failure',
+      'the Worker reported the send as failed (HTTP 200 with sent:false)',
+      workerAnswer && workerAnswer.sent === false && workerAnswer.via === 'ses-error',
+      `Worker answered ${JSON.stringify(workerAnswer)}`);
+
+    const ui = await page.evaluate(() => {
+      const shown = (id) => {
+        const el = document.getElementById(id);
+        return Boolean(el) && getComputedStyle(el).display !== 'none';
+      };
+      return {
+        codeStep: shown('login-code-form'),
+        emailStep: shown('login-email-form'),
+        status: (document.getElementById('login-status') || {}).textContent || '',
+      };
+    });
+
+    r.truthy('flow.signin-send-failure', 'the page does not claim a code was sent',
+      !/code sent/i.test(ui.status), `status said: ${ui.status}`);
+    r.truthy('flow.signin-send-failure', 'the page does not advance to the code step',
+      ui.codeStep === false, 'the code form is showing although no code was delivered');
+    r.truthy('flow.signin-send-failure', 'the e-mail form stays so the customer can retry',
+      ui.emailStep === true, 'the e-mail form was hidden');
+    r.truthy('flow.signin-send-failure', 'the page says it could not send and names a way forward',
+      /couldn't send/i.test(ui.status) && ui.status.includes('support@preston-check.com'),
+      `status said: ${ui.status}`);
+  } finally {
+    await context.close();
+    await browser.close();
+    await srv.close();
+    rmSync(staged.dir, { recursive: true, force: true });
+    info('flow: send-failure browser and page server closed');
   }
 }

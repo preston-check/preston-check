@@ -51,7 +51,14 @@ function expectedAuthorization({ body, amzDate, dateStamp }) {
          `SignedHeaders=${signedHeaders}, Signature=${signature}`;
 }
 
-export function startSesMock(port) {
+/**
+ * `opts.status` makes the mock answer every send with that HTTP status and an
+ * SES-shaped error body instead of accepting it. 403 reproduces the
+ * 2026-12-01 production failure (a dead access key), which the happy-path
+ * mock can never exercise.
+ */
+export function startSesMock(port, opts = {}) {
+  const status = opts.status || 200;
   const received = [];
   const server = createServer((req, res) => {
     let body = '';
@@ -72,8 +79,10 @@ export function startSesMock(port) {
         record.signatureValid = record.expected === record.authorization;
       }
       received.push(record);
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ MessageId: 'qg-message-id-0001' }));
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(status === 200
+        ? { MessageId: 'qg-message-id-0001' }
+        : { message: 'The security token included in the request is invalid.' }));
     });
   });
 

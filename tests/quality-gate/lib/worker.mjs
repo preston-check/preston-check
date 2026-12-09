@@ -61,6 +61,16 @@ export class Worker {
 
   /** Start wrangler dev. `vars` become env.* inside the Worker. */
   async start(vars = {}) {
+    // Refuse a port that already answers. Otherwise the readiness probe below
+    // succeeds against a stale server (the orphan of an earlier crashed run)
+    // while this run reads its own fresh persist dir, so the gate reports on
+    // the wrong server: a code written by the orphan reads back as null here.
+    if (await this.alive()) {
+      throw new Error(
+        `${this.name}: port ${this.port} already answers HTTP — a stale wrangler/workerd ` +
+        'from an earlier crashed run? Stop it and re-run; the gate will not test a server it did not start.');
+    }
+
     const args = [
       ...WRANGLER, 'dev',
       '--local',
