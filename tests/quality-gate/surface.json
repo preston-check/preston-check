@@ -508,6 +508,10 @@
       "why": "the customer funnel end to end in a browser against real Workers; render tests alone cannot prove sign-in works"
     },
     {
+      "id": "flow.signin-send-failure",
+      "why": "when the e-mail provider rejects the send the Worker still answers HTTP 200 with sent:false. On 2026-12-01 a dead SES key made every sign-in fail this way while the page said 'Code sent, check your inbox' and advanced to the code step. The happy-path journey runs with no provider configured and cannot see it."
+    },
+    {
       "id": "cli.help",
       "why": "the CLI must start and advertise its interface"
     },

@@ -145,6 +145,15 @@
       status.textContent = 'Sending sign-in code...';
       try {
         const res = await requestCode(email);
+        // The Worker answers 200 even when the e-mail provider rejects the
+        // send ({sent:false, via:'ses-error'}), so a 200 alone does not mean a
+        // code is on its way. 'manual' means no provider is configured and is
+        // handled below as before.
+        if (res.sent === false && res.via !== 'manual') {
+          status.textContent = "We couldn't send your sign-in code right now. " +
+            'Please try again in a few minutes, or e-mail support@preston-check.com and we will help you sign in.';
+          return;
+        }
         emailForm.style.display = 'none';
         codeForm.style.display = 'block';
         codeInput.focus();
