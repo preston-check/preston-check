@@ -280,4 +280,45 @@ print(json.dumps({
   r.record('inv.bottle-tags-match-matrix',
     'the bottle platforms release.yml builds are exactly the ones it verifies were published',
     bottleProblems.length === 0, bottleProblems.join(' | ') || null);
+
+  // --- 7. A job that installs a browser must not run on a floating runner ---
+  // Playwright ships a fixed list of supported distros per release. When
+  // `ubuntu-latest` rolled to 26.04 the install step began failing in ~13s on
+  // every run; the gate blocks every deploy workflow and every promotion PR, so
+  // the whole pipeline (releases, the site, the check catalogue) froze for 52
+  // days while each individual job looked like an ordinary red run. A floating
+  // label combined with a browser installer is that failure waiting for the
+  // next image rollover, so the combination itself is what fails here.
+  const browserProblems = [];
+  try {
+    const out = execFileSync('python3', ['-c', `
+import yaml, json, glob, os
+res = []
+for p in sorted(glob.glob('.github/workflows/*.yml')):
+    d = yaml.safe_load(open(p)) or {}
+    for name, j in (d.get('jobs') or {}).items():
+        runs_on = j.get('runs-on')
+        installs = any(
+            'playwright install' in (s.get('run') or '')
+            for s in (j.get('steps') or [])
+        )
+        if installs:
+            res.append({'file': os.path.basename(p), 'job': name, 'runs_on': str(runs_on)})
+print(json.dumps(res))
+`], { cwd: root, stdio: 'pipe' }).toString();
+    const jobs = JSON.parse(out);
+    if (jobs.length === 0) {
+      browserProblems.push('no workflow job installs a browser — the front-end checks cannot run in CI');
+    }
+    for (const j of jobs) {
+      if (/latest/i.test(j.runs_on) || /\\$\\{\\{/.test(j.runs_on)) {
+        browserProblems.push(`${j.file} job '${j.job}' installs a browser on floating runner '${j.runs_on}'`);
+      }
+    }
+  } catch (e) {
+    browserProblems.push(`could not scan workflows: ${e.message.split('\n')[0]}`);
+  }
+  r.record('inv.browser-runner-pinned',
+    'every CI job that installs a browser runs on a pinned runner image',
+    browserProblems.length === 0, browserProblems.join(' | ') || null);
 }
