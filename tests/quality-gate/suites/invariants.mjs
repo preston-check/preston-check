@@ -311,7 +311,7 @@ print(json.dumps(res))
       browserProblems.push('no workflow job installs a browser — the front-end checks cannot run in CI');
     }
     for (const j of jobs) {
-      if (/latest/i.test(j.runs_on) || /\\$\\{\\{/.test(j.runs_on)) {
+      if (/latest/i.test(j.runs_on) || /\$\{\{/.test(j.runs_on)) {
         browserProblems.push(`${j.file} job '${j.job}' installs a browser on floating runner '${j.runs_on}'`);
       }
     }
@@ -321,4 +321,56 @@ print(json.dumps(res))
   r.record('inv.browser-runner-pinned',
     'every CI job that installs a browser runs on a pinned runner image',
     browserProblems.length === 0, browserProblems.join(' | ') || null);
+
+  // --- 8. A promotion PR that fails to merge must not outlive the next cycle ---
+  // Each orchestrate cycle regenerates every candidate that is not on master, so
+  // an earlier unmerged promotion PR is wholly superseded. Nothing closed them:
+  // when the quality gate broke, 46 PRs (#1014-#1059) accumulated over five
+  // weeks, many carrying the same check, with shadow-deploy windows lapsing
+  // while they waited. The sweep must exist, must really close PRs, and must
+  // run after this cycle's PR is opened (so a cycle that promotes nothing
+  // closes nothing) but before the checks wait (which fails the run when the
+  // new PR is red, and would otherwise skip the sweep exactly when it matters).
+  const sweepProblems = [];
+  try {
+    const out = execFileSync('python3', ['-c', `
+import yaml, json
+d = yaml.safe_load(open('.github/workflows/threat-intel-orchestrate.yml')) or {}
+steps = ((d.get('jobs') or {}).get('orchestrate') or {}).get('steps') or []
+print(json.dumps([
+    {'name': s.get('name') or '', 'run': s.get('run') or '', 'if': str(s.get('if') or '')}
+    for s in steps
+]))
+`], { cwd: root, stdio: 'pipe' }).toString();
+    const steps = JSON.parse(out);
+    const at = (name) => steps.findIndex(s => s.name === name);
+    const openAt = at('Open promotion PR');
+    const sweepAt = at('Close superseded promotion PRs');
+    const waitAt = at('Wait for promotion PR checks');
+    if (openAt === -1 || waitAt === -1) {
+      sweepProblems.push('orchestrate no longer has the open-PR or wait-for-checks step this guard is anchored to');
+    }
+    if (sweepAt === -1) {
+      sweepProblems.push('no step closes superseded promotion PRs — failed PRs accumulate');
+    } else {
+      const s = steps[sweepAt];
+      if (openAt !== -1 && sweepAt < openAt) {
+        sweepProblems.push('sweep runs before the new PR is opened — it would close PRs in a cycle that promotes nothing');
+      }
+      if (waitAt !== -1 && sweepAt > waitAt) {
+        sweepProblems.push('sweep runs after the checks wait — a red PR fails the run before the sweep happens');
+      }
+      if (!s.run.includes('gh pr close') || !s.run.includes('threat-intel/automerge-')) {
+        sweepProblems.push('sweep step does not close threat-intel/automerge-* PRs');
+      }
+      if (!s.if.includes('open_pr.outputs.pr_url')) {
+        sweepProblems.push('sweep is not conditional on this cycle having opened a PR');
+      }
+    }
+  } catch (e) {
+    sweepProblems.push(`could not parse threat-intel-orchestrate.yml: ${e.message.split('\n')[0]}`);
+  }
+  r.record('inv.orchestrate-sweeps-superseded-prs',
+    'the orchestrate cycle closes promotion PRs superseded by its own',
+    sweepProblems.length === 0, sweepProblems.join(' | ') || null);
 }
