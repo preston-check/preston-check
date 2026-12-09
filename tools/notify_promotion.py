@@ -27,7 +27,9 @@ import hmac
 import html as _html
 import json
 import os
+import re
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -131,8 +133,32 @@ def send_email(
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return True, f"sent (status {resp.status})"
+    except urllib.error.HTTPError as exc:
+        return False, f"SES error: {exc} — {_ses_error_detail(exc)}"
     except Exception as exc:
         return False, f"SES error: {exc}"
+
+
+def _ses_error_detail(exc: urllib.error.HTTPError) -> str:
+    """Name the AWS error behind an HTTP failure.
+
+    urllib reports a rejected call as just "HTTP Error 403: Forbidden", which
+    hides the one thing an operator needs: whether the key is dead
+    (InvalidClientTokenId), the signature is wrong (SignatureDoesNotMatch) or
+    the policy forbids the send (AccessDenied). Only the Code and Message
+    fields are returned, truncated — never the raw body.
+    """
+    try:
+        raw = exc.read(4096).decode("utf-8", "replace")
+    except Exception:
+        return "response body unreadable"
+    finally:
+        exc.close()
+    code = re.search(r"<Code>([^<]{1,80})</Code>", raw)
+    message = re.search(r"<Message>([^<]{1,300})</Message>", raw)
+    if not (code or message):
+        return "no AWS error code in response"
+    return f"{code.group(1) if code else 'unknown code'}: {message.group(1) if message else 'no message'}"
 
 
 def _read_check_meta(check_id: str) -> dict[str, str]:
