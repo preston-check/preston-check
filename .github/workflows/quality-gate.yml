@@ -31,7 +31,12 @@ permissions:
 
 jobs:
   quality-gate:
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest: the label rolled to 26.04 and Playwright 1.56
+    # cannot install chromium there ("does not support chromium on
+    # ubuntu26.04-x64"), so the gate died in ~13s on every run and blocked all
+    # seven deploy workflows plus every promotion PR (2026-10-18 -> 2026-12-09).
+    # inv.browser-runner-pinned fails if a browser install lands on a floating label.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5

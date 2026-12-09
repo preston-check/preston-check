@@ -492,6 +492,10 @@
     {
       "id": "inv.bottle-tags-match-matrix",
       "why": "The platforms the bottle matrix builds and the set update-tap verifies were published are two lists that must agree. When they drifted a platform vanished from users' installs with every job green: the Intel bottle was missing for 15 releases, and v1.8.468 published three of four platforms without a single red step."
+    },
+    {
+      "id": "inv.browser-runner-pinned",
+      "why": "ubuntu-latest rolled to 26.04, where Playwright 1.56 cannot install chromium. The gate died in ~13s on every run and, because it blocks all seven deploy workflows and every promotion PR, froze releases, the website and the check catalogue for 52 days. A browser installer on a floating runner label is that outage waiting for the next image rollover."
     }
   ],
   "artefacts": [

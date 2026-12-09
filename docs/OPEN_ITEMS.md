@@ -21,6 +21,13 @@ the exact condition that would unblock them.
 | 12 | 2026-09-14 | (found while fixing #10) `docs/_rendered/` is committed but never rebuilt in CI, so it silently drifts from `docs/`. `operator-runbook`, `architecture`, `language-coverage` and `index` were already stale before this session. | OPEN — the rendered manuals are what customers receive; nothing currently detects the drift. |
 | 13 | 2026-09-16 | Watchdog alert: Release #494–#498 failing (2026-09-15 → 2026-09-16). Diagnose from run logs, fix, verify. | DONE 2026-09-16 — master `9645f6fd`. Release #499 (run 35096795374) green: 3/3 bottle legs, `update-tap` success logging `Updated formula: 3 bottle(s) — arm64_tahoe, arm64_sequoia, x86_64_linux`. The published tap formula for v1.8.469 carries exactly those three, and the downloaded `arm64_tahoe` bottle hashes to `dfdc79a5…`, matching the formula. Detail below. |
 
+| 14 | 2026-12-09 | "Review the project, make sure the live updates are working well." — audit the live pipeline (ingesters, orchestrate/promotion, watchdog, site count reconciler, releases, tap) from run logs and stored artifacts, fix whatever is not working. | IN PROGRESS |
+| 15 | 2026-12-09 | "Add post-quantum checks (comprehensive)." — new check category covering PQC readiness/migration: quantum-vulnerable public-key crypto, weak/short symmetric+hash parameters, hybrid KEM/signature adoption, PQC library use, TLS/SSH/JWT/cert configuration, crypto-agility, across the languages/frameworks the scanner already covers. | OPEN |
+| 16 | 2026-12-09 | "Update the selling sheet." — `SELLING_SHEET.html`, `Preston-Check_Selling_Sheet.docx/.pdf` reflect the new check count and the post-quantum capability. | OPEN |
+| 17 | 2026-12-09 | "Update the website." — `web/` landing page and related pages reflect the new check count and the post-quantum capability. | OPEN |
+
+| 18 | 2026-12-09 | Question (arrived mid-task): "where is production running and where is the website running?" — answer from the deploy workflows / wrangler configs / DNS, not from memory. | IN PROGRESS |
+
 ## Item 10 — the three defects behind Releases #486–#490
 
 Homebrew 6.0 will not load a formula from a non-official tap until that tap is
