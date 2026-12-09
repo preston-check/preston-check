@@ -521,3 +521,89 @@ and every tag listed as missing; that path also now strips a stale block rather
 than leaving a previous release's SHAs attached to this release's URL. The three
 invariant provocations described above were each observed failing, and the gate
 passes with them reverted.
+
+## Addendum 2026-12-09 — fifty-two days of a frozen pipeline, and why nobody was told
+
+A review on 2026-12-09 found the live pipeline frozen since 2026-10-18 (last release
+v1.8.562, last promotion merged that day), an eight-day sign-in outage, a dead alarm,
+and an install host that had never worked. They share one shape: **each failure was
+invisible to the thing that should have reported it.** The mechanisms below exist to
+make the next one loud.
+
+**The quality gate stopped running (2026-10-18 → 2026-12-09).** `ubuntu-latest` rolled
+to 26.04, where Playwright 1.56 refuses to install chromium, so the gate died in about
+13 seconds on every run. The gate blocks all seven deploy workflows and every promotion
+PR, so releases, the site and the check catalogue froze while each individual run looked
+like an ordinary red. Fixed by pinning `ubuntu-24.04`. `inv.browser-runner-pinned` fails
+the gate if any job that runs `playwright install` uses a floating `*-latest` label or an
+expression-valued `runs-on`; each shape was provoked and observed failing. (The first
+version of that guard tested for expressions with a regex that could never match; it was
+caught and fixed in the next change, with the dead regex demonstrated and the fixed one
+proven against `runs-on: ${{ matrix.os }}`.)
+
+**46 promotion PRs piled up (#1014–#1059).** Each orchestrate cycle regenerates every
+candidate that is not on master, so a promotion PR that fails to merge is wholly
+superseded by the next — the same check appeared in several of the 46, and the
+shadow-deploy windows had lapsed while they waited, so hand-merging them would have
+shipped auto-generated checks with no shadow observation. A new step, "Close superseded
+promotion PRs", runs after the cycle's own PR opens (so a cycle that promotes nothing
+closes nothing) and before the checks wait. Branches are kept so a PR can be reopened.
+`inv.orchestrate-sweeps-superseded-prs` fails the gate if the step is removed, reordered
+or made unconditional. Observed live on a dispatched cycle: `closed 47 superseded
+promotion PR(s)`, the cycle's own PR passed every check including the gate, auto-merged,
+and `auto-tag` cut v1.8.563, the first tag in 52 days.
+
+**The watchdog's alarm was mute (2026-12-01 →).** Its only channel is SES, and the IAM
+key behind it died (`InvalidClientTokenId`; last mail sent 2026-11-30 08:38Z, first
+rejection 2026-12-01 02:30Z). The error had also been hidden: `send_email` reported a
+bare "HTTP Error 403: Forbidden". It now reports the AWS code and message (never the raw
+body), covered by tests that fail on the old code. When the e-mail does not get through,
+the watchdog now mirrors its report into one GitHub issue labelled `watchdog-alert`,
+which notifies through GitHub rather than SES, and closes it when either the problems or
+the mail failure clear. No workflow triggers on issues, so it cannot echo (compare the
+2026-07-29 addendum).
+
+**Sign-in was dead and said it worked.** The same key powers the auth Worker. On an SES
+rejection the Worker answers HTTP 200 with `{"sent":false,"via":"ses-error"}`, and the
+page, which treated any 200 as success, told customers "Code sent … check your inbox".
+It now stays on the e-mail form, says it could not send and names support. The gate's
+sign-in journey ran with no provider configured and could not see this; a second browser
+scenario, `flow.signin-send-failure`, runs the page against a Worker whose provider
+returns 403. With the fix reverted exactly the four UI assertions fail.
+
+**The install host never worked.** `get.preston-check.com` is a CNAME to GitHub Pages,
+which answers an unknown host with a `*.github.io` certificate, so every
+`curl https://get.preston-check.com/install.sh` — the README one-liner and the GitHub
+Action's install step — failed TLS. `workers/get` was written in May to serve that host
+properly, and no workflow ever deployed it. `get-deploy.yml` now does, gated like the
+others, and verifies after deploying that the host serves a shell script over valid TLS.
+`inv.every-worker-has-a-deploy-workflow` fails the gate for any Worker under `workers/`
+that no gated workflow deploys. The Action's install step now fetches the release asset
+directly, the same bytes the Worker proxies, so it no longer depends on the custom domain.
+Attaching the custom domain requires deleting the stale `get` CNAME in Cloudflare DNS;
+wrangler refuses while it exists, which turns the deploy red rather than quietly leaving
+the old record. That one step is the owner's (the repo's Cloudflare token is scoped to
+Workers, Pages, KV, D1 and R2, not DNS).
+
+**Nothing watched the public endpoints.** The watchdog now probes the marketing site,
+the install host, the customer and admin portals, and the sign-in e-mail path from
+outside with certificate verification on. The sign-in probe addresses SES's mailbox
+simulator, which exercises the real send path without delivering anything, and is skipped
+under `--dry-run` because it writes a short-lived code. Any failure becomes a NEEDS
+ATTENTION line, and so, via the issue channel, reaches a human even when SES is down.
+
+**The gate's harness could lie after a crash.** A crashed run left wrangler and workerd
+listening; the next run's readiness probe then answered from the stale server while the
+suite read its own fresh state ("KV held null"). `Worker.start` now refuses a port that
+already answers, and `run.mjs` stops what it started on an uncaught error or unhandled
+rejection.
+
+## Verification record (2026-12-09)
+
+Gate on `ubuntu-24.04`: run 48431627601, browser-install step success, 179 passed, 0
+failed, 78 surfaces. Orchestrate run 48433643017: sweep closed 47 PRs, approval step
+approved 4 runs, PR #1064 passed all five checks and merged, tag v1.8.563 cut. Watchdog
+run 48433176893 reported `InvalidClientTokenId` for the first time. Live probe of the
+auth Worker with the simulator address returned `{"sent":false,"via":"ses-error"}` before
+the key is rotated. Twelve new unit tests (endpoint probes, issue channel) fail on the
+old code and pass on the new.

@@ -20,8 +20,13 @@ Duties, in order:
   4. Auto-heal (site accuracy): reconcile the landing-page check count via
      tools/update_landing_stats.py; commit and dispatch pages.yml (pushes
      made with the Actions token do not fire on:push workflows).
-  5. Alert: e-mail a report through the promotion SES path when anything
-     was healed or needs a human. Quiet windows send nothing.
+  5. Probe the public endpoints users touch (site, install host, customer
+     and admin portals, the sign-in e-mail path) from outside, with
+     certificate verification on. Run outcomes cannot see these.
+  6. Alert: e-mail a report through the promotion SES path when anything
+     was healed or needs a human. Quiet windows send nothing. When the
+     e-mail does not get through, mirror the report into one GitHub issue
+     (label watchdog-alert), which notifies through GitHub rather than SES.
 
 Stdlib only. Credentials: GITHUB_TOKEN (API), PRESTON_NOTIFY_EMAIL +
 SES_AWS_* (alerts, optional — skipped silently when unset, same contract
@@ -229,6 +234,120 @@ def reconcile_landing(dry_run: bool, healed: list[str], escalations: list[str]) 
         escalations.append(f"pages.yml {msg} after landing commit — site may lag until next human push")
 
 
+def _probe(url: str, method: str = "GET", body: bytes | None = None,
+           headers: dict | None = None) -> tuple[int, bytes]:
+    """One request, certificate verification on — the way a user's curl sees it.
+    Connection, DNS and TLS failures propagate: for a user they all mean the
+    same thing, that the endpoint cannot be reached."""
+    req = urllib.request.Request(
+        url, data=body, method=method,
+        headers={"User-Agent": "preston-check-watchdog", **(headers or {})},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return resp.status, resp.read(65536)
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read(65536)
+
+
+def _expect_200(status: int, body: bytes) -> str | None:
+    return None if status == 200 else f"HTTP {status}"
+
+
+def _expect_reachable(status: int, body: bytes) -> str | None:
+    # Fronted by an access gate: a redirect or 401/403 is the healthy answer.
+    return None if status < 500 else f"HTTP {status}"
+
+
+def _expect_installer(status: int, body: bytes) -> str | None:
+    if status != 200:
+        return f"HTTP {status}"
+    return None if body.startswith(b"#!") else "the response is not a shell script"
+
+
+def _expect_signin_sent(status: int, body: bytes) -> str | None:
+    if status != 200:
+        return f"HTTP {status}"
+    try:
+        sent = json.loads(body).get("sent")
+    except (ValueError, AttributeError):
+        return "the response is not the expected JSON"
+    return None if sent is True else "the Worker could not send the sign-in e-mail (sent is not true)"
+
+
+# What a customer or a CI job touches. Run outcomes cannot see these: the
+# install host served the wrong certificate for months and sign-in sent no
+# mail for eight days while every workflow stayed green. The sign-in probe
+# addresses SES's mailbox simulator, which exercises the real send path without
+# delivering anything; it writes a short-lived code, so --dry-run skips it.
+SIGNIN_URL = "https://preston-check-auth.preston-check-edge.workers.dev/request-code"
+ENDPOINTS = [
+    # (label, url, request kwargs, validator, mutating)
+    ("marketing site", "https://preston-check.com/", {}, _expect_200, False),
+    ("install host", "https://get.preston-check.com/install.sh", {}, _expect_installer, False),
+    ("customer portal", "https://app.preston-check.com/", {}, _expect_200, False),
+    ("admin portal", "https://admin.preston-check.com/", {}, _expect_reachable, False),
+    ("sign-in e-mail", SIGNIN_URL, {
+        "method": "POST",
+        "body": b'{"email":"success@simulator.amazonses.com"}',
+        "headers": {"Content-Type": "application/json", "Origin": "https://app.preston-check.com"},
+    }, _expect_signin_sent, True),
+]
+
+
+def check_public_endpoints(escalations: list[str], include_mutating: bool = True,
+                           probe=_probe) -> None:
+    for label, url, request, validate, mutating in ENDPOINTS:
+        if mutating and not include_mutating:
+            continue
+        try:
+            status, body = probe(url, **request)
+        except Exception as exc:  # noqa: BLE001 — every failure mode means "unreachable"
+            escalations.append(f"{label} unreachable — {url}: {type(exc).__name__}: {str(exc)[:160]}")
+            continue
+        problem = validate(status, body)
+        if problem:
+            escalations.append(f"{label} unhealthy — {url}: {problem}")
+
+
+ALERT_LABEL = "watchdog-alert"
+ALERT_TITLE = "Pipeline watchdog: needs attention, and the alert e-mail did not arrive"
+
+
+def sync_alert_issue(report: str, escalations: list[str], email_ok: bool) -> str | None:
+    """Second alert channel, independent of SES.
+
+    The alert e-mail is the only way the watchdog tells a human, and it hangs on
+    one IAM key. When that key died (2026-12-01) the watchdog kept detecting
+    problems and telling nobody: a red run every cycle, no mail. A GitHub issue
+    reaches the repository's watchers through GitHub's own notification mail, so
+    it survives an SES outage. One issue, kept current while there is something
+    to report and the e-mail is not getting through, closed when either stops
+    being true. No workflow triggers on issues, so this cannot echo.
+    """
+    status, existing = _gh(f"/repos/{REPO}/issues?state=open&labels={ALERT_LABEL}&per_page=10")
+    open_issues = [i for i in (existing or []) if "pull_request" not in i] if status == 200 else []
+
+    if escalations and not email_ok:
+        body = "The watchdog found problems and could not e-mail them.\n\n```\n" + report + "\n```\n"
+        if open_issues:
+            number = open_issues[0]["number"]
+            _gh(f"/repos/{REPO}/issues/{number}", "PATCH", {"body": body})
+            return f"alert issue #{number} updated"
+        code, created = _gh(f"/repos/{REPO}/issues", "POST",
+                            {"title": ALERT_TITLE, "body": body, "labels": [ALERT_LABEL]})
+        if code == 201 and created:
+            return f"alert issue #{created['number']} opened"
+        return f"alert issue NOT created (HTTP {code})"
+
+    for issue in open_issues:
+        number = issue["number"]
+        _gh(f"/repos/{REPO}/issues/{number}/comments", "POST",
+            {"body": "Resolved: nothing needs attention, or the alert e-mail is delivering again."})
+        _gh(f"/repos/{REPO}/issues/{number}", "PATCH", {"state": "closed", "state_reason": "completed"})
+    return f"closed {len(open_issues)} alert issue(s)" if open_issues else None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--dry-run", action="store_true", help="observe and report; mutate nothing")
@@ -319,6 +438,9 @@ def main() -> int:
     # 5 — keep the public check count honest.
     reconcile_landing(args.dry_run, healed, escalations)
 
+    # 5b — the public surfaces users touch, probed from outside.
+    check_public_endpoints(escalations, include_mutating=not args.dry_run)
+
     # 6 — report.
     lines = ["Pipeline watchdog report", f"repo: {REPO}", ""]
     if healed:
@@ -353,6 +475,14 @@ def main() -> int:
             # Escalations with no way to notify a human is a real failure;
             # auto-healed-only with no recipient configured is acceptable.
             alert_ok = not escalations
+
+    if not args.dry_run:
+        try:
+            issue_note = sync_alert_issue(report, escalations, alert_ok)
+        except Exception as exc:  # noqa: BLE001 — the fallback must never mask the run
+            issue_note = f"alert issue sync failed: {type(exc).__name__}: {str(exc)[:160]}"
+        if issue_note:
+            print(issue_note)
 
     if not alert_ok:
         print("::error::watchdog could not deliver its alert — see report above", file=sys.stderr)

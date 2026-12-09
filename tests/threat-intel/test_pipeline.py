@@ -1392,5 +1392,133 @@ class WatchdogRerunTests(unittest.TestCase):
         self.assertIn("404", msg)
 
 
+class WatchdogEndpointTests(unittest.TestCase):
+    """get.preston-check.com served a *.github.io certificate for months and the
+    sign-in e-mail path was dead for eight days while every workflow stayed
+    green: run outcomes cannot see a public endpoint. The probes can."""
+
+    _OK = {
+        "https://preston-check.com/": (200, b"<html>"),
+        "https://get.preston-check.com/install.sh": (200, b"#!/bin/sh\necho hi\n"),
+        "https://app.preston-check.com/": (200, b"<html>"),
+        "https://admin.preston-check.com/": (302, b""),
+        "https://preston-check-auth.preston-check-edge.workers.dev/request-code":
+            (200, b'{"sent":true,"via":"ses"}'),
+    }
+
+    def _check(self, overrides: dict | None = None, include_mutating: bool = True):
+        import watchdog  # type: ignore[import-not-found]
+
+        answers = {**self._OK, **(overrides or {})}
+        probed: list[str] = []
+
+        def fake_probe(url: str, **_kw):
+            probed.append(url)
+            answer = answers[url]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        escalations: list[str] = []
+        watchdog.check_public_endpoints(escalations, include_mutating, probe=fake_probe)
+        return escalations, probed
+
+    def test_all_healthy_raises_nothing(self) -> None:
+        escalations, probed = self._check()
+        self.assertEqual(escalations, [])
+        self.assertEqual(len(probed), 5)
+
+    def test_tls_failure_names_the_host_and_the_reason(self) -> None:
+        import ssl
+        import urllib.error
+
+        err = urllib.error.URLError(ssl.SSLCertVerificationError("certificate verify failed"))
+        escalations, _ = self._check({"https://get.preston-check.com/install.sh": err})
+        self.assertEqual(len(escalations), 1, escalations)
+        self.assertIn("install host unreachable", escalations[0])
+        self.assertIn("get.preston-check.com", escalations[0])
+        self.assertIn("certificate verify failed", escalations[0])
+
+    def test_installer_that_is_not_a_script_is_unhealthy(self) -> None:
+        escalations, _ = self._check({"https://get.preston-check.com/install.sh": (200, b"<html>404</html>")})
+        self.assertEqual(len(escalations), 1, escalations)
+        self.assertIn("not a shell script", escalations[0])
+
+    def test_signin_that_could_not_send_is_unhealthy(self) -> None:
+        url = "https://preston-check-auth.preston-check-edge.workers.dev/request-code"
+        escalations, _ = self._check({url: (200, b'{"sent":false,"via":"ses-error"}')})
+        self.assertEqual(len(escalations), 1, escalations)
+        self.assertIn("sign-in e-mail unhealthy", escalations[0])
+        self.assertIn("could not send", escalations[0])
+
+    def test_access_gated_portal_redirect_is_healthy_but_a_5xx_is_not(self) -> None:
+        escalations, _ = self._check({"https://admin.preston-check.com/": (403, b"")})
+        self.assertEqual(escalations, [])
+        escalations, _ = self._check({"https://admin.preston-check.com/": (502, b"")})
+        self.assertEqual(len(escalations), 1, escalations)
+
+    def test_dry_run_skips_the_probe_that_writes(self) -> None:
+        escalations, probed = self._check(include_mutating=False)
+        self.assertEqual(escalations, [])
+        self.assertNotIn("https://preston-check-auth.preston-check-edge.workers.dev/request-code", probed)
+        self.assertEqual(len(probed), 4)
+
+
+class WatchdogAlertIssueTests(unittest.TestCase):
+    """The alert e-mail hangs on one IAM key. When it died the watchdog kept
+    detecting problems and told nobody. The issue channel notifies through
+    GitHub instead, and must open, refresh and close itself without echoing."""
+
+    def _sync(self, open_issues: list, escalations: list, email_ok: bool):
+        import watchdog  # type: ignore[import-not-found]
+
+        calls: list[tuple[str, str, dict | None]] = []
+
+        def fake_gh(path: str, method: str = "GET", body: dict | None = None):
+            calls.append((method, path, body))
+            if method == "GET":
+                return 200, open_issues
+            if method == "POST" and path.endswith("/issues"):
+                return 201, {"number": 99}
+            return 200, {}
+
+        with patch.object(watchdog, "_gh", fake_gh):
+            note = watchdog.sync_alert_issue("REPORT TEXT", escalations, email_ok)
+        return note, [c for c in calls if c[0] != "GET"]
+
+    def test_opens_an_issue_when_problems_exist_and_the_email_failed(self) -> None:
+        note, writes = self._sync([], ["a problem"], email_ok=False)
+        self.assertEqual(note, "alert issue #99 opened")
+        self.assertEqual(len(writes), 1, writes)
+        method, path, body = writes[0]
+        self.assertEqual((method, path.endswith("/issues")), ("POST", True))
+        self.assertEqual(body["labels"], ["watchdog-alert"])
+        self.assertIn("REPORT TEXT", body["body"])
+
+    def test_refreshes_the_existing_issue_instead_of_opening_another(self) -> None:
+        note, writes = self._sync([{"number": 7}], ["a problem"], email_ok=False)
+        self.assertEqual(note, "alert issue #7 updated")
+        self.assertEqual([w[0] for w in writes], ["PATCH"], writes)
+
+    def test_pull_requests_are_not_mistaken_for_the_alert_issue(self) -> None:
+        note, _ = self._sync([{"number": 5, "pull_request": {}}], ["a problem"], email_ok=False)
+        self.assertEqual(note, "alert issue #99 opened")
+
+    def test_closes_the_issue_once_the_email_is_delivering_again(self) -> None:
+        note, writes = self._sync([{"number": 7}], ["a problem"], email_ok=True)
+        self.assertEqual(note, "closed 1 alert issue(s)")
+        self.assertEqual([w[0] for w in writes], ["POST", "PATCH"], writes)
+        self.assertEqual(writes[1][2]["state"], "closed")
+
+    def test_closes_the_issue_when_nothing_needs_attention(self) -> None:
+        note, _ = self._sync([{"number": 7}], [], email_ok=True)
+        self.assertEqual(note, "closed 1 alert issue(s)")
+
+    def test_quiet_and_healthy_writes_nothing(self) -> None:
+        note, writes = self._sync([], [], email_ok=True)
+        self.assertIsNone(note)
+        self.assertEqual(writes, [])
+
+
 if __name__ == "__main__":
     unittest.main()

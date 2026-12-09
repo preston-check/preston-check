@@ -2,8 +2,10 @@ name: Pipeline watchdog
 
 # Out-of-band monitor for every other workflow. Detects failed and
 # unparseable-workflow runs, auto-heals what it safely can (transient
-# re-runs, tag-without-release dispatch, landing-page count drift), and
-# e-mails a report via SES when anything happened.
+# re-runs, tag-without-release dispatch, landing-page count drift), probes the
+# public endpoints users touch, and e-mails a report via SES when anything
+# happened. When the e-mail does not get through it mirrors the report into one
+# GitHub issue, which notifies through GitHub rather than SES.
 #
 # This exists because in-band alerting cannot survive a workflow parse
 # error (June 2026 release.yml incident — docs/pipeline-reliability.md).
@@ -19,6 +21,7 @@ on:
 permissions:
   contents: write   # landing-page reconcile commit
   actions: write    # re-run failed runs, dispatch release.yml / pages.yml
+  issues: write     # alert issue when the SES e-mail channel is down
 
 concurrency:
   group: pipeline-watchdog

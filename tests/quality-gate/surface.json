@@ -500,6 +500,10 @@
     {
       "id": "inv.orchestrate-sweeps-superseded-prs",
       "why": "Every orchestrate cycle regenerates the candidates not yet on master, so an unmerged promotion PR is superseded by the next. Nothing closed them: behind a broken gate 46 PRs (#1014-#1059) piled up over five weeks, many carrying the same check, with shadow-deploy windows lapsing while they waited. The sweep must exist, run after the new PR opens, and run before the checks wait that fails the run."
+    },
+    {
+      "id": "inv.every-worker-has-a-deploy-workflow",
+      "why": "workers/get was committed in May claiming the custom domain get.preston-check.com and nothing ever deployed it, so the hostname kept serving a *.github.io certificate and the install one-liner and the GitHub Action's install step failed TLS for every user. A Worker no workflow deploys is source code, not a service; the gate's local `get` suite passed throughout."
     }
   ],
   "artefacts": [
