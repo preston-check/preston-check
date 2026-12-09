@@ -1,16 +1,7 @@
 {
-  "last_run": "2026-12-08T20:18:19.183859+00:00",
-  "last_successful_fetch": "2026-12-08T20:18:23.999103+00:00",
+  "last_run": "2026-12-09T05:36:46.206691+00:00",
+  "last_successful_fetch": "2026-12-09T05:36:50.981449+00:00",
   "processed_ids": [
-    "github:IvanT7D3/CVE-2025-44203",
-    "github:himanshH710/Syntexchub_Vulnerability--CVE-Scanner",
-    "github:Stickxx00/CVE-2025-43782",
-    "github:wiz-sec-public/distro-cve-crawler",
-    "github:hacbs-release-tests/collectors-no-cve-fc23f979",
-    "github:hacbs-release-tests/collectors-no-cve-00ca0c8c",
-    "github:tegemenozyurek/cveey",
-    "github:teteco/CVE-2026-52217-VTEX-Checkout-CrossTenant-IDOR",
-    "github:ivancidev/cvearly",
     "github:g0thamRabb1t/cve-2026-48908-joomla-sp-page-builder-detection",
     "github:don89513-gif/cve-engine",
     "github:nmagill123/CVE-2026-61343-poc-librebooking-rce",
@@ -5001,7 +4992,16 @@
     "github:marcosRMH/POC_VULNERABILIDAD_CVE-2026-82067",
     "github:LeTriCao/JavaCVE",
     "github:Jonathan1010/CVE-2026-40887",
-    "github:Quaerendir/cve-2026-125690-teamviewer-audit"
+    "github:Quaerendir/cve-2026-125690-teamviewer-audit",
+    "github:Jonathan1010/CVE-2026-28517",
+    "github:Jonathan1010/CVE-2026-29014",
+    "github:wtfwhoyouare/GeoServer-CVE-2024-36401-Unauthenticated-RCE",
+    "github:Jonathan1010/CVE-2026-29058",
+    "github:shivaasaketh/cve-severity-predictor",
+    "github:c0d3x27/CVEs",
+    "github:Jonathan1010/CVE-2026-29059",
+    "github:captn3m0/cvents",
+    "github:app-sre/acs-cve-prom-exporter"
   ],
   "source_id": "github_trending",
   "stats": {
