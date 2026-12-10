@@ -147,7 +147,6 @@ for _sc_seq in '\xe2\x80\x8b' '\xe2\x81\xa0' '\xe2\x80\xaa' '\xe2\x80\xab' '\xe2
 done
 _sc_zwnj="$(printf '\xe2\x80\x8c')"; _sc_zwj="$(printf '\xe2\x80\x8d')"
 _sc_hid_re="$_sc_hid_re|(^|[[:print:][:space:]])($_sc_zwnj|$_sc_zwj)|($_sc_zwnj|$_sc_zwj)($_sc_zwnj|$_sc_zwj)"
-_sc_bom="$(printf '\xef\xbb\xbf')"
 _sc_prune=(); for _sc_a in "${_PQ_XD[@]}"; do _sc_prune+=(-name "${_sc_a#--exclude-dir=}" -prune -o); done
 _sc_rules="$(find "$SRC" -mindepth 1 "${_sc_prune[@]}" -type f \( -name .cursorrules -o -name .windsurfrules -o -name .clinerules -o -name CLAUDE.md -o -name AGENTS.md -o -name GEMINI.md \
   -o -name copilot-instructions.md -o -name '*.mdc' -o -path '*/.cursor/rules/*' -o -path '*/.clinerules/*' -o -path '*/.github/instructions/*' \
@@ -160,7 +159,7 @@ else
   _sc_uh=""
   while IFS= read -r _sc_f; do
     [[ -n "$_sc_f" ]] || continue
-    _sc_uh="$_sc_uh$(LC_ALL=C sed "1s/^$_sc_bom//" "$_sc_f" 2>/dev/null | LC_ALL=C grep -nE "$_sc_hid_re" 2>/dev/null | cut -d: -f1 | head -3 | F="$_sc_f" awk '{ print ENVIRON["F"] ":" $1 }')"$'\n'
+    _sc_uh="$_sc_uh$(LC_ALL=C sed $'1s/^\xef\xbb\xbf//' "$_sc_f" 2>/dev/null | LC_ALL=C grep -nE "$_sc_hid_re" 2>/dev/null | cut -d: -f1 | head -3 | F="$_sc_f" awk '{ print ENVIRON["F"] ":" $1 }')"$'\n'
   done <<< "$_sc_rules"
   _sc_uh="$(printf '%s' "$_sc_uh" | grep . || true)"
   if [[ -n "$_sc_uh" ]]; then
