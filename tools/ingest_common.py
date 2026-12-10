@@ -27,6 +27,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -130,13 +131,27 @@ _SECRET_ENV_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH", re.IGNOR
 _URL_QUERY = re.compile(r"([?#]\S*?)(:?)(\s|$)")
 
 
+def _secret_forms() -> set[str]:
+    """Every spelling of each secret-looking environment value that an exception could echo:
+    the value, its stripped form and each of its lines (a secret stored with a trailing
+    newline is echoed escaped, never byte-for-byte), plus the escaped and URL-encoded forms."""
+    forms: set[str] = set()
+    for name, value in os.environ.items():
+        if not _SECRET_ENV_NAME.search(name):
+            continue
+        for part in {value, value.strip(), *(ln.strip() for ln in value.splitlines())}:
+            if len(part) < 6:
+                continue
+            forms.update({part, repr(part)[1:-1], urllib.parse.quote(part, safe="")})
+    return forms
+
+
 def scrub_error(message: str) -> str:
     """Make an error message safe to write into a committed state file: remove the value
     of every secret-looking environment variable (an invalid header value is echoed back
     by http.client, key included) and drop URL query strings, where API keys travel."""
-    for name, value in os.environ.items():
-        if len(value) >= 6 and _SECRET_ENV_NAME.search(name):
-            message = message.replace(value, "[redacted]")
+    for form in sorted(_secret_forms(), key=len, reverse=True):
+        message = message.replace(form, "[redacted]")
     return _URL_QUERY.sub(lambda m: "?[query removed]" + m.group(2) + m.group(3), message)
 
 

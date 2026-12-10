@@ -1604,6 +1604,33 @@ class IngestSourceHealthTests(unittest.TestCase):
         self.assertNotIn("k-secret-1234", errors[0])
         self.assertIn("Invalid header value", errors[0], "the diagnosis must survive the redaction")
 
+    def test_a_secret_with_a_trailing_newline_is_redacted_in_every_echoed_form(self) -> None:
+        # The raw value ends in a real newline; http.client echoes it back escaped as `\\n`,
+        # so the exact value never occurs in the message.
+        for echoed in ("Invalid header value b'k-secret-1234\\n'",
+                       "Invalid header value 'k-secret-1234\\n'",
+                       "bad value k-secret-1234",
+                       "bad%20value k-secret-1234%0A"):
+            with self.subTest(echoed=echoed):
+                self.ic.reset_fetch_log()
+                with patch.dict(os.environ, {"ABUSECH_AUTH_KEY": "k-secret-1234\n"}):
+                    self.ic.note_fetch(False, f"https://x.example/api: {echoed}")
+                self.assertNotIn("k-secret-1234", self.ic.fetch_log()["errors"][0])
+
+    def test_abuse_ch_malformed_key_records_the_exception_class_not_its_text(self) -> None:
+        result, seen = self._abuse("abc\ndefghijkl-tail")
+        self.assertEqual(seen, [], "a key that cannot be sent must not reach the network")
+        self.assertFalse(result["ok"])
+        raw = (self.tmp / "state" / "abuse_ch.json").read_text()
+        self.assertNotIn("defghijkl-tail", raw)
+        self.assertIn("ValueError", raw)
+
+    def test_a_multiline_secret_is_redacted_line_by_line(self) -> None:
+        self.ic.reset_fetch_log()
+        with patch.dict(os.environ, {"SOME_PRIVATE_KEY": "-----BEGIN KEY-----\nabcdef123456\n-----END KEY-----"}):
+            self.ic.note_fetch(False, "failed near abcdef123456 here")
+        self.assertNotIn("abcdef123456", self.ic.fetch_log()["errors"][0])
+
     def test_recorded_errors_drop_url_query_strings(self) -> None:
         self.ic.reset_fetch_log()
         self.ic.note_fetch(False, "https://api.example/v1/items?apiKey=abc123SECRET&page=2: HTTP Error 401: Unauthorized")

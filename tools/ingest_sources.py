@@ -604,8 +604,10 @@ def _abuse_ch_fetch(state: dict) -> tuple[list[CandidateRecord], dict]:
     except Exception as exc:  # noqa: BLE001 — any failure is recorded, never swallowed
         if isinstance(exc, urllib.error.HTTPError):
             exc.close()
-        print(f"[abuse_ch] ThreatFox API failed: {exc}", file=sys.stderr)
-        note_fetch(False, f"{THREATFOX_API}: {exc}")
+        # http.client's ValueError for a malformed header echoes the header value, key included.
+        detail = "ValueError (request could not be built)" if type(exc) is ValueError else str(exc)
+        print(f"[abuse_ch] ThreatFox API failed: {detail}", file=sys.stderr)
+        note_fetch(False, f"{THREATFOX_API}: {detail}")
         return [], state
     if not isinstance(data, dict) or data.get("query_status") != "ok":
         status = data.get("query_status") if isinstance(data, dict) else type(data).__name__
