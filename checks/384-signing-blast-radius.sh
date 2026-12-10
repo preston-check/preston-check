@@ -89,7 +89,7 @@ while IFS= read -r f; do
   total=$((total + 1))
   nkeys=$(grep -iE "$KEYREF_RE" "$f" 2>/dev/null | sed -E 's/^[^:=]*[:=][[:space:]]*//; s/["'"'"' ,]//g' | sort -u | grep -c -v '^$' | tr -d ' ')
   if [[ "${nkeys:-0}" -le 1 ]]; then
-    shared="${shared}$(grep -niE "$KEYREF_RE" "$f" 2>/dev/null | head -1 | sed "s|^|${f}:|; s|^\([^:]*:[0-9]*\):.*|\1|")"$'\n'
+    shared="${shared}$(grep -HniE -e "$KEYREF_RE" -- "$f" 2>/dev/null | head -1 | cut -d: -f1,2)"$'\n'
     [[ "${nkeys:-0}" -eq 0 ]] && shared="${shared}${f}:1"$'\n'
   fi
 done <<< "$cands"

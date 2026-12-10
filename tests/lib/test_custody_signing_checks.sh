@@ -177,6 +177,42 @@ assert "every finding line is path:line and nothing else" \
   "$(printf '%s\n' "$loc_out" | grep -v '^$' | grep -cvE '^[^:]+:[0-9]+$' | tr -d ' ')" "0"
 
 # ---------------------------------------------------------------------------
+# A scanned file's NAME is attacker-controlled. The scanner runs on untrusted repositories in CI, and an
+# automated review found two checks building a sed program from a path: a file called x|e;cmd;|.yaml would
+# end the replacement and make GNU sed run `cmd` through the s///e flag. No new check may interpolate a
+# variable into a sed or awk program (static), and hostile file names must neither run anything nor
+# lose the finding (dynamic).
+# ---------------------------------------------------------------------------
+interp=$(grep -n -E 'sed( -[A-Za-z]+)* "[^"]*\$[{(A-Za-z_]|awk( -[A-Za-z]+)* "[^"]*\$[{(A-Za-z_]' \
+  "$CHECKS"/36[1-9]-*.sh "$CHECKS"/37[0-8]-*.sh "$CHECKS"/379-*.sh "$CHECKS"/38[0-9]-*.sh "$CHECKS"/39[0-9]-*.sh \
+  "$CHECKS"/56[0-9]-*.sh "$CHECKS"/58[0-9]-*.sh 2>/dev/null || true)
+assert "no new check interpolates a variable into a sed or awk program" "${interp:-none}" "none"
+
+hostile=$(mktemp -d)
+owned="$hostile/OWNED_BY_FILENAME"
+cp "$CU_BAD/config/signing.yaml" "$hostile/weird|e;touch OWNED_BY_FILENAME;#|.yaml"
+cp "$CU_BAD/deploy/signers.yaml" "$hostile/own|e;touch OWNED_BY_FILENAME;#|.yaml"
+assert "the hostile fixtures exist (a failed copy would make the test pass vacuously)" \
+  "$(ls "$hostile" | wc -l | tr -d ' ')" "2"
+h_out=""
+for n in 384 390; do
+  h_out="$h_out$(_HARNESS_FIXTURE="$hostile" _HARNESS_CHECK="$(cu $n)" bash --noprofile --norc <<'HOSTILE' 2>/dev/null
+unset -f grep 2>/dev/null || true
+record() { printf '%s | %s | %s | %s\n' "$1" "$2" "$3" "${4:-}"; }
+SOURCE_DIR="$_HARNESS_FIXTURE"
+cd "$_HARNESS_FIXTURE"
+source "$_HARNESS_CHECK"
+HOSTILE
+)"$'\n'
+done
+assert "a hostile file name runs nothing" "$([[ -e "$owned" ]] && echo EXECUTED || echo safe)" "safe"
+assert "P-384 still reports the finding for a file with sed metacharacters in its name" \
+  "$([[ "$h_out" == *"WARN | P-384"* ]] && echo yes || echo no)" "yes"
+assert "P-390 still reports the finding for a file with sed metacharacters in its name" \
+  "$([[ "$h_out" == *"WARN | P-390"* ]] && echo yes || echo no)" "yes"
+rm -rf "$hostile"
+
+# ---------------------------------------------------------------------------
 # Run mode: the family is selectable by tag
 # ---------------------------------------------------------------------------
 cu_cli() {

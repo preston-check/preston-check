@@ -82,7 +82,7 @@ while IFS= read -r f; do
   total=$((total + 1))
   owner_count=$(grep -ioE "$OWNER_RE" "$f" 2>/dev/null | tr '[:lower:]' '[:upper:]' | sort -u | wc -l | tr -d ' ')
   if [[ "${owner_count:-0}" -ge 2 ]]; then
-    shared="${shared}$(grep -niE "$OWNER_RE" "$f" 2>/dev/null | head -3 | sed "s|^|${f}:|; s|^\([^:]*:[0-9]*\):.*|\1|")"$'\n'
+    shared="${shared}$(grep -HniE -e "$OWNER_RE" -- "$f" 2>/dev/null | head -3 | cut -d: -f1,2)"$'\n'
   fi
 done <<< "$files"
 ks_dirs="$(find "$SRC" \( -name node_modules -o -name .git -o -name vendor \) -prune -o -type f \( -iname 'UTC--*' -o -iname '*keystore*.json' \) -print 2>/dev/null | sed 's|/[^/]*$||' | sort | uniq -c | awk '$1 >= 2 {print $2}' | head -5)"
