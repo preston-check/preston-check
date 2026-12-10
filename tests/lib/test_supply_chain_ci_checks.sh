@@ -430,3 +430,105 @@ fi
 # ---------------------------------------------------------------------------
 shapes=$(grep -rEc 'AKIA[0-9A-Z]{16}|sk_live_|whsec_|-----BEGIN [A-Z ]*PRIVATE KEY' "$SC_BAD" "$SC_CLEAN" "$SC_EMPTY" 2>/dev/null | grep -vc ':0$' || true)
 assert "fixtures hold no AKIA key, sk_live_, whsec_ or PEM private key block" "$shapes" "0"
+
+# ---------------------------------------------------------------------------
+# Review round 2. (a) A job whose id is `run` or `script` must not be read as a script body:
+# the job header matched the run/script key pattern, opened a body spanning the whole job and
+# hid its id-token grant. (b) A lookup named only in a comment is not a gate. (c) A `;` comment
+# line in an ini-style file is not a guard.
+# ---------------------------------------------------------------------------
+sc_tree() { local d; d=$(mktemp -d); mkdir -p "$d/.github/workflows"; cat > "$d/.github/workflows/$1.yml"; printf '%s\n' "$d"; }
+
+for jobid in run script build; do
+  d=$(sc_tree "oidc-$jobid" <<YML
+name: oidc
+on:
+  pull_request:
+jobs:
+  $jobid:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo hello
+YML
+)
+  assert_warns "P-562 sees id-token: write in a job named '$jobid'" "$(sc 562)" "$d" "OIDC token"
+  rm -rf "$d"
+done
+
+d=$(sc_tree inj-run <<'YML'
+name: label
+on:
+  pull_request_target:
+jobs:
+  run:
+    name: ${{ github.event.pull_request.title }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+YML
+)
+out="$(sc_full "$(sc 560)" "$d")"
+assert "P-560 does not read a job named 'run' as a script body (no false injection)" \
+  "$(sc_has "$out" "REC:WARN|P-560 Untrusted expression")" "no"
+rm -rf "$d"
+
+d=$(sc_tree defaults-run <<'YML'
+name: defaults
+on:
+  pull_request_target:
+defaults:
+  run:
+    shell: bash
+jobs:
+  build:
+    name: ${{ github.event.pull_request.title }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+YML
+)
+out="$(sc_full "$(sc 560)" "$d")"
+assert "P-560 does not read defaults.run as a script body" \
+  "$(sc_has "$out" "REC:WARN|P-560 Untrusted expression")" "no"
+rm -rf "$d"
+
+agent_wf() {
+  cat <<YML
+name: agent
+on:
+  issue_comment:
+    types: [created]
+jobs:
+  respond:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+$1
+      - uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: \${{ secrets.ANTHROPIC_API_KEY }}
+YML
+}
+
+d=$(agent_wf '            // TODO: await github.rest.repos.getCollaboratorPermissionLevel(args)' | sc_tree agent-js-comment)
+assert_warns "P-566 does not count a // comment naming the permission lookup as a gate" "$(sc 566)" "$d" "AI agent on untrusted triggers"
+rm -rf "$d"
+d=$(agent_wf '            # getCollaboratorPermissionLevel is mentioned here only' | sc_tree agent-hash-comment)
+assert_warns "P-566 does not count a # comment naming the permission lookup as a gate" "$(sc 566)" "$d" "AI agent on untrusted triggers"
+rm -rf "$d"
+d=$(agent_wf '            const r = await github.rest.repos.getCollaboratorPermissionLevel(args)' | sc_tree agent-real-call)
+assert_passes "P-566 still counts a real permission lookup as a gate" "$(sc 566)" "$d" "AI agent on untrusted triggers"
+rm -rf "$d"
+
+d=$(mktemp -d)
+printf '{"name":"x","lockfileVersion":3}\n' > "$d/package-lock.json"
+printf '; ignore-scripts=true\n' > "$d/.npmrc"
+assert_warns "P-563 does not count a ;-commented ignore-scripts line as a guard" "$(sc 563)" "$d" "Install-time hardening"
+printf 'ignore-scripts=true\n' > "$d/.npmrc"
+assert_passes "P-563 counts a real ignore-scripts=true line as a guard" "$(sc 563)" "$d" "Install-time hardening"
+rm -rf "$d"

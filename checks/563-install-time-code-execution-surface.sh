@@ -78,6 +78,7 @@ _pq_show() {
 # runtime audit show; this check covers what the repository itself declares and configures.
 # A comment line is never a hit: shell, JS, Rust and Python comment prefixes are filtered out.
 _SC_NOCOMMENT='^[^:]+:[0-9]+:[[:space:]]*(//|#|\*|/\*)'
+_SC_NOCOMMENT_GUARD='^[^:]+:[0-9]+:[[:space:]]*(//|#|;|\*|/\*)'
 _SC_NET_INLINE='curl|wget|https?://|invoke-webrequest|powershell|(^|[^a-z0-9_])iwr[[:space:]]|npx[[:space:]]+(-y|--yes)|bunx|(pnpm|yarn)[[:space:]]+dlx|npm[[:space:]]+(i|install)[[:space:]]+(-g|--global)|[|][[:space:]]*(ba)?sh|base64[[:space:]]+(-d|--decode)|node[[:space:]]+-e|python[0-9.]*[[:space:]]+-c|eval[[:space:]]'
 _SC_NET_SCRIPT='https?://|require[(][^)]*(http|https|net)[^)]*[)]|fetch[(]|curl[[:space:]]|wget[[:space:]]|urllib|requests[.](get|post)|invoke-webrequest|XMLHttpRequest|(http|https)[.](get|request)|Net::HTTP'
 
@@ -130,7 +131,7 @@ else
   _sc_guard="$(_pq_scan -i "$_SC_GUARD" \
     --include='.npmrc' --include='.yarnrc' --include='.yarnrc.yml' --include='pnpm-workspace.yaml' --include='bunfig.toml' --include='package.json' \
     --include='*.yml' --include='*.yaml' --include='Dockerfile' --include='Makefile' --include='*.sh' \
-    | grep -vE "$_SC_NOCOMMENT" | grep -viE "$_SC_GUARD_OFF" | head -1 | cut -d: -f1,2 || true)"
+    | grep -vE "$_SC_NOCOMMENT_GUARD" | grep -viE "$_SC_GUARD_OFF" | head -1 | cut -d: -f1,2 || true)"
   if [[ -n "$_sc_guard" ]]; then
     record "PASS" "P-563 Install-time hardening" "An ignore-scripts setting or a release-age delay is configured (${_sc_guard#"$SRC"/})"
   else

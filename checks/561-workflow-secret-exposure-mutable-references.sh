@@ -87,7 +87,7 @@ IFS= read -r -d '' _SC_AWK <<'AWK' || true
 function ind(s,  t) { t = s; sub(/[^ ].*$/, "", t); return length(t) }
 function reset_file() {
   curfile = FILENAME; section = ""; injobs = 0; hasjobs = 0; wf_perm = 0; wf_writeall = 0
-  jind = -1; nj = 0; cur = 0; jcind = -1; in_body = 0; body_ind = 0
+  jind = -1; nj = 0; cur = 0; jcind = -1; prev_defaults = 0; in_body = 0; body_ind = 0
 }
 function fileflush(  i) {
   if (!hasjobs) return
@@ -104,6 +104,7 @@ FNR == 1 { if (seen) fileflush(); reset_file(); seen = 1 }
 /^[ ]*$/ { next }
 {
   l = tolower($0); n = ind($0)
+  jobhdr = 0; was_defaults = prev_defaults
   if (in_body && n <= body_ind) in_body = 0
   if ($0 ~ /^[A-Za-z"']/) {
     key = l; sub(/:.*/, "", key); gsub(/["' ]/, "", key)
@@ -117,7 +118,7 @@ FNR == 1 { if (seen) fileflush(); reset_file(); seen = 1 }
   if (injobs) {
     if (jind < 0 && n > 0) jind = n
     if (n > 0 && n == jind && $0 ~ /^[ ]+[A-Za-z0-9_"'-]+:/) {
-      nj++; cur = nj; jline[nj] = FNR; jperm[nj] = 0; jwa[nj] = 0; jreuse[nj] = 0; jinh[nj] = 0; jcind = -1
+      jobhdr = 1; nj++; cur = nj; jline[nj] = FNR; jperm[nj] = 0; jwa[nj] = 0; jreuse[nj] = 0; jinh[nj] = 0; jcind = -1
     } else if (cur > 0) {
       if (jcind < 0) jcind = n
       if (n == jcind && !in_body) {
@@ -130,7 +131,7 @@ FNR == 1 { if (seen) fileflush(); reset_file(); seen = 1 }
   }
   if (l ~ /tojson[(][ ]*secrets[ ]*[)]/) print curfile ":" FNR ":TOJSON"
   if (in_body) next
-  if ($0 ~ /^[ ]*(-[ ]+)?["']?(run|script)["']?:/) {
+  if (!jobhdr && !was_defaults && $0 ~ /^[ ]*(-[ ]+)?["']?(run|script)["']?:/) {
     kc = n; t = $0
     if (t ~ /^[ ]*-[ ]+/) { sub(/^[ ]*-[ ]+/, "", t); kc = length($0) - length(t) }
     in_body = 1; body_ind = kc
@@ -146,6 +147,7 @@ FNR == 1 { if (seen) fileflush(); reset_file(); seen = 1 }
       else print curfile ":" FNR ":MUT"
     }
   }
+  prev_defaults = (l ~ /^[ ]*["']?defaults["']?:[ ]*(#.*)?$/)
 }
 END { if (seen) fileflush() }
 AWK
