@@ -1,0 +1,5 @@
+# Never point this file at prod: use the non-prod database below.
+service: payments-api
+database_url: postgres://app@db.staging.internal.example.test:5432/payments
+secrets_arn: arn:aws:secretsmanager:eu-west-1:111122223333:secret:staging/payments-db
+note: non-prod only, data is synthetic
