@@ -46,6 +46,8 @@ the exact condition that would unblock them.
 
 | 31 | 2026-12-10 | (found in #14) Silent ingest failures. `abuse_ch` last success 2026-10-21 (50 days stale). `newsletter` catches its S3 error, prints to stderr and returns nothing, and the run is green; with the AWS account gone it has been empty since. Most sources record zero stats, so a source that returns nothing is indistinguishable from one that is broken. | OPEN — make failures loud: honest `last_successful_fetch`, per-source freshness probe in the watchdog, rebuild or retire `newsletter` (R2 is S3-compatible). |
 
+| 32 | 2026-12-10 | (automated review, mid-task) `security-selfaudit.yml` installs actionlint with `bash <(curl -fsSL .../download-actionlint.bash)` from a tag, with no checksum or commit pin. The incident review's new CI/supply-chain checks (unverified installer, mutable references) would flag exactly this line, and the self-scan will. | OPEN — pin to a checksum, or install from a pinned release asset and verify its sha256. |
+
 ## Item 10 — the three defects behind Releases #486–#490
 
 Homebrew 6.0 will not load a formula from a non-official tap until that tap is
@@ -147,6 +149,8 @@ replacements only you can create. The code side is done and waiting.
 pbpaste | tr -d '\n' | gh secret set RESEND_API_KEY -R preston-check/preston-check
 gh workflow run auth-deploy.yml -R preston-check/preston-check --ref master
 ```
+
+   Optional, recommended later: a second sending-only key restricted to the preston-check.com domain, saved as `RESEND_CI_API_KEY`. CI jobs (watchdog, promotion mail, self-audit) prefer it and fall back to `RESEND_API_KEY`, so a leaked CI key cannot touch the key the sign-in Worker uses.
 
 3. Check it. Resend's test recipient runs the full send path and reaches nobody. Expect `"sent":true,"via":"resend"`:
 

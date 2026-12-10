@@ -28,7 +28,6 @@ jobs:
       PRESTON_NOTIFY_EMAIL: ${{ secrets.PRESTON_NOTIFY_EMAIL }}
       SES_AWS_ACCESS_KEY_ID: ${{ secrets.SES_AWS_ACCESS_KEY_ID }}
       SES_AWS_SECRET_ACCESS_KEY: ${{ secrets.SES_AWS_SECRET_ACCESS_KEY }}
-      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
     steps:
       - uses: actions/checkout@v5
 
@@ -43,4 +42,7 @@ jobs:
         run: bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12 && sudo mv actionlint /usr/local/bin/
 
       - name: Run security self-audit
+        env:
+          # Scoped to this step, and a separate sending-only key when one exists.
+          RESEND_API_KEY: ${{ secrets.RESEND_CI_API_KEY || secrets.RESEND_API_KEY }}
         run: python3 tools/security_selfaudit.py

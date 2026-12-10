@@ -27,7 +27,6 @@ jobs:
       PRESTON_NOTIFY_EMAIL: ${{ secrets.PRESTON_NOTIFY_EMAIL }}
       SES_AWS_ACCESS_KEY_ID: ${{ secrets.SES_AWS_ACCESS_KEY_ID }}
       SES_AWS_SECRET_ACCESS_KEY: ${{ secrets.SES_AWS_SECRET_ACCESS_KEY }}
-      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
     steps:
       - uses: actions/checkout@v5
 
@@ -327,6 +326,8 @@ jobs:
         if: env.PRESTON_AUTOMERGE_ENABLED == 'true'
         env:
           PR_URL: ${{ steps.open_pr.outputs.pr_url }}
+          # Scoped to this step, and a separate sending-only key when one exists.
+          RESEND_API_KEY: ${{ secrets.RESEND_CI_API_KEY || secrets.RESEND_API_KEY }}
         run: |
           if [ -z "$PR_URL" ]; then
             echo "No PR opened this cycle — skipping notification"
