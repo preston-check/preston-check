@@ -435,3 +435,125 @@ assert "P-587 under pipefail does not SKIP when its parser output exceeds the pi
 assert "P-587 under pipefail sees the passkey policy when its parser output exceeds the pipe buffer" \
   "$(printf '%s\n' "$fi_out587" | grep -c '^RESULT:PASS:P-587 Phishing-resistant authenticator')" "1"
 rm -rf "$fi_big"
+
+# ---------------------------------------------------------------------------
+# Review round 2: file lists and filters.
+#
+# 1. No file list travels through the environment. An environment string over the OS limit
+#    makes exec fail with E2BIG, awk never runs, and the filtered result reads as empty: a
+#    webhook secret with an empty default stops being a FAIL, an Entra permission vanishes.
+#    Lists go on stdin; only small constant regexes use ENVIRON.
+# 2. Every awk that decides a finding or a file set (the one-line filters as well as the
+#    parsers) reports its failure: the check ends in "Parser coverage" and records no PASS or
+#    SKIP for the site the filter fed.
+# ---------------------------------------------------------------------------
+for n in $FI_IDS; do
+  f="$(fin $n)"
+  assert "P-$n passes no file list or hit list through the environment (ENVIRON names are small constants)" \
+    "$(grep -oh 'ENVIRON\["[A-Za-z_]*"\]' "$f" | sort -u | tr '\n' ' ')" \
+    "$(grep -oh 'ENVIRON\["[A-Za-z_]*"\]' "$f" | sort -u | grep -E 'ENVIRON\["(PFX|PATHRE|RE|SKIP)"\]' | tr '\n' ' ')"
+  assert "P-$n sets no awk environment variable from a file or hit list" \
+    "$(grep -cE '[A-Z_]+="\$\{?[a-z_]*(files|list|hits|out)[a-z_]*\}?"[[:space:]]+(LC_ALL=C[[:space:]]+)?(awk|_fin_filter)' "$f" | tr -d ' ')" "0"
+  # Outside the two shared helper blocks no awk is run bare: parsers go through _fin_awk and
+  # filters through _fin_filter. P-581's key-file parser is the one site that keeps its own awk
+  # because it reports through PIPESTATUS.
+  bare=$(sed '/# --- scan-common:begin/,/# --- scan-common:end/d;/# --- fin-parse:begin/,/# --- fin-parse:end/d' "$f" \
+    | grep -cE "(^|[|;({][[:space:]]*|=\"[^\"]*\"[[:space:]]+|C[[:space:]]+)awk[[:space:]]+[-'\"]" | tr -d ' ')
+  assert "P-$n runs no awk outside _fin_awk and _fin_filter (P-581 keeps one, status via PIPESTATUS)" \
+    "$bare" "$([[ "$n" == "581" ]] && echo 1 || echo 0)"
+done
+
+# A filter-only failure: single-line awk programs fail, the shared helpers (path filter, finding
+# formatter) and the multi-line parsers keep working. This isolates the filter sites.
+fi_shim2=$(mktemp -d)
+fi_real_awk2="$(command -v awk)"
+cat > "$fi_shim2/awk" <<SHIM
+#!/bin/bash
+for a in "\$@"; do
+  case "\$a" in
+    *\$'\n'*) exec "$fi_real_awk2" "\$@" ;;
+    *'ENVIRON["SKIP"]'*|*'!seen[\$0]++'*) exec "$fi_real_awk2" "\$@" ;;
+  esac
+done
+for a in "\$@"; do
+  case "\$a" in *'{'*) echo "awk: filter error" >&2; exit 2 ;; esac
+done
+exec "$fi_real_awk2" "\$@"
+SHIM
+chmod +x "$fi_shim2/awk"
+
+fi_saved_path2="$PATH"
+export PATH="$fi_shim2:$PATH"
+# Bad tree: every check below reaches a filter. P-582's filter only runs when a webhook secret has
+# an empty default, which only the bad tree has.
+for n in 580 582 583 584 586 588; do
+  assert_warns "P-$n reports a failed filter as Parser coverage (bad tree)" "$(fin $n)" "$FI_BAD" "Parser coverage"
+done
+# Clean tree: the filters run unconditionally for these.
+for n in 580 583 584 586 588; do
+  assert_warns "P-$n reports a failed filter as Parser coverage (clean tree)" "$(fin $n)" "$FI_CLEAN" "Parser coverage"
+done
+# The site a failed filter fed records no PASS (and no SKIP), and only that site.
+assert_fin_absent "P-580 records no Entra PASS when its filter failed"             "$(fin 580)" "$FI_CLEAN" "PASS" "Entra ID credentials and permissions"
+assert_fin_absent "P-583 records no SRI PASS when its path filter failed"          "$(fin 583)" "$FI_CLEAN" "PASS" "Third-party scripts without SRI"
+assert_fin_absent "P-584 records no PASS for bridging when its file filter failed" "$(fin 584)" "$FI_CLEAN" "PASS" "Non-prod bridged to prod"
+assert_fin_absent "P-584 records no PASS for endpoints when its file filter failed" "$(fin 584)" "$FI_CLEAN" "PASS" "Non-prod uses prod endpoints"
+assert_fin_absent "P-584 records no SKIP when its file filter failed"              "$(fin 584)" "$FI_CLEAN" "SKIP" "P-584"
+assert_fin_absent "P-586 records no scope PASS when its filter failed"             "$(fin 586)" "$FI_CLEAN" "PASS" "Broad OAuth scopes"
+assert_fin_absent "P-586 records no token-log PASS when its filter failed"         "$(fin 586)" "$FI_CLEAN" "PASS" "OAuth tokens in logs or URLs"
+assert_fin_absent "P-588 records no log-statement PASS when its filter failed"     "$(fin 588)" "$FI_CLEAN" "PASS" "Payment data in log statements"
+assert_fin_absent "P-588 records no request-body PASS when its filter failed"      "$(fin 588)" "$FI_CLEAN" "PASS" "Request bodies in logs"
+assert_passes "P-580 still passes a site no failed filter fed"  "$(fin 580)" "$FI_CLEAN" "Cross-account role trust"
+assert_passes "P-586 still passes a site no failed filter fed"  "$(fin 586)" "$FI_CLEAN" "Refresh tokens without expiry"
+assert_passes "P-588 still passes a site no failed filter fed"  "$(fin 588)" "$FI_CLEAN" "Debug logging in production"
+export PATH="$fi_saved_path2"
+rm -rf "$fi_shim2"
+
+# The scratch file is removed, and not being able to create one is itself reported.
+fi_tmp=$(mktemp -d)
+TMPDIR="$fi_tmp" fin_records "$(fin 586)" "$FI_BAD" >/dev/null
+assert "P-586 leaves no scratch file behind" "$(find "$fi_tmp" -type f | wc -l | tr -d ' ')" "0"
+rm -rf "$fi_tmp"
+assert "P-580 reports Parser coverage when no scratch file can be created" \
+  "$(TMPDIR=/nonexistent-fin-dir fin_records "$(fin 580)" "$FI_CLEAN" | grep -c '^REC|WARN|P-580 Parser coverage')" "1"
+
+# --- E2BIG: a file list larger than the OS allows in one environment string ------------------
+# Sized from ARG_MAX (the per-string limit on Linux is smaller still), with long paths so the
+# tree stays a few thousand files. Only one file in each tree matters; the rest are the bulk.
+fi_argmax="$(getconf ARG_MAX 2>/dev/null || echo 1048576)"
+[[ "$fi_argmax" -le 1048576 ]] || fi_argmax=1048576
+fi_dirname="$(printf 'd%.0s' $(seq 1 200))"
+fi_namepad="$(printf 'x%.0s' $(seq 1 190))"
+fi_big_tree() {   # fi_big_tree <ext> <filler content> -> prints the new tree's path
+  local ext="$1" body="$2" t d need i=0 plen
+  t=$(mktemp -d); d="$t/$fi_dirname"; mkdir -p "$d"
+  plen=$(( ${#d} + 1 + 190 + ${#ext} + 8 ))
+  need=$(( fi_argmax * 12 / 10 / plen + 1 ))
+  while [[ $i -lt $need ]]; do
+    printf '%s\n' "$body" > "$d/$(printf '%05d' $i)-$fi_namepad$ext"
+    i=$((i + 1))
+  done
+  printf '%s\n' "$t"
+}
+
+fi_e580=$(fi_big_tree .tf 'resource "azuread_application" "bulk" {}')
+mkdir -p "$fi_e580/aaa"
+printf 'resource "azuread_app_role_assignment" "mail" {\n  app_role_id = azuread_service_principal.msgraph.app_role_ids["Mail.ReadWrite"]\n}\n' > "$fi_e580/aaa/perm.tf"
+fi_o580="$(run_check_output "$(fin 580)" "$fi_e580")"
+assert "P-580 still reports a standing Entra permission when the Entra file list exceeds the environment limit" \
+  "$(printf '%s\n' "$fi_o580" | grep -c '^RESULT:WARN:P-580 Entra ID credentials and permissions')" "1"
+assert "P-580 does not pass the Entra site when the file list exceeds the environment limit" \
+  "$(printf '%s\n' "$fi_o580" | grep -c '^RESULT:PASS:P-580 Entra ID credentials and permissions')" "0"
+assert "P-580 reports no parser failure for a large Entra file list" \
+  "$(printf '%s\n' "$fi_o580" | grep -c 'Parser coverage')" "0"
+rm -rf "$fi_e580"
+
+fi_e582=$(fi_big_tree .js "const h = require('crypto').createHmac('sha256', 'k');")
+mkdir -p "$fi_e582/aaa"
+cp "$FI_BAD/src/webhooks/stripe.js" "$fi_e582/aaa/stripe.js"
+fi_o582="$(run_check_output "$(fin 582)" "$fi_e582")"
+assert "P-582 still FAILs an empty webhook secret in a verifying file when the verifying-file list exceeds the environment limit" \
+  "$(printf '%s\n' "$fi_o582" | grep -c '^RESULT:FAIL:P-582 Webhook secret default')" "1"
+assert "P-582 does not downgrade that finding to a WARN for a large verifying-file list" \
+  "$(printf '%s\n' "$fi_o582" | grep -c '^RESULT:WARN:P-582 Webhook secret default')" "0"
+rm -rf "$fi_e582"

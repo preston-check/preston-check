@@ -77,10 +77,17 @@ _pq_show() {
 # A parser that fails (awk error, unreadable file) must never read as "nothing found": the failure is
 # remembered, no PASS or SKIP is recorded for the site that failed, and the check ends in a WARN that
 # names the files the parser was given. Output is collected into the variable named by $1, and the
-# parser's status never depends on a reader that exits early.
+# parser's status never depends on a reader that exits early. Nothing large travels through the
+# environment: a string over the OS limit makes exec fail with E2BIG, awk never runs, and the result
+# reads as empty. File lists go on stdin.
+#
+# Filters inside $(...) pipelines run in subshells that cannot set a variable here, so a failing
+# filter appends to a scratch file and _fin_site_end turns that into the site's result.
 _FIN_PARSE_BAD=""
 _FIN_SITE_OK=1
 _fin_note_fail() { _FIN_SITE_OK=0; _FIN_PARSE_BAD="$_FIN_PARSE_BAD$1"$'\n'; }
+_FIN_FAIL_FILE="$(mktemp "${TMPDIR:-/tmp}/fin-parse.XXXXXX" 2>/dev/null)" || _FIN_FAIL_FILE=""
+[[ -n "$_FIN_FAIL_FILE" ]] || _fin_note_fail "$SRC"
 _fin_awk() {
   local _o _rc
   _o="$(set -o pipefail; printf '%s\n' "$2" | tr '\n' '\0' | PFX="$SRC/" LC_ALL=C xargs -0 awk "$3" 2>/dev/null)"; _rc=$?
@@ -88,7 +95,22 @@ _fin_awk() {
   [[ "$_rc" -eq 0 ]] || _fin_note_fail "$2"
   printf -v "$1" '%s' "$_o"
 }
+_fin_filter() {
+  LC_ALL=C awk "$@" && return 0
+  [[ -z "$_FIN_FAIL_FILE" ]] || printf 'x\n' >> "$_FIN_FAIL_FILE"
+  return 1
+}
+_fin_keep_listed() {
+  { printf '%s\n@@FIN-HITS@@\n' "$1"; cat; } | _fin_filter -F: 'BEGIN { ph = 0 } ph == 0 { if ($0 == "@@FIN-HITS@@") ph = 1; else ok[$0] = 1; next } ($1 in ok)'
+}
+_fin_site_end() {
+  [[ -n "$_FIN_FAIL_FILE" && -s "$_FIN_FAIL_FILE" ]] || return 0
+  : > "$_FIN_FAIL_FILE"
+  _fin_note_fail "$1"
+}
 _fin_parse_report() {
+  _fin_site_end "$SRC"
+  [[ -z "$_FIN_FAIL_FILE" ]] || rm -f "$_FIN_FAIL_FILE"
   [[ -n "$_FIN_PARSE_BAD" ]] || return 0
   record "WARN" "$1 Parser coverage" "A file could not be parsed (awk failed); findings above may be incomplete" "$(printf '%s\n' "$_FIN_PARSE_BAD" | sed '/^$/d;s/$/:1/' | _pq_show)"
 }
@@ -103,7 +125,7 @@ CSP_RE='content-security-policy|contentSecurityPolicy|script-src|scriptSrc|scrip
 
 # Keep the files whose path (relative to the scan root) looks like a payment route.
 _p583_by_path() {
-  PFX="$SRC/" PATHRE="$P583_PATH" awk '{ r = $0; p = ENVIRON["PFX"]; if (index(r, p) == 1) r = substr(r, length(p) + 1); if (tolower(r) ~ ENVIRON["PATHRE"]) print $0 }'
+  PFX="$SRC/" PATHRE="$P583_PATH" _fin_filter '{ r = $0; p = ENVIRON["PFX"]; if (index(r, p) == 1) r = substr(r, length(p) + 1); if (tolower(r) ~ ENVIRON["PATHRE"]) print $0 }'
 }
 
 # External script tags with no integrity attribute, and scripts injected from a literal https URL
@@ -159,18 +181,23 @@ FNR == 1 { cur = ""; depth = 0 }
 }
 '
 
+_FIN_SITE_OK=1
 page_files="$( { _pq_files '.' "${_P583_MARKUP[@]}" | _p583_by_path; _pq_files -i "$P583_CONTENT" "${_P583_MARKUP[@]}"; } | LC_ALL=C sort -u )"
 route_files="$(_pq_files -i '<script|\.src[[:space:]]*=' "${_PQ_CODE[@]}" | _p583_by_path)"
+_fin_site_end "$SRC"
+paths_ok="$_FIN_SITE_OK"
 sri_files="$(printf '%s\n%s\n' "$page_files" "$route_files" | sed '/^$/d' | LC_ALL=C sort -u)"
 
 if [[ -z "$sri_files" ]]; then
-  record "SKIP" "P-583 Third-party scripts without SRI" "No checkout, payment or card pages found"
+  if [[ "$paths_ok" -eq 1 ]]; then
+    record "SKIP" "P-583 Third-party scripts without SRI" "No checkout, payment or card pages found"
+  fi
 else
   _fin_awk sri_hits "$sri_files" "$AWK_SRI"
   if [[ -n "$sri_hits" ]]; then
     cnt=$(printf '%s\n' "$sri_hits" | wc -l | tr -d ' ')
     record "WARN" "P-583 Third-party scripts without SRI" "$cnt externally hosted script(s) on a payment page carry no integrity attribute: a change at the third party runs in the cardholder's browser" "$(printf '%s\n' "$sri_hits" | _pq_show)"
-  elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
+  elif [[ "$_FIN_SITE_OK" -eq 1 && "$paths_ok" -eq 1 ]]; then
     record "PASS" "P-583 Third-party scripts without SRI" "Every externally hosted script on a payment page carries an integrity attribute"
   fi
 fi
@@ -189,7 +216,9 @@ else
 fi
 
 if [[ -z "$page_files" ]]; then
-  record "SKIP" "P-583 CSP on payment pages" "No checkout, payment or card pages found"
+  if [[ "$paths_ok" -eq 1 ]]; then
+    record "SKIP" "P-583 CSP on payment pages" "No checkout, payment or card pages found"
+  fi
 elif [[ -n "$csp_files" ]]; then
   record "PASS" "P-583 CSP on payment pages" "A Content-Security-Policy is defined in the repository"
 else

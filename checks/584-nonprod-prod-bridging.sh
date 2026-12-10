@@ -77,10 +77,17 @@ _pq_show() {
 # A parser that fails (awk error, unreadable file) must never read as "nothing found": the failure is
 # remembered, no PASS or SKIP is recorded for the site that failed, and the check ends in a WARN that
 # names the files the parser was given. Output is collected into the variable named by $1, and the
-# parser's status never depends on a reader that exits early.
+# parser's status never depends on a reader that exits early. Nothing large travels through the
+# environment: a string over the OS limit makes exec fail with E2BIG, awk never runs, and the result
+# reads as empty. File lists go on stdin.
+#
+# Filters inside $(...) pipelines run in subshells that cannot set a variable here, so a failing
+# filter appends to a scratch file and _fin_site_end turns that into the site's result.
 _FIN_PARSE_BAD=""
 _FIN_SITE_OK=1
 _fin_note_fail() { _FIN_SITE_OK=0; _FIN_PARSE_BAD="$_FIN_PARSE_BAD$1"$'\n'; }
+_FIN_FAIL_FILE="$(mktemp "${TMPDIR:-/tmp}/fin-parse.XXXXXX" 2>/dev/null)" || _FIN_FAIL_FILE=""
+[[ -n "$_FIN_FAIL_FILE" ]] || _fin_note_fail "$SRC"
 _fin_awk() {
   local _o _rc
   _o="$(set -o pipefail; printf '%s\n' "$2" | tr '\n' '\0' | PFX="$SRC/" LC_ALL=C xargs -0 awk "$3" 2>/dev/null)"; _rc=$?
@@ -88,7 +95,22 @@ _fin_awk() {
   [[ "$_rc" -eq 0 ]] || _fin_note_fail "$2"
   printf -v "$1" '%s' "$_o"
 }
+_fin_filter() {
+  LC_ALL=C awk "$@" && return 0
+  [[ -z "$_FIN_FAIL_FILE" ]] || printf 'x\n' >> "$_FIN_FAIL_FILE"
+  return 1
+}
+_fin_keep_listed() {
+  { printf '%s\n@@FIN-HITS@@\n' "$1"; cat; } | _fin_filter -F: 'BEGIN { ph = 0 } ph == 0 { if ($0 == "@@FIN-HITS@@") ph = 1; else ok[$0] = 1; next } ($1 in ok)'
+}
+_fin_site_end() {
+  [[ -n "$_FIN_FAIL_FILE" && -s "$_FIN_FAIL_FILE" ]] || return 0
+  : > "$_FIN_FAIL_FILE"
+  _fin_note_fail "$1"
+}
 _fin_parse_report() {
+  _fin_site_end "$SRC"
+  [[ -z "$_FIN_FAIL_FILE" ]] || rm -f "$_FIN_FAIL_FILE"
   [[ -n "$_FIN_PARSE_BAD" ]] || return 0
   record "WARN" "$1 Parser coverage" "A file could not be parsed (awk failed); findings above may be incomplete" "$(printf '%s\n' "$_FIN_PARSE_BAD" | sed '/^$/d;s/$/:1/' | _pq_show)"
 }
@@ -171,14 +193,19 @@ NP_FILES_RE='(^|[^A-Za-z0-9])(staging|stage|stg|uat|qa|dev|development|sandbox|p
 _P584_IAC=(--include='*.tf' --include='*.tfvars' --include='*.hcl' --include='*.yml' --include='*.yaml' --include='*.template')
 _P584_INC=(--include='*.tf' --include='*.tfvars' --include='*.hcl' --include='*.yml' --include='*.yaml' --include='*.template' --include='*.json' --include='*.toml' --include='*.properties' --include='*.ini' --include='*.conf' --include='*.env' --include='.env.*')
 
-np_files="$( { _pq_files '.' "${_P584_INC[@]}" | PFX="$SRC/" awk '{ r = $0; p = ENVIRON["PFX"]; if (index(r, p) == 1) r = substr(r, length(p) + 1); if (tolower(r) ~ /(^|[^a-z0-9])(staging|stage|stg|uat|qa|dev|development|sandbox|test|testing|preprod|nonprod)([^a-z0-9]|$)/) print $0 }'; _pq_files "$NP_FILES_RE" "${_P584_IAC[@]}"; } | LC_ALL=C sort -u )"
+_FIN_SITE_OK=1
+np_files="$( { _pq_files '.' "${_P584_INC[@]}" | PFX="$SRC/" _fin_filter '{ r = $0; p = ENVIRON["PFX"]; if (index(r, p) == 1) r = substr(r, length(p) + 1); if (tolower(r) ~ /(^|[^a-z0-9])(staging|stage|stg|uat|qa|dev|development|sandbox|test|testing|preprod|nonprod)([^a-z0-9]|$)/) print $0 }'; _pq_files "$NP_FILES_RE" "${_P584_IAC[@]}"; } | LC_ALL=C sort -u )"
+_fin_site_end "$SRC"
+np_ok="$_FIN_SITE_OK"
 
 if [[ -z "$np_files" ]]; then
-  record "SKIP" "P-584 Non-prod bridged to prod" "No non-production environment definitions found"
+  if [[ "$np_ok" -eq 1 ]]; then
+    record "SKIP" "P-584 Non-prod bridged to prod" "No non-production environment definitions found"
+  fi
 else
   np_out=""; _fin_awk np_out "$np_files" "$AWK_NP"
   if ! grep -q '^S ' <<< "$np_out"; then
-    if [[ "$_FIN_SITE_OK" -eq 1 ]]; then
+    if [[ "$_FIN_SITE_OK" -eq 1 && "$np_ok" -eq 1 ]]; then
       record "SKIP" "P-584 Non-prod bridged to prod" "No non-production environment definitions found"
     fi
   else
@@ -189,19 +216,19 @@ else
     if [[ -n "$bridge_hits" ]]; then
       cnt=$(printf '%s\n' "$bridge_hits" | wc -l | tr -d ' ')
       record "WARN" "P-584 Non-prod bridged to prod" "$cnt peering link(s) or non-production resource(s) reach production: a network link, VPC, subnet, module, variable or secret of production is referenced from a non-production environment" "$(printf '%s\n' "$bridge_hits" | _pq_show)"
-    elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
+    elif [[ "$_FIN_SITE_OK" -eq 1 && "$np_ok" -eq 1 ]]; then
       record "PASS" "P-584 Non-prod bridged to prod" "No non-production resource peers with or references production"
     fi
     if [[ -n "$cfg_hits" ]]; then
       cnt=$(printf '%s\n' "$cfg_hits" | wc -l | tr -d ' ')
       record "WARN" "P-584 Non-prod uses prod endpoints" "$cnt line(s) in non-production configuration point at a production host, database, bucket, queue or secret" "$(printf '%s\n' "$cfg_hits" | _pq_show)"
-    elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
+    elif [[ "$_FIN_SITE_OK" -eq 1 && "$np_ok" -eq 1 ]]; then
       record "PASS" "P-584 Non-prod uses prod endpoints" "No non-production configuration points at production endpoints or secrets"
     fi
     if [[ -n "$open_hits" ]]; then
       cnt=$(printf '%s\n' "$open_hits" | wc -l | tr -d ' ')
       record "WARN" "P-584 Non-prod exposed to the internet" "$cnt non-production ingress rule(s) accept traffic from 0.0.0.0/0 or ::/0" "$(printf '%s\n' "$open_hits" | _pq_show)"
-    elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
+    elif [[ "$_FIN_SITE_OK" -eq 1 && "$np_ok" -eq 1 ]]; then
       record "PASS" "P-584 Non-prod exposed to the internet" "No non-production ingress rule accepts traffic from anywhere"
     fi
   fi

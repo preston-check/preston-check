@@ -77,10 +77,17 @@ _pq_show() {
 # A parser that fails (awk error, unreadable file) must never read as "nothing found": the failure is
 # remembered, no PASS or SKIP is recorded for the site that failed, and the check ends in a WARN that
 # names the files the parser was given. Output is collected into the variable named by $1, and the
-# parser's status never depends on a reader that exits early.
+# parser's status never depends on a reader that exits early. Nothing large travels through the
+# environment: a string over the OS limit makes exec fail with E2BIG, awk never runs, and the result
+# reads as empty. File lists go on stdin.
+#
+# Filters inside $(...) pipelines run in subshells that cannot set a variable here, so a failing
+# filter appends to a scratch file and _fin_site_end turns that into the site's result.
 _FIN_PARSE_BAD=""
 _FIN_SITE_OK=1
 _fin_note_fail() { _FIN_SITE_OK=0; _FIN_PARSE_BAD="$_FIN_PARSE_BAD$1"$'\n'; }
+_FIN_FAIL_FILE="$(mktemp "${TMPDIR:-/tmp}/fin-parse.XXXXXX" 2>/dev/null)" || _FIN_FAIL_FILE=""
+[[ -n "$_FIN_FAIL_FILE" ]] || _fin_note_fail "$SRC"
 _fin_awk() {
   local _o _rc
   _o="$(set -o pipefail; printf '%s\n' "$2" | tr '\n' '\0' | PFX="$SRC/" LC_ALL=C xargs -0 awk "$3" 2>/dev/null)"; _rc=$?
@@ -88,7 +95,22 @@ _fin_awk() {
   [[ "$_rc" -eq 0 ]] || _fin_note_fail "$2"
   printf -v "$1" '%s' "$_o"
 }
+_fin_filter() {
+  LC_ALL=C awk "$@" && return 0
+  [[ -z "$_FIN_FAIL_FILE" ]] || printf 'x\n' >> "$_FIN_FAIL_FILE"
+  return 1
+}
+_fin_keep_listed() {
+  { printf '%s\n@@FIN-HITS@@\n' "$1"; cat; } | _fin_filter -F: 'BEGIN { ph = 0 } ph == 0 { if ($0 == "@@FIN-HITS@@") ph = 1; else ok[$0] = 1; next } ($1 in ok)'
+}
+_fin_site_end() {
+  [[ -n "$_FIN_FAIL_FILE" && -s "$_FIN_FAIL_FILE" ]] || return 0
+  : > "$_FIN_FAIL_FILE"
+  _fin_note_fail "$1"
+}
 _fin_parse_report() {
+  _fin_site_end "$SRC"
+  [[ -z "$_FIN_FAIL_FILE" ]] || rm -f "$_FIN_FAIL_FILE"
   [[ -n "$_FIN_PARSE_BAD" ]] || return 0
   record "WARN" "$1 Parser coverage" "A file could not be parsed (awk failed); findings above may be incomplete" "$(printf '%s\n' "$_FIN_PARSE_BAD" | sed '/^$/d;s/$/:1/' | _pq_show)"
 }
@@ -136,8 +158,8 @@ END { if (n > 0) flush() }
 '
 
 # Filters over _pq_scan output (file:line:text) that look at the matched text only, never at the path.
-_p586_has() { RE="$1" awk -F: '{ t = $0; sub(/^[^:]*:[^:]*:/, "", t); if (tolower(t) ~ ENVIRON["RE"]) print }'; }
-_p586_not() { RE="$1" awk -F: '{ t = $0; sub(/^[^:]*:[^:]*:/, "", t); if (tolower(t) !~ ENVIRON["RE"]) print }'; }
+_p586_has() { RE="$1" _fin_filter -F: '{ t = $0; sub(/^[^:]*:[^:]*:/, "", t); if (tolower(t) ~ ENVIRON["RE"]) print }'; }
+_p586_not() { RE="$1" _fin_filter -F: '{ t = $0; sub(/^[^:]*:[^:]*:/, "", t); if (tolower(t) !~ ENVIRON["RE"]) print }'; }
 
 OAUTH_RE='oauth|refresh_?token|access_?token|offline_access|client_?secret'
 oauth_files="$(_pq_files -i "$OAUTH_RE" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}")"
@@ -145,13 +167,15 @@ if [[ -z "$oauth_files" ]]; then
   record "SKIP" "P-586 OAuth token hygiene" "No OAuth integration code or configuration found"
 else
   # 1. Broad scopes.
+  _FIN_SITE_OK=1
   scope_any="$(_pq_scan -i "scopes?[\"']?[[:space:]]*[:=][[:space:]]*[\[(]?[[:space:]]*[\"'](\*|full[_-]?access|all|admin|read[_-]?write[_-]?all)[\"']|scope=(\*|full_access|all)([&\"' ]|\$)|https://mail\.google\.com/|auth/cloud-platform([\"' ,)]|\$)" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}")"
   scope_api="$(_pq_scan -i "scopes?[\"']?[[:space:]]*[:=][^;]*(offline_access|refresh_token)" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" | _p586_has '(^|[^a-z_])(api|full)([^a-z_]|$)')"
+  _fin_site_end "$SRC"
   scope_hits="$(printf '%s\n%s\n' "$scope_any" "$scope_api" | sed '/^$/d' | cut -d: -f1,2 | LC_ALL=C sort -u)"
   if [[ -n "$scope_hits" ]]; then
     cnt=$(printf '%s\n' "$scope_hits" | wc -l | tr -d ' ')
     record "WARN" "P-586 Broad OAuth scopes" "$cnt OAuth scope request(s) ask for everything (*, full_access, all, admin) or for api together with offline_access: an integration should hold the narrowest scope it uses" "$(printf '%s\n' "$scope_hits" | _pq_show)"
-  else
+  elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
     record "PASS" "P-586 Broad OAuth scopes" "No OAuth scope request asks for a wildcard or for api with offline access"
   fi
 
@@ -170,13 +194,15 @@ else
   fi
 
   # 3. Tokens in logs or URLs.
+  _FIN_SITE_OK=1
   log_hits="$(_pq_scan -i '(log|logger|logging|console|print|println|printf|puts|debug|info|warn|error)[A-Za-z_.]*\([^;]*(access|refresh|id)[_-]?token' "${_PQ_CODE[@]}" | _p586_not 'mask|redact|[*][*][*]|[.]length|len[(]|sha[0-9]|hash|is_?none|[!=]=[ \t]*(nil|null)|isempty|not[ \t]+(set|found)|missing')"
   url_hits="$(_pq_scan -i '[?&](access|refresh|id)_?token=' "${_PQ_CODE[@]}" "${_PQ_CONF[@]}")"
+  _fin_site_end "$SRC"
   tok_hits="$(printf '%s\n%s\n' "$log_hits" "$url_hits" | sed '/^$/d' | cut -d: -f1,2 | LC_ALL=C sort -u)"
   if [[ -n "$tok_hits" ]]; then
     cnt=$(printf '%s\n' "$tok_hits" | wc -l | tr -d ' ')
     record "WARN" "P-586 OAuth tokens in logs or URLs" "$cnt site(s) write an access, refresh or id token to a log or put it in a URL query string, where proxies, browsers and log stores keep it" "$(printf '%s\n' "$tok_hits" | _pq_show)"
-  else
+  elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
     record "PASS" "P-586 OAuth tokens in logs or URLs" "No access, refresh or id token is logged or placed in a URL query string"
   fi
 
