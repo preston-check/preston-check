@@ -4,6 +4,37 @@ All notable changes to Preston-Check are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — 2026-12-09 — Post-quantum readiness, and a pipeline review
+
+### Added — Post-quantum readiness family (P-361..P-378) and `--pqc`
+
+Eighteen new core checks, alongside the existing P-360 assessment, cover harvest-now-decrypt-later
+exposure (classical key exchange and key wrapping, TLS that blocks hybrid ML-KEM, SSH, IPsec and
+WireGuard), signatures and long-lived trust (signing, release signing chains, long-lived certificates),
+wallet and custody signing lock-in (ecrecover, secp256k1 and Ed25519 wallets, threshold ECDSA, address
+reuse, pairing-based zk), post-quantum adoption hygiene (broken and pre-standard algorithms,
+hand-written lattice code, derandomised encapsulation, stateful LMS/XMSS state safety) and migration
+readiness (hard-coded algorithms, undersized columns and buffers, CBOM and migration plan, KMS/HSM
+key specs). `preston-check --pqc` (and `pqc-only: 'true'` on the GitHub Action) runs only this family
+and prints an exposure summary by urgency; `--tag NAME` filters on the new `tags` metadata field.
+Design, coverage and remediation order: `docs/pqc-coverage.md`.
+
+### Fixed — Quality gate had been dead since 2026-10-18
+
+`ubuntu-latest` rolled to 26.04, where Playwright cannot install chromium, so the gate failed in
+seconds on every run and blocked all deploy workflows and every promotion PR: no release since
+v1.8.562, 46 promotion PRs stranded. Pinned the runner; `inv.browser-runner-pinned` guards the class.
+The orchestrate cycle now closes superseded promotion PRs (`inv.orchestrate-sweeps-superseded-prs`).
+
+### Fixed — Customer sign-in, install host and alerting
+
+The sign-in page told customers "Code sent" when the auth Worker had failed to send it (SES key dead
+since 2026-12-01); it now says so and names support. `get.preston-check.com` never served a valid
+certificate; its Worker now has a gated deploy workflow and `inv.every-worker-has-a-deploy-workflow`,
+and the GitHub Action installs from the release asset directly. The watchdog probes the public
+endpoints, reports the AWS error behind an SES failure, and mirrors its report into a GitHub issue
+when e-mail does not get through. Detail: `docs/pipeline-reliability.md`, addendum 2026-12-09.
+
 ## [1.8.6] — 2026-07-13 — Security & reliability overhaul
 
 The verification wall, self-monitoring, and promotion policy were audited and

@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="generator" content="pandoc" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
-  <meta name="dcterms.date" content="2026-05-04" />
+  <meta name="dcterms.date" content="2026-12-09" />
   <title>Preston-Check</title>
   <style>
     /* Default styles provided by pandoc.
@@ -283,6 +283,11 @@
     pre, code { font-size: 10pt; }
     h1 { page-break-before: auto; }
     h2 { page-break-after: avoid; }
+    /* A table may continue onto the next page, but never silently: column headers
+       repeat on every page it spans and no row splits across a break. */
+    thead { display: table-header-group; }
+    tr, th, td { page-break-inside: avoid; break-inside: avoid; }
+    table { page-break-inside: auto; }
   }
   </style>
 </head>
@@ -291,18 +296,19 @@
 <h1 class="title">Preston-Check</h1>
 <p class="subtitle">Pre-deployment security audit for fintech, narrowed
 and curated</p>
-<p class="date">2026-05-04</p>
+<p class="date">2026-12-09</p>
 </header>
 <h1 id="preston-check">Preston-Check</h1>
-<p><strong>294 hand-curated security checks across 33 reputable
-frameworks. Open source. Your code never leaves your
-machine.</strong></p>
+<p><strong>322 hand-curated security checks across 33 reputable
+frameworks, plus 1,031 more promoted from a verified threat-intel
+pipeline. Open source. Your code never leaves your machine.</strong></p>
 <p>Pre-deployment security tools have a quality problem: scanners that
 try to cover every domain end up covering none of them well.
-Preston-Check is fintech-narrow on purpose — the catalog is 294 checks
-built from real production audits, not 50,000 generic patterns crawled
-from public repos. Lower noise. Higher signal. Faster scans. Cleaner
-reports your auditor will actually read.</p>
+Preston-Check is fintech-narrow on purpose — the hand-curated catalog is
+322 checks (302 main and 20 deep smart-contract) built from real
+production audits, not 50,000 generic patterns crawled from public
+repos. Lower noise. Higher signal. Faster scans. Cleaner reports your
+auditor will actually read.</p>
 <h2 id="what-it-covers">What it covers</h2>
 <table>
 <colgroup>
@@ -363,9 +369,9 @@ applicable) the real-world incident that motivated it. Wormhole bridge.
 Cetus integer overflow. Beanstalk Farms governance attack. The catalog
 is the post-mortem turned into automated regression tests.</p>
 <h2 id="what-makes-it-different">What makes it different</h2>
-<p><strong>Curated, not crawled.</strong> 294 checks where each has a
-name, a story, and a citation. Not 50,000 patterns scraped from public
-repos.</p>
+<p><strong>Curated, not crawled.</strong> 322 hand-curated checks where
+each has a name, a story, and a citation. Not 50,000 patterns scraped
+from public repos.</p>
 <p><strong>AI auto-fix.</strong> Pass <code>--ai-fix</code> and every
 finding comes with a suggested unified-diff patch. Apply with
 <code>git apply</code>, ship the fix.</p>
@@ -379,6 +385,61 @@ hook.</p>
 <p><strong>Compliance evidence bundles.</strong> Filter by framework,
 generate a PDF mapped to the control catalog, hand it to your
 auditor.</p>
+<h2 id="post-quantum-readiness">Post-quantum readiness</h2>
+<p>Encrypted traffic and backups are being recorded today to be opened
+when a large quantum computer exists, and a blockchain public key, once
+published, never un-publishes. Nineteen checks (P-360 to P-378) find
+where your code relies on cryptography a quantum computer defeats, rank
+it by urgency, and show what would stop you migrating.</p>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr>
+<th>Area</th>
+<th>What it finds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Confidentiality (harvest now, decrypt later)</td>
+<td>Classical key agreement with no ML-KEM hybrid; TLS capped at 1.2 or
+pinned to classical groups; static RSA key exchange; SSH, IPsec and
+WireGuard with no post-quantum protection; RSA and ECIES wrapping of
+stored data; AES-128 for long-lived data</td>
+</tr>
+<tr>
+<td>Signatures and long-lived trust</td>
+<td>RSA, ECDSA and EdDSA signing with no post-quantum signature;
+classical release and code-signing chains; classical CA keys and
+certificates valid for five years or more</td>
+</tr>
+<tr>
+<td>Wallets, custody and ledgers</td>
+<td>secp256k1 and Ed25519 signing with no EIP-1271 or ERC-4337 seam;
+threshold-ECDSA stacks; reused deposit addresses and Taproot exposure;
+pairing-based zk proofs</td>
+</tr>
+<tr>
+<td>Adoption hygiene</td>
+<td>Broken algorithms (SIKE, Rainbow) and pre-standard Kyber and
+Dilithium; hand-written lattice code; derandomised encapsulation;
+stateful LMS and XMSS keys with no state safety</td>
+</tr>
+<tr>
+<td>Migration readiness</td>
+<td>Hard-coded algorithms; columns and buffers too small for a 3.3 KB
+ML-DSA signature; no cryptographic inventory (CBOM) or migration plan;
+RSA and EC KMS and HSM key specs</td>
+</tr>
+</tbody>
+</table>
+<p>Mapped to NIST FIPS 203, 204 and 205, SP 800-208, NSA CNSA 2.0 and
+PCI DSS 4.0 requirement 12.3.3. Run only these checks with
+<code>preston-check --pqc</code>, or set <code>pqc-only: 'true'</code>
+on the GitHub Action.</p>
 <h2 id="how-it-works">How it works</h2>
 <div class="sourceCode" id="cb1"><pre
 class="sourceCode bash"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">brew</span> trust <span class="at">--tap</span> preston-check/tap</span>
@@ -414,9 +475,9 @@ finding.</p>
 </tr>
 <tr>
 <td>Catalog</td>
-<td>All 294 checks</td>
-<td>All 294 checks</td>
-<td>All 294 checks + custom</td>
+<td>Every check (1,353)</td>
+<td>Every check (1,353)</td>
+<td>Every check + custom</td>
 </tr>
 <tr>
 <td>AI augmentation</td>
@@ -496,7 +557,7 @@ CVE feeds and recent breaches, so the catalog grows faster than humans
 alone can write it.</p>
 <h2 id="ready-to-start">Ready to start</h2>
 <div class="sourceCode" id="cb2"><pre
-class="sourceCode bash"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="ex">curl</span> <span class="at">-fsSL</span> https://get.preston-check.com/install.sh <span class="kw">|</span> <span class="fu">sh</span></span>
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="ex">curl</span> <span class="at">-fsSL</span> https://github.com/preston-check/preston-check/releases/latest/download/install.sh <span class="kw">|</span> <span class="fu">sh</span></span>
 <span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="ex">preston-check</span></span></code></pre></div>
 <p>Free forever. No signup. No telemetry by default. Apache 2.0.</p>
 <p>For enterprise: <code>sales@preston-check.com</code> For technical:

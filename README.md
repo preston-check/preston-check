@@ -4,7 +4,7 @@
 [![Release](https://github.com/preston-check/preston-check/actions/workflows/release.yml/badge.svg)](https://github.com/preston-check/preston-check/releases/latest)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-Apache 2.0 open-source, community-grown, fintech-focused. **294 automated security checks** spanning **33 reputable frameworks** run locally against your source code (284 main catalog + 10 deep smart-contract audit). Your code never leaves your machine unless you opt in. AI-augmented finding analysis and patch suggestions are available via `--ai-augment` / `--ai-fix`.
+Apache 2.0 open-source, community-grown, fintech-focused. **1,353 automated security checks** spanning **33 reputable frameworks** run locally against your source code (302 main catalog + 20 deep smart-contract audit + 1,031 promoted from the threat-intel pipeline), including 19 post-quantum readiness checks. Your code never leaves your machine unless you opt in. AI-augmented finding analysis and patch suggestions are available via `--ai-augment` / `--ai-fix`.
 
 Named after Preston X, a real hacker who created multiple fake accounts, bypassed 2FA, ran 21,201 automated session polling calls, and probed for race conditions and information leakage on a production fintech platform. This tool codifies the lessons learned from that attack — and from the broader fintech security catalog — into automated checks you can run before every deployment.
 
@@ -154,10 +154,22 @@ preston-check --framework "CCSS:9.0:Level2" # CCSS Level 2 self-assessment
 preston-check --framework "OWASP-SC-Top-10:2025"
 preston-check --framework FATF              # Travel Rule + sanctions
 preston-check --framework OFAC
-preston-check --framework FIPS              # NIST post-quantum readiness
+preston-check --framework FIPS              # checks mapped to NIST FIPS 203/204/205 and 197
+preston-check --pqc                         # only the post-quantum readiness checks
 ```
 
 Mapping is in `docs/crypto-frameworks.md`. Authoritative sources tracked in `docs/crypto-sources.md` so checks can be updated as frameworks evolve.
+
+## Post-quantum readiness (P-360..P-378)
+
+Nineteen checks find where a codebase relies on cryptography that a quantum computer defeats, ranked by urgency: classical key exchange and key wrapping that is being harvested today, TLS and SSH configuration that blocks hybrid ML-KEM, wallet and custody signing welded to secp256k1 or Ed25519, broken or pre-standard post-quantum algorithms, and the migration blockers (hard-coded algorithms, undersized columns and buffers, no cryptographic inventory or plan).
+
+```bash
+preston-check --pqc                    # run only the post-quantum checks
+preston-check --pqc --ci               # fail the build on any post-quantum FAIL
+```
+
+In GitHub Actions, set `pqc-only: 'true'`. Coverage, design decisions and remediation order are in [`docs/pqc-coverage.md`](docs/pqc-coverage.md).
 
 ## Existing check catalog
 

@@ -3,57 +3,73 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Preston-Check — Enterprise Security Audit Suite</title>
+<title>Preston-Check — Pre-Deployment Security Audit for Fintech</title>
 <style>
   @page { size: letter; margin: 0.6in; }
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; color: #1a1a2e; line-height: 1.5; background: white; }
   .page { max-width: 8.5in; margin: 0 auto; padding: 0.5in; }
+  .page-break { page-break-before: always; break-before: page; }
 
   /* Header */
-  .header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 24px; border-bottom: 3px solid #00C896; margin-bottom: 24px; }
+  .header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 14px; border-bottom: 3px solid #00C896; margin-bottom: 14px; }
   .logo { font-size: 28px; font-weight: 800; letter-spacing: -1px; }
   .logo span { color: #00C896; }
   .tagline { font-size: 11px; color: #666; text-transform: uppercase; letter-spacing: 2px; }
 
   /* Hero */
-  .hero { background: linear-gradient(135deg, #0a0f2c 0%, #1a1a3e 100%); color: white; padding: 32px; border-radius: 12px; margin-bottom: 24px; }
-  .hero h1 { font-size: 26px; font-weight: 700; margin-bottom: 8px; }
+  .hero { background: linear-gradient(135deg, #0a0f2c 0%, #1a1a3e 100%); color: white; padding: 22px 32px; border-radius: 12px; margin-bottom: 12px; }
+  .hero h1 { font-size: 25px; font-weight: 700; margin-bottom: 8px; line-height: 1.25; }
   .hero h1 span { color: #00C896; }
-  .hero p { font-size: 14px; opacity: 0.85; max-width: 600px; }
-  .hero-stats { display: flex; gap: 32px; margin-top: 20px; }
+  .hero p { font-size: 13px; opacity: 0.88; max-width: 620px; }
+  .hero-stats { display: flex; gap: 30px; margin-top: 18px; }
   .hero-stat { text-align: center; }
-  .hero-stat .num { font-size: 36px; font-weight: 800; color: #00C896; }
+  .hero-stat .num { font-size: 32px; font-weight: 800; color: #00C896; }
   .hero-stat .label { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; opacity: 0.7; }
 
   /* Sections */
-  h2 { font-size: 16px; font-weight: 700; color: #0a0f2c; margin: 20px 0 10px; padding-bottom: 4px; border-bottom: 2px solid #00C896; display: inline-block; }
+  h2 { font-size: 16px; font-weight: 700; color: #0a0f2c; margin: 18px 0 10px; padding-bottom: 4px; border-bottom: 2px solid #00C896; display: inline-block; }
   h3 { font-size: 13px; font-weight: 600; color: #333; margin: 12px 0 6px; }
-
-  /* Check grid */
-  .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px; }
-  .check { font-size: 10.5px; padding: 6px 10px; border-radius: 6px; border-left: 3px solid #00C896; background: #f8fafb; }
-  .check .code { font-weight: 700; color: #00C896; margin-right: 4px; }
-  .check .name { font-weight: 600; color: #1a1a2e; }
-  .check .desc { color: #666; margin-top: 2px; }
-
-  /* Theme headers */
-  .theme { font-size: 12px; font-weight: 700; color: white; background: #0a0f2c; padding: 6px 12px; border-radius: 6px; margin: 16px 0 8px; }
+  p.lead { font-size: 11.5px; color: #333; margin-bottom: 10px; }
 
   /* Features */
-  .features { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin: 16px 0; }
-  .feature { background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 12px; }
+  .features { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin: 8px 0; }
+  .feature { background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 11px; break-inside: avoid; }
   .feature h4 { font-size: 12px; font-weight: 700; color: #166534; margin-bottom: 4px; }
   .feature p { font-size: 10px; color: #444; }
 
-  /* Bottom */
-  .bottom { margin-top: 24px; padding-top: 16px; border-top: 2px solid #eee; display: flex; justify-content: space-between; align-items: center; }
-  .bottom-left { font-size: 10px; color: #888; }
-  .bottom-right { font-size: 11px; font-weight: 600; color: #00C896; }
+  /* Post-quantum callout */
+  .pq { background: linear-gradient(135deg, #0a0f2c 0%, #1a1a3e 100%); color: white; border-radius: 12px; padding: 14px 20px; margin: 10px 0; break-inside: avoid; }
+  .pq .badge { display: inline-block; font-size: 9px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase; background: #00C896; color: #0a0f2c; padding: 2px 8px; border-radius: 10px; margin-bottom: 8px; }
+  .pq h3 { color: white; font-size: 17px; margin: 0 0 6px; }
+  .pq p { font-size: 11px; opacity: 0.9; margin-bottom: 6px; }
+  .pq code { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 12px; background: rgba(255,255,255,0.12); padding: 3px 9px; border-radius: 5px; color: #00C896; }
 
   /* Origin story */
-  .origin { background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 14px; margin: 16px 0; font-size: 11px; }
+  .origin { background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 12px 14px; margin: 14px 0; font-size: 10.5px; break-inside: avoid; }
   .origin strong { color: #92400e; }
+
+  /* Tables: a table may continue onto a new page, but its headers repeat and no row splits */
+  table { width: 100%; border-collapse: collapse; font-size: 10px; margin: 8px 0 14px; }
+  thead { display: table-header-group; }
+  tr, th, td { page-break-inside: avoid; break-inside: avoid; }
+  th { text-align: left; background: #0a0f2c; color: white; font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.8px; padding: 6px 8px; }
+  td { padding: 6px 8px; border-bottom: 1px solid #e6eaee; vertical-align: top; }
+  td.id { white-space: nowrap; font-weight: 700; color: #00A57A; }
+  td.group { font-weight: 700; color: #0a0f2c; background: #f8fafb; }
+
+  /* Framework pills */
+  .pills { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0 12px; }
+  .pill { font-size: 9.5px; padding: 3px 9px; border-radius: 12px; border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; }
+  .pill.a { border-color: #00C896; background: #ecfdf5; color: #065f46; }
+
+  pre { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 10.5px; background: #0a0f2c; color: #e2e8f0; padding: 12px 14px; border-radius: 8px; margin: 8px 0 12px; white-space: pre-wrap; break-inside: avoid; }
+  pre .c { color: #94a3b8; }
+
+  /* Bottom */
+  .bottom { margin-top: 18px; padding-top: 14px; border-top: 2px solid #eee; display: flex; justify-content: space-between; align-items: center; break-inside: avoid; }
+  .bottom-left { font-size: 9.5px; color: #888; max-width: 4.6in; }
+  .bottom-right { font-size: 11px; font-weight: 600; color: #00C896; text-align: right; }
 
   @media print { .page { padding: 0; } }
 </style>
@@ -67,228 +83,113 @@
       <div class="tagline">Financial Infrastructure Security</div>
     </div>
     <div style="text-align: right;">
-      <div style="font-size: 18px; font-weight: 700;">Preston-Check</div>
-      <div style="font-size: 10px; color: #666;">Enterprise Security Audit Suite v4.0</div>
+      <div style="font-size: 15px; font-weight: 700;">Pre-deployment security audit</div>
+      <div style="font-size: 10px; color: #666;">Open source · Apache 2.0 · Runs on your machine</div>
     </div>
   </div>
 
   <div class="hero">
-    <h1>The Most Comprehensive Security Audit<br>for <span>Financial Platforms</span></h1>
-    <p>100 check categories, 276 test points, 100% compliance framework coverage. Built from real attack forensics, regulatory requirements, and fintech-specific patterns that no other tool covers. Now with Continuous Defense, Self-Healing Guardrails, and Mathematical Invariant verification.</p>
+    <h1>Security audits for <span>fintech and custody</span> that find what ships money to attackers, and what a quantum computer will break.</h1>
+    <p>1,353 automated checks across 33 reputable frameworks, hand-curated and auto-evolved from live threat intelligence. Every finding cites the control or the real incident it traces back to. Your code never leaves your machine.</p>
     <div class="hero-stats">
-      <div class="hero-stat"><div class="num">100</div><div class="label">Check Categories</div></div>
-      <div class="hero-stat"><div class="num">276</div><div class="label">Test Points</div></div>
-      <div class="hero-stat"><div class="num">100%</div><div class="label">Compliance Coverage</div></div>
-      <div class="hero-stat"><div class="num">6</div><div class="label">Frameworks</div></div>
+      <div class="hero-stat"><div class="num">1,353</div><div class="label">Automated checks</div></div>
+      <div class="hero-stat"><div class="num">33</div><div class="label">Frameworks</div></div>
+      <div class="hero-stat"><div class="num">19</div><div class="label">Post-quantum checks</div></div>
+      <div class="hero-stat"><div class="num">100%</div><div class="label">Local, airgap-capable</div></div>
     </div>
   </div>
 
-  <div class="origin">
-    <strong>Born from real-world incident response.</strong> Preston-Check was forged in the aftermath of a sophisticated, multi-vector attack against a live financial platform. The attacker exploited weaknesses that no off-the-shelf security scanner would have caught — 2FA bypass, session manipulation, race conditions on financial operations, and regulatory threshold evasion. Every check in this tool traces back to a real vulnerability discovered during that investigation and subsequent engagements.
-  </div>
-
-  <h2>What Makes Preston-Check Different</h2>
+  <h2>What makes it different</h2>
 
   <div class="features">
     <div class="feature">
-      <h4>Finance-Native</h4>
-      <p>Checks for BigDecimal enforcement, rounding modes, double-spend prevention, crypto AML screening, multi-signature custody integration — things generic security tools don't know about.</p>
+      <h4>Curated, not crawled</h4>
+      <p>322 hand-curated checks (302 main catalog and 20 deep smart-contract) each carry a name, a framework citation and the incident that motivated them. A further 1,031 are promoted from a verified threat-intel pipeline.</p>
     </div>
     <div class="feature">
-      <h4>Attack-Tested</h4>
-      <p>Every check maps to a real attack pattern from forensic analysis of production incidents. Not theoretical — proven against actual adversary behavior.</p>
+      <h4>Open scanner, paid portal</h4>
+      <p>Every check, every framework filter and every report format runs free under Apache 2.0. The commercial product wraps the output, not the engine. Repositories with an open-source licence get Pro free.</p>
     </div>
     <div class="feature">
-      <h4>6 Compliance Frameworks</h4>
-      <p>Every check mapped to PCI-DSS v4.0, SOC 2, ISO 27001, OWASP API Top 10, NIST CSF 2.0, and CIS Controls v8. 92% PCI-DSS coverage, 100% OWASP API.</p>
+      <h4>Private by design</h4>
+      <p>Telemetry is opt-in and <code>--airgap</code> blocks every outbound call. The privacy promise is auditable in a few lines of shell, which is what a regulated buyer's security team will ask for first.</p>
     </div>
     <div class="feature">
-      <h4>Continuous Defense</h4>
-      <p>Real-time threat detection engine: brute force, structuring, layering, dormant reactivation. Graduated response: LOG → THROTTLE → CHALLENGE → HOLD → FREEZE → ALERT. All fail-safe.</p>
+      <h4>AI-augmented, never AI-only</h4>
+      <p>The deterministic catalog runs first. An optional LLM pass then filters false positives, explains findings in plain English and, with <code>--ai-fix</code>, proposes a patch you apply with <code>git apply</code>.</p>
     </div>
     <div class="feature">
-      <h4>Self-Healing with Guardrails</h4>
-      <p>Automated threat response with four-level guardrails: per-rule caps, cooldown timers, confidence thresholds, and human-in-the-loop for irreversible actions. The system can hold and block but never release or approve.</p>
+      <h4>A catalog that keeps growing</h4>
+      <p>A threat-intel pipeline ingests CVE and advisory feeds, drafts candidate checks, runs them through a verification wall and shadow-deploys them before they can affect a customer's score.</p>
     </div>
     <div class="feature">
-      <h4>Virtuous Cycle</h4>
-      <p>Self-improving loop: diagnose → compare → learn (3 loops) → propose → approve → fix → verify. Score can only go up, never regress.</p>
-    </div>
-    <div class="feature">
-      <h4>Portal Integration</h4>
-      <p>Full Ops Portal UI: score progression, cycle history, individual item approval, threat detection dashboard, rule configuration, deploy button.</p>
-    </div>
-    <div class="feature">
-      <h4>Portable & Reusable</h4>
-      <p>Single config.yml per project. Runs on any fintech codebase (Java, TypeScript, Python, Go). Deploy to CI/CD in 5 minutes.</p>
+      <h4>One surface, every CI</h4>
+      <p>The same exit codes and the same Markdown report from the CLI, GitHub Action, GitLab CI, CircleCI, Docker, Homebrew and a pre-commit hook. A typical scan takes 30 seconds to 3 minutes.</p>
     </div>
   </div>
 
-  <h2>56 Check Categories Across 10 Themes</h2>
-
-  <div class="theme">1. Core Security (P-01 to P-10) — From Real Incident Response</div>
-  <div class="checks">
-    <div class="check"><span class="code">P-01</span><span class="name">Hardcoded Secrets</span><div class="desc">API keys, passwords, AWS keys in source</div></div>
-    <div class="check"><span class="code">P-02</span><span class="name">2FA Bypass</span><div class="desc">Code paths that skip authentication</div></div>
-    <div class="check"><span class="code">P-03</span><span class="name">Info Leakage</span><div class="desc">Exception messages in API responses</div></div>
-    <div class="check"><span class="code">P-04</span><span class="name">Rate Limiting</span><div class="desc">Endpoints without request throttling</div></div>
-    <div class="check"><span class="code">P-05</span><span class="name">Idempotency</span><div class="desc">Webhook replay and double-spend protection</div></div>
-    <div class="check"><span class="code">P-06</span><span class="name">Session Security</span><div class="desc">IP binding, TTL, session kill capability</div></div>
-    <div class="check"><span class="code">P-07</span><span class="name">Blacklist</span><div class="desc">Registration/KYC blacklist enforcement</div></div>
-    <div class="check"><span class="code">P-08</span><span class="name">Input Validation</span><div class="desc">SQL injection, command injection</div></div>
-    <div class="check"><span class="code">P-09</span><span class="name">Audit Trail</span><div class="desc">DB triggers, append-only ledger</div></div>
-    <div class="check"><span class="code">P-10</span><span class="name">Live Attacks</span><div class="desc">Real-time brute force, polling detection</div></div>
+  <div class="pq">
+    <span class="badge">New</span>
+    <h3>Post-quantum readiness: nineteen checks, one command</h3>
+    <p>Encrypted traffic and backups are being recorded today to be opened when a large quantum computer exists, and blockchain public keys, once published, never un-publish. Preston-Check finds where your code relies on cryptography that a quantum computer defeats, ranks it by urgency, and shows what would stop you migrating, across the languages, configuration, infrastructure-as-code and CI definitions you already have.</p>
+    <p><code>preston-check --pqc</code> &nbsp; runs only these checks. Also available as <code>pqc-only: 'true'</code> on the GitHub Action.</p>
   </div>
 
-  <div class="theme">2. Platform Security (P-11 to P-20)</div>
-  <div class="checks">
-    <div class="check"><span class="code">P-11</span><span class="name">TLS/Encryption</span></div>
-    <div class="check"><span class="code">P-12</span><span class="name">Financial Guards</span></div>
-    <div class="check"><span class="code">P-13</span><span class="name">Auth Enforcement</span></div>
-    <div class="check"><span class="code">P-14</span><span class="name">Dependency Security</span></div>
-    <div class="check"><span class="code">P-15</span><span class="name">CORS/CSRF</span></div>
-    <div class="check"><span class="code">P-16</span><span class="name">Error Handling</span></div>
-    <div class="check"><span class="code">P-17</span><span class="name">Secure Random</span></div>
-    <div class="check"><span class="code">P-18</span><span class="name">Data Privacy</span></div>
-    <div class="check"><span class="code">P-19</span><span class="name">API Versioning</span></div>
-    <div class="check"><span class="code">P-20</span><span class="name">Deploy Safety</span></div>
+  <div class="page-break"></div>
+
+  <h2>Post-quantum coverage (P-360 to P-378)</h2>
+  <p class="lead">Mapped to NIST FIPS 203, 204 and 205, SP 800-208, NSA CNSA 2.0 and PCI DSS 4.0 requirement 12.3.3 (cryptographic inventory and a plan for change). Findings are grouped by urgency: confidentiality first, because it is exposed today and cannot be fixed retroactively.</p>
+
+  <table>
+    <thead><tr><th>Area</th><th>Checks</th><th>What it finds</th></tr></thead>
+    <tbody>
+      <tr><td class="group">Confidentiality<br>(harvest now, decrypt later)</td><td class="id">P-361 · P-362 · P-363 · P-367 · P-368</td><td>Classical key agreement with no ML-KEM hybrid; TLS capped at 1.2 or pinned to classical groups that block hybrid key exchange, and static RSA key exchange; SSH, IPsec and WireGuard without a post-quantum protection; RSA and ECIES wrapping of stored data and keys; AES-128 for long-lived data.</td></tr>
+      <tr><td class="group">Signatures and<br>long-lived trust</td><td class="id">P-364 · P-365 · P-366</td><td>RSA, ECDSA and EdDSA signing with no post-quantum signature; classical release and code-signing chains (the first CNSA 2.0 deadline); classical CA keys and certificates valid for five years or more.</td></tr>
+      <tr><td class="group">Wallets, custody<br>and ledgers</td><td class="id">P-369 · P-370 · P-371</td><td>secp256k1 and Ed25519 signing welded into contracts and wallets with no EIP-1271 or ERC-4337 seam; threshold-ECDSA stacks; reused deposit addresses and Taproot exposure; pairing-based zk proofs and BLS signatures a quantum computer can forge.</td></tr>
+      <tr><td class="group">Post-quantum<br>adoption hygiene</td><td class="id">P-372 · P-373 · P-374</td><td>Broken algorithms (SIKE, Rainbow) and pre-standard Kyber and Dilithium; hand-written lattice arithmetic and derandomised encapsulation; stateful LMS and XMSS keys with no state safety, where a reused key is a forgery.</td></tr>
+      <tr><td class="group">Migration<br>readiness</td><td class="id">P-375 · P-376 · P-377 · P-378</td><td>Algorithms hard-coded across many files; columns and buffers too small for a 3.3 KB ML-DSA signature; no cryptographic inventory (CBOM) or written migration plan; RSA and EC KMS and HSM key specs with no post-quantum spec provisioned.</td></tr>
+      <tr><td class="group">Umbrella<br>assessment</td><td class="id">P-360</td><td>Readiness survey of classical primitives against documented migration references.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Coverage: 33 reputable frameworks</h2>
+  <div class="pills">
+    <span class="pill a">PCI-DSS v4.0</span><span class="pill a">PCI 3DS</span><span class="pill a">EMVCo 3DS 2.x</span><span class="pill a">MiCA (2024)</span><span class="pill a">TFR (2023)</span><span class="pill a">PSD2 + RTS</span><span class="pill a">DORA (2025)</span>
+    <span class="pill">NYDFS Part 500</span><span class="pill">FinCEN 31 CFR</span><span class="pill">OFAC SDN</span><span class="pill">MAS TRM</span><span class="pill">APRA CPS 234</span><span class="pill">RBI CSF</span><span class="pill">FATF 2023 / Travel Rule</span><span class="pill">SOC 2</span><span class="pill">ISO 27001:2022</span><span class="pill">ISO 22301</span><span class="pill">OWASP API Top 10</span><span class="pill">OWASP Top 10</span><span class="pill">OWASP Mobile</span><span class="pill">OWASP LLM</span><span class="pill">OWASP Smart Contract</span><span class="pill">NIST CSF 2.0</span><span class="pill">NIST SSDF</span><span class="pill">FIPS 203 / 204 / 205</span><span class="pill">CCSS v9.0</span><span class="pill">CIS Controls v8</span>
   </div>
 
-  <div class="theme">3. Compliance & Regulatory (P-21 to P-24)</div>
-  <div class="checks">
-    <div class="check"><span class="code">P-21</span><span class="name">PCI-DSS Card Data</span><div class="desc">Raw PAN detection, tokenization</div></div>
-    <div class="check"><span class="code">P-22</span><span class="name">AML Monitoring</span><div class="desc">CTR thresholds, structuring, SAR</div></div>
-    <div class="check"><span class="code">P-23</span><span class="name">KYC Document Security</span><div class="desc">S3 encryption, file validation</div></div>
-    <div class="check"><span class="code">P-24</span><span class="name">Data Retention</span><div class="desc">GDPR erasure, Redis TTL</div></div>
-  </div>
+  <div class="page-break"></div>
 
-  <div class="theme">4. Infrastructure (P-25 to P-28) + 5. API Security (P-29 to P-34)</div>
-  <div class="checks">
-    <div class="check"><span class="code">P-25</span><span class="name">AWS IAM Hygiene</span></div>
-    <div class="check"><span class="code">P-26</span><span class="name">Network Exposure</span></div>
-    <div class="check"><span class="code">P-27</span><span class="name">TLS Certificate (Live)</span></div>
-    <div class="check"><span class="code">P-28</span><span class="name">WAF & DDoS</span></div>
-    <div class="check"><span class="code">P-29</span><span class="name">Webhook Signatures</span></div>
-    <div class="check"><span class="code">P-30</span><span class="name">HMAC Integrity</span></div>
-    <div class="check"><span class="code">P-31</span><span class="name">BOLA (OWASP #1)</span></div>
-    <div class="check"><span class="code">P-32</span><span class="name">Mass Assignment</span></div>
-    <div class="check"><span class="code">P-33</span><span class="name">Resource Limits</span></div>
-    <div class="check"><span class="code">P-34</span><span class="name">SSRF Prevention</span></div>
-  </div>
+  <h2>Pricing</h2>
+  <table>
+    <thead><tr><th></th><th>Free</th><th>Pro</th><th>Enterprise</th></tr></thead>
+    <tbody>
+      <tr><td class="group">Price</td><td>$0, no signup</td><td>$999 per repo per year, or $4,999 per year unlimited</td><td>$29,999+ per year</td></tr>
+      <tr><td class="group">Catalog</td><td>Every check</td><td>Every check</td><td>Every check, plus custom authoring</td></tr>
+      <tr><td class="group">Reports</td><td>Markdown and local PDF</td><td>Branded PDF, compliance evidence bundles</td><td>Signed audit packages</td></tr>
+      <tr><td class="group">Portal</td><td>&mdash;</td><td>Multi-repo dashboard and trends, team seats</td><td>SSO (SAML, OIDC), white-label dashboards</td></tr>
+      <tr><td class="group">Support</td><td>Community</td><td>Priority e-mail</td><td>Dedicated contact, SLA, on-premise option</td></tr>
+    </tbody>
+  </table>
 
-  <div class="theme">6. Data Protection (P-35 to P-37) + 7. Operations (P-38 to P-40) + 8. Supply Chain (P-41 to P-43)</div>
-  <div class="checks">
-    <div class="check"><span class="code">P-35</span><span class="name">DB Encryption</span></div>
-    <div class="check"><span class="code">P-36</span><span class="name">Key Management</span></div>
-    <div class="check"><span class="code">P-37</span><span class="name">Backup & DR</span></div>
-    <div class="check"><span class="code">P-38</span><span class="name">Security Logging</span></div>
-    <div class="check"><span class="code">P-39</span><span class="name">Alerting</span></div>
-    <div class="check"><span class="code">P-40</span><span class="name">Incident Response</span></div>
-    <div class="check"><span class="code">P-41</span><span class="name">Dependency Pinning</span></div>
-    <div class="check"><span class="code">P-42</span><span class="name">CI/CD Security</span></div>
-    <div class="check"><span class="code">P-43</span><span class="name">Container Security</span></div>
-  </div>
+  <h2>Get started</h2>
+<pre><span class="c"># Homebrew (Apple Silicon macOS 15+, or Linux). brew trust is required on Homebrew 6.0+.</span>
+brew trust --tap preston-check/tap
+brew install preston-check/tap/preston-check
 
-  <div class="theme">9. Mobile & Frontend (P-44 to P-49)</div>
-  <div class="checks">
-    <div class="check"><span class="code">P-44</span><span class="name">Flutter Security</span></div>
-    <div class="check"><span class="code">P-45</span><span class="name">Mobile Network</span></div>
-    <div class="check"><span class="code">P-46</span><span class="name">Webhook Ordering</span></div>
-    <div class="check"><span class="code">P-47</span><span class="name">Reconciliation</span></div>
-    <div class="check"><span class="code">P-48</span><span class="name">React Frontend</span></div>
-    <div class="check"><span class="code">P-49</span><span class="name">Git History Secrets</span></div>
-  </div>
+<span class="c"># Any other platform</span>
+curl -fsSL https://github.com/preston-check/preston-check/releases/latest/download/install.sh | sh
 
-  <div class="theme">10. Finance-Specific Gold Standard (P-50 to P-56)</div>
-  <div class="checks">
-    <div class="check"><span class="code">P-50</span><span class="name">Transaction Integrity</span><div class="desc">BigDecimal, rounding, division safety</div></div>
-    <div class="check"><span class="code">P-51</span><span class="name">Privilege Escalation</span><div class="desc">Unguarded role/permission mutations</div></div>
-    <div class="check"><span class="code">P-52</span><span class="name">Timing Attacks</span><div class="desc">Constant-time comparison for secrets</div></div>
-    <div class="check"><span class="code">P-53</span><span class="name">Account Lifecycle</span><div class="desc">Locking, email change verification</div></div>
-    <div class="check"><span class="code">P-54</span><span class="name">API Key Management</span><div class="desc">Expiration, scoping, rotation</div></div>
-    <div class="check"><span class="code">P-55</span><span class="name">Crypto Address</span><div class="desc">Validation, whitelisting, AML screening</div></div>
-    <div class="check"><span class="code">P-56</span><span class="name">Multi-Signature</span><div class="desc">Dual approval, co-signer/TAP policies</div></div>
-  </div>
+preston-check --high-and-up --ci --report security-audit.md
+preston-check --pqc            <span class="c"># post-quantum readiness only</span></pre>
 
-  <div class="theme">11. Compliance Gap Coverage (P-57 to P-64)</div>
-  <div class="checks">
-    <div class="check"><span class="code">P-57</span><span class="name">Business Logic Abuse</span><div class="desc">OWASP API6 — bot detection, bulk guards</div></div>
-    <div class="check"><span class="code">P-58</span><span class="name">Vulnerability Scans</span><div class="desc">SAST/DAST evidence, scan reports</div></div>
-    <div class="check"><span class="code">P-59</span><span class="name">Security Policies</span><div class="desc">IR plan, DR plan, security policy docs</div></div>
-    <div class="check"><span class="code">P-60</span><span class="name">Email Security</span><div class="desc">SPF/DKIM/DMARC, injection</div></div>
-    <div class="check"><span class="code">P-61</span><span class="name">Privacy & Consent</span><div class="desc">GDPR, DSAR, data portability</div></div>
-    <div class="check"><span class="code">P-62</span><span class="name">Pentest Evidence</span><div class="desc">Reports, remediation tracking</div></div>
-    <div class="check"><span class="code">P-63</span><span class="name">Supply Chain</span><div class="desc">SBOM, dependency locking, vendor assessment</div></div>
-    <div class="check"><span class="code">P-64</span><span class="name">Recovery Testing</span><div class="desc">DR docs, backup config, health endpoints</div></div>
-  </div>
-
-  <div class="theme">12. Finance-Specific Extended Suite (P-65 to P-82) — THE DIFFERENTIATOR</div>
-  <div class="checks">
-    <div class="check"><span class="code">P-65</span><span class="name">Transaction Velocity</span><div class="desc">Structuring detection, cooling periods</div></div>
-    <div class="check"><span class="code">P-66</span><span class="name">Dormant Accounts</span><div class="desc">Reactivation, step-up auth, login anomaly</div></div>
-    <div class="check"><span class="code">P-67</span><span class="name">Cross-Account</span><div class="desc">Money mule, layering, beneficiary changes</div></div>
-    <div class="check"><span class="code">P-68</span><span class="name">Fee Manipulation</span><div class="desc">Negative fees, client-side bypass, centralization</div></div>
-    <div class="check"><span class="code">P-69</span><span class="name">Exchange Rate Safety</span><div class="desc">Stale rates, bounds, spread limits, rate lock</div></div>
-    <div class="check"><span class="code">P-70</span><span class="name">Settlement Finality</span><div class="desc">No deletion, no status rewind, append-only</div></div>
-    <div class="check"><span class="code">P-71</span><span class="name">Beneficial Ownership</span><div class="desc">UBO tracking, entity KYC</div></div>
-    <div class="check"><span class="code">P-72</span><span class="name">Sanctions Screening</span><div class="desc">OFAC, PEP, country restrictions</div></div>
-    <div class="check"><span class="code">P-73</span><span class="name">Transaction Limits</span><div class="desc">Per-tx, rolling, atomic enforcement</div></div>
-    <div class="check"><span class="code">P-74</span><span class="name">Proof of Reserves</span><div class="desc">Reconciliation, overdraft, double-entry</div></div>
-    <div class="check"><span class="code">P-75</span><span class="name">Audit Immutability</span><div class="desc">Triggers, append-only, integrity, retention</div></div>
-    <div class="check"><span class="code">P-76</span><span class="name">Payment State Machine</span><div class="desc">Valid transitions, terminal states, expiration</div></div>
-    <div class="check"><span class="code">P-77</span><span class="name">Withdrawal Controls</span><div class="desc">Limits, whitelist, cooldown, 2FA, manual review</div></div>
-    <div class="check"><span class="code">P-78</span><span class="name">Ledger Consistency</span><div class="desc">Atomic balance, drift detection, orphans</div></div>
-    <div class="check"><span class="code">P-79</span><span class="name">Regulatory Reporting</span><div class="desc">CTR, SAR, regulatory data export</div></div>
-    <div class="check"><span class="code">P-80</span><span class="name">Event Sourcing</span><div class="desc">History tables, point-in-time, data lineage</div></div>
-    <div class="check"><span class="code">P-81</span><span class="name">Financial Input Guards</span><div class="desc">Overflow, negative, NaN, precision, zero-amount</div></div>
-    <div class="check"><span class="code">P-82</span><span class="name">Continuous Defense</span><div class="desc">Real-time monitoring, auto-response, self-healing</div></div>
-  </div>
-
-  <div class="theme">13. Compliance Evidence Verification (P-83 to P-95) — THE PATH TO 100%</div>
-  <div class="checks">
-    <div class="check"><span class="code">P-83</span><span class="name">Physical Access</span><div class="desc">PCI-DSS Req 9 — badges, data center, visitor logs</div></div>
-    <div class="check"><span class="code">P-84</span><span class="name">Org Policies</span><div class="desc">PCI-DSS Req 12 — security policy, AUP, risk assessment, training</div></div>
-    <div class="check"><span class="code">P-85</span><span class="name">SOC 2 Availability</span><div class="desc">Capacity planning, SLA docs, redundancy</div></div>
-    <div class="check"><span class="code">P-86</span><span class="name">SOC 2 Confidentiality</span><div class="desc">Data classification, NDA, DLP controls</div></div>
-    <div class="check"><span class="code">P-87</span><span class="name">ISO Organizational</span><div class="desc">ISMS, threat intel, supplier mgmt, incident mgmt</div></div>
-    <div class="check"><span class="code">P-88</span><span class="name">ISO People</span><div class="desc">Screening, training, offboarding, remote work</div></div>
-    <div class="check"><span class="code">P-89</span><span class="name">ISO Physical</span><div class="desc">Data center, equipment, environmental monitoring</div></div>
-    <div class="check"><span class="code">P-90</span><span class="name">NIST Govern</span><div class="desc">Risk strategy, roles, cyber policy, supply chain</div></div>
-    <div class="check"><span class="code">P-91</span><span class="name">NIST Identify</span><div class="desc">Asset mgmt, risk assessment, improvement</div></div>
-    <div class="check"><span class="code">P-92</span><span class="name">NIST Recover</span><div class="desc">Recovery planning, stakeholder communication</div></div>
-    <div class="check"><span class="code">P-93</span><span class="name">CIS Assets</span><div class="desc">Service inventory, IaC, monitoring tools</div></div>
-    <div class="check"><span class="code">P-94</span><span class="name">CIS Training</span><div class="desc">Training program, phishing sims, secure coding</div></div>
-    <div class="check"><span class="code">P-95</span><span class="name">CIS Providers</span><div class="desc">Vendor assessment, pentest program, scan schedule</div></div>
-  </div>
-
-  <div class="theme">14. Mathematical Precision & Invariants (P-96 to P-100) — THE CROWN JEWEL</div>
-  <div class="checks">
-    <div class="check"><span class="code">P-96</span><span class="name">Integer Overflow</span><div class="desc">Safe math, cents conversion, unguarded arithmetic</div></div>
-    <div class="check"><span class="code">P-97</span><span class="name">Division Precision</span><div class="desc">RoundingMode, scale enforcement, float comparison</div></div>
-    <div class="check"><span class="code">P-98</span><span class="name">Currency Safety</span><div class="desc">Currency matching, ISO 4217, per-currency decimals</div></div>
-    <div class="check"><span class="code">P-99</span><span class="name">Boundary Values</span><div class="desc">Max/min amounts, threshold edges, null protection</div></div>
-    <div class="check"><span class="code">P-100</span><span class="name">Mathematical Invariants</span><div class="desc">Conservation of value, non-negativity, commutativity, idempotency, monotonicity</div></div>
-  </div>
-
-  <h2>Compliance Framework Coverage — 100% Across All Six</h2>
-  <div class="checks">
-    <div class="check"><span class="code">100%</span><span class="name">PCI-DSS v4.0</span><div class="desc">All 12 requirements — including physical (P-83) and organizational (P-84)</div></div>
-    <div class="check"><span class="code">100%</span><span class="name">SOC 2 Type II</span><div class="desc">All 5 Trust Services — Security, Availability, Processing Integrity, Confidentiality, Privacy</div></div>
-    <div class="check"><span class="code">100%</span><span class="name">ISO 27001:2022</span><div class="desc">All 93 Annex A controls — Organizational, People, Physical, Technological</div></div>
-    <div class="check"><span class="code">100%</span><span class="name">OWASP API Top 10</span><div class="desc">All 10 API security risks covered</div></div>
-    <div class="check"><span class="code">100%</span><span class="name">NIST CSF 2.0</span><div class="desc">All 6 functions — Govern, Identify, Protect, Detect, Respond, Recover</div></div>
-    <div class="check"><span class="code">100%</span><span class="name">CIS Controls v8</span><div class="desc">All 18 control groups — from asset inventory to penetration testing</div></div>
+  <div class="origin">
+    <strong>Named after the attacker.</strong> Preston-Check came out of the aftermath of a sophisticated, multi-vector attack on a live financial platform: 2FA bypass, session manipulation, race conditions on money movement and regulatory-threshold evasion. Every early check traces to a real weakness found in that investigation, and the catalog has grown from real audits and live threat intelligence since.
   </div>
 
   <div class="bottom">
-    <div class="bottom-left">
-      Preston-Check Enterprise Security Suite v4.0<br>
-      &copy; 2026 Preston Security. All rights reserved.<br>
-      Contact: info@preston-check.com
-    </div>
-    <div class="bottom-right">
-      preston-check.com
-    </div>
+    <div class="bottom-left">Catalog counts as of 2026-12-09: 302 main, 20 deep smart-contract, 1,031 threat-intel-promoted. Preston-Check is a public-good open-source project under the Apache 2.0 licence.</div>
+    <div class="bottom-right">sales@preston-check.com<br>github.com/preston-check/preston-check<br>preston-check.com</div>
   </div>
 
 </div>

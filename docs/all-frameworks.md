@@ -141,8 +141,10 @@ Coverage: extensive across all suites — Govern, Identify, Protect,
 Detect, Respond, Recover functions touched by approximately 100 checks.
 
 **NIST FIPS 203 / 204 / 205 (Post-Quantum Cryptography)**. Filter:
-`--framework FIPS` or `--framework "NIST-FIPS"`. Coverage: P-360 (PQC
-readiness assessment).
+`--framework FIPS` or `--framework "NIST-FIPS"`. Coverage: fifteen of the nineteen
+post-quantum checks (P-360 to P-378). Run the whole family with `--pqc`; see
+`docs/pqc-coverage.md`. The family also maps to NIST SP 800-208 (LMS/XMSS), NIST IR 8547,
+NSA CNSA 2.0 (`--framework CNSA`) and PCI DSS 4.0 requirements 4.2.1, 3.6 and 12.3.3.
 
 **NIST SSDF 1.1 (Secure Software Development Framework)**. Filter:
 `--framework "NIST-SSDF"`. Coverage: P-301 (smart contract reentrancy),

@@ -17,6 +17,7 @@ author_name: Preston-Check Maintainers
 author_github: prestoncheck
 frameworks: NIST-CSF:2.0:PR.DS, NIST-FIPS:204, NIST-FIPS:203, NIST-FIPS:205
 cwe: 327
+tags: pqc
 false_positive_rate: high
 performance_class: fast
 origin: NIST finalized FIPS 203/204/205 in 2024. Bank regulators (OCC, Federal Reserve, ECB) have begun signaling expected migration timelines; institutional custody is among the first wave of mandates.

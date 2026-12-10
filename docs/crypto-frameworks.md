@@ -132,14 +132,41 @@ Filter: `--framework NIST-CSF`
 | P-355 Blind Signing Prevention | PR.AC |
 | P-359 Pause / Circuit Breaker | RS.MI |
 | P-360 PQC Readiness | PR.DS |
+| P-361, P-362, P-363, P-367, P-368 (post-quantum confidentiality) | PR.DS |
 
 ## NIST Post-Quantum Cryptography (FIPS 203/204/205)
 
-Filter: `--framework FIPS` or `--framework "NIST-FIPS"`
+Filter: `--framework FIPS` or `--framework "NIST-FIPS"`. To run the whole post-quantum
+family regardless of framework mapping, use `--pqc` (see `docs/pqc-coverage.md`).
 
 | Check | Mapping |
 |---|---|
-| P-360 PQC Readiness Assessment | NIST-FIPS:203 (ML-KEM), 204 (ML-DSA), 205 (SLH-DSA) |
+| P-360 Post-Quantum Cryptography Readiness Assessment | NIST-FIPS: 204 (ML-DSA), 203 (ML-KEM), 205 (SLH-DSA) |
+| P-361 Post-Quantum Key Exchange Readiness | NIST-FIPS: 203 (ML-KEM) |
+| P-362 TLS Hybrid-KEM Compatibility | NIST-FIPS: 203 (ML-KEM) |
+| P-363 SSH, VPN and IPsec Key Exchange | NIST-FIPS: 203 (ML-KEM) |
+| P-364 Signature Algorithm Agility | NIST-FIPS: 204 (ML-DSA), 205 (SLH-DSA) |
+| P-365 Release and Code-Signing Chain | NIST-FIPS: 204 (ML-DSA), 205 (SLH-DSA) |
+| P-366 Long-Lived Certificates and Private PKI | NIST-FIPS: 204 (ML-DSA) |
+| P-367 Asymmetric Key Wrapping of Stored Data | NIST-FIPS: 203 (ML-KEM) |
+| P-368 Symmetric Key Strength After Grover | NIST-FIPS: 197 (AES) |
+| P-369 Wallet and Custody Signing Lock-In | NIST-FIPS: 204 (ML-DSA), 205 (SLH-DSA) |
+| P-372 Broken and Pre-Standard PQ Algorithms | NIST-FIPS: 203 (ML-KEM), 204 (ML-DSA), 205 (SLH-DSA) |
+| P-373 PQ Implementation Hygiene | NIST-FIPS: 203 (ML-KEM), 204 (ML-DSA), 205 (SLH-DSA) |
+| P-374 Stateful Hash-Signature State Safety | NIST-FIPS: 205 (SLH-DSA) |
+| P-376 PQ Size-Assumption Blast Radius | NIST-FIPS: 203 (ML-KEM), 204 (ML-DSA) |
+| P-378 KMS and HSM Key-Spec PQ Readiness | NIST-FIPS: 204 (ML-DSA), 203 (ML-KEM) |
+
+Related post-quantum mappings, with their filters:
+
+| Standard | Filter | Checks |
+|---|---|---|
+| NIST-SP:800-208 | `--framework "NIST-SP:800-208"` | P-365, P-374 |
+| NIST-IR:8547 | `--framework "NIST-IR"` | P-375, P-376, P-377 |
+| CNSA:2.0 | `--framework CNSA` | P-361, P-362, P-363, P-364, P-365, P-366, P-367, P-368, P-372, P-373, P-374, P-377, P-378 |
+| PCI-DSS:4.0:12.3.3 | `--framework "PCI-DSS:4.0:12.3.3"` | P-366, P-375, P-377 |
+| PCI-DSS:4.0:3.6 | `--framework "PCI-DSS:4.0:3.6"` | P-367, P-368 |
+| PCI-DSS:4.0:4.2.1 | `--framework "PCI-DSS:4.0:4.2.1"` | P-361, P-362, P-363 |
 
 ## OWASP Mobile Application Security Verification Standard 2.0
 

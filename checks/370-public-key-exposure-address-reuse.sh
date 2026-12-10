@@ -1,0 +1,95 @@
+#!/bin/bash
+
+: <<'PRESTON_META'
+schema_version: 1
+id: P-370
+name: Public-Key Exposure and Address Reuse
+description: Finds the code patterns that publish a public key on a ledger and keep it published. Fixed deposit and hot-wallet address constants that receive many payments reveal the key at the first spend and then keep being reused; Taproot and P2PK outputs commit the public key from the moment they are funded. Funds behind an address whose public key is on-chain are the first target of a quantum attacker, and the exposure cannot be undone.
+category: code-scan
+severity: medium
+languages: any
+min_tier: free
+runtime_class: static-grep
+evidence_required: false
+version: 1.0.0
+added_in: 1.9.0
+author_name: Preston-Check Maintainers
+author_github: prestoncheck
+frameworks: NIST-CSF:2.0:PR.DS, CCSS:9.0, ISO-27001:2022:8.24
+cwe: 327
+tags: pqc
+false_positive_rate: high
+performance_class: fast
+origin: A hashed address (P2PKH, P2WPKH) hides the public key until the first spend, which is why fresh-address-per-deposit hygiene doubles as quantum hygiene. Reused addresses, P2PK and Taproot key-path outputs, and Ethereum accounts that have ever sent a transaction all expose the key permanently. Heuristic by nature, so the false-positive rate is recorded as high.
+PRESTON_META
+
+echo "P-370: Public-Key Exposure and Address Reuse"
+
+# --- pqc-common:begin (byte-identical in every P-361..P-378 check; tests/lib/test_pqc_checks.sh enforces it)
+SRC="${SOURCE_DIR:-.}"; SRC="${SRC%/}"; [[ -n "$SRC" ]] || SRC=/
+_PQ_SKIP='(^|/)(tests?|__tests__|specs?|e2e|mocks?|examples?)/|\.(test|spec)\.[A-Za-z]+$|_test\.(go|py|rs)$|(^|/)test_[^/]*\.py$|(^|/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|go\.sum|composer\.lock|Gemfile\.lock|poetry\.lock)$|\.(min\.js|map)$'
+_PQ_XD=(--exclude-dir=node_modules --exclude-dir=.git --exclude-dir=vendor --exclude-dir=dist --exclude-dir=build --exclude-dir=target --exclude-dir=.venv --exclude-dir=venv --exclude-dir=third_party --exclude-dir=__pycache__ --exclude-dir=.next --exclude-dir=coverage)
+_PQ_CODE=(--include='*.ts' --include='*.tsx' --include='*.js' --include='*.jsx' --include='*.mjs' --include='*.cjs' --include='*.java' --include='*.kt' --include='*.kts' --include='*.scala' --include='*.groovy' --include='*.py' --include='*.go' --include='*.rs' --include='*.rb' --include='*.php' --include='*.cs' --include='*.swift' --include='*.m' --include='*.c' --include='*.cc' --include='*.cpp' --include='*.h' --include='*.hpp' --include='*.sol' --include='*.vy' --include='*.move' --include='*.dart' --include='*.sh')
+_PQ_CONF=(--include='*.conf' --include='*.cfg' --include='*.cnf' --include='*.ini' --include='*.yml' --include='*.yaml' --include='*.json' --include='*.toml' --include='*.properties' --include='*.tf' --include='*.tfvars' --include='*.hcl' --include='*.service' --include='*.sh' --include='*.sql' --include='*.j2' --include='*.template' --include='Dockerfile' --include='Makefile' --include='Caddyfile' --include='sshd_config' --include='ssh_config')
+_PQ_DEPS=(--include='package.json' --include='go.mod' --include='Cargo.toml' --include='requirements*.txt' --include='pyproject.toml' --include='Pipfile' --include='pom.xml' --include='build.gradle' --include='build.gradle.kts' --include='Gemfile' --include='composer.json' --include='*.csproj' --include='Package.swift' --include='*.podspec')
+_PQ_DOCS=(--include='*.md' --include='*.markdown' --include='*.rst' --include='*.txt' --include='*.adoc')
+# BSD grep is single-threaded and its cost grows with the number of alternatives, so list the
+# candidate files once and fan the grep out across cores. Falls back to one job if xargs has no -P.
+_PQ_JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+[[ "$_PQ_JOBS" -gt 8 ]] 2>/dev/null && _PQ_JOBS=8
+[[ "$_PQ_JOBS" -ge 1 ]] 2>/dev/null || _PQ_JOBS=1
+printf 'x\0' | xargs -0 -P 2 -n 1 true >/dev/null 2>&1 || _PQ_JOBS=1
+_pq_files() {
+  local ci="" a first=1
+  [[ "${1:-}" == "-i" ]] && { ci="-i"; shift; }
+  local pattern="$1"; shift
+  local -a prune=() names=()
+  for a in "${_PQ_XD[@]}"; do prune+=(-name "${a#--exclude-dir=}" -prune -o); done
+  for a in "$@"; do
+    [[ "$first" -eq 1 ]] || names+=(-o)
+    names+=(-name "${a#--include=}"); first=0
+  done
+  find "$SRC" "${prune[@]}" -type f \( "${names[@]}" \) -print 2>/dev/null \
+    | SKIP="$_PQ_SKIP" PFX="$SRC/" awk '{ r = $0; p = ENVIRON["PFX"]; if (index(r, p) == 1) r = substr(r, length(p) + 1); if (r !~ ENVIRON["SKIP"]) print }' \
+    | tr '\n' '\0' \
+    | xargs -0 -P "$_PQ_JOBS" -n 40 grep -lIE $ci -e "$pattern" 2>/dev/null \
+    | LC_ALL=C sort
+}
+_pq_scan() {
+  local ci="" files
+  [[ "${1:-}" == "-i" ]] && { ci="-i"; shift; }
+  local pattern="$1"; shift
+  files="$(_pq_files $ci "$pattern" "$@")"
+  [[ -n "$files" ]] || return 0
+  printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 grep -HnIE $ci -e "$pattern" 2>/dev/null
+}
+# --- pqc-common:end
+
+FIXED_RE='(deposit|receiv|hot|cold|treasury|custody|settlement)[A-Za-z_]*(address|addr)[A-Za-z_]*[[:space:]]*[:=][[:space:]]*.(0x[0-9a-fA-F]{40}|bc1[a-z0-9]{25,87}|tb1[a-z0-9]{25,87}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|[1-9A-HJ-NP-Za-km-z]{32,44}).'
+DERIVE_RE='deriveChild|derivePath|derive_address|deriveAddress|getnewaddress|getNewAddress|newAddress|generateAddress|bip32|bip44|bip84|HDNode|HDKey|hdkey|fromExtendedKey|xpub|ypub|zpub|derivation[_-]?path|avoid_reuse|per[-_ ]deposit'
+TAPROOT_RE='p2tr|bc1p|bech32m|[Tt]aproot|(^|[^A-Za-z0-9])P2PK([^A-Za-z0-9H]|$)|p2pk([^A-Za-z0-9h]|$)'
+
+emitted=0
+
+fixed="$(_pq_scan -i "$FIXED_RE" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}")"
+if [[ -n "$fixed" ]]; then
+  emitted=1
+  n=$(printf '%s\n' "$fixed" | wc -l | tr -d ' ')
+  derive="$(_pq_files -i "$DERIVE_RE" "${_PQ_CODE[@]}" | head -1)"
+  if [[ -n "$derive" ]]; then
+    record "PASS" "P-370 Fixed receive addresses" "$n fixed address constant(s); per-deposit derivation is also present (${derive#"$SRC"/})"
+  else
+    record "WARN" "P-370 Fixed receive addresses" "$n fixed deposit or hot-wallet address constant(s) and no per-deposit derivation: a reused address keeps its public key exposed after the first spend" "$(printf '%s\n' "$fixed" | head -10)"
+  fi
+fi
+
+tap="$(_pq_scan "$TAPROOT_RE" "${_PQ_CODE[@]}")"
+if [[ -n "$tap" ]]; then
+  emitted=1
+  n=$(printf '%s\n' "$tap" | wc -l | tr -d ' ')
+  record "WARN" "P-370 Taproot and P2PK outputs" "$n Taproot or P2PK reference(s): these outputs commit the public key on-chain from the moment they are funded; plan a script-path or commit-reveal migration" "$(printf '%s\n' "$tap" | head -10)"
+fi
+
+if [[ "$emitted" -eq 0 ]]; then
+  record "SKIP" "P-370 Public-key exposure" "No fixed receive addresses or key-revealing output types found"
+fi

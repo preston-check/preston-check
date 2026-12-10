@@ -81,6 +81,11 @@ hr { border: 0; border-top: 1px solid var(--rule); margin: 2em 0; }
   pre, code { font-size: 10pt; }
   h1 { page-break-before: auto; }
   h2 { page-break-after: avoid; }
+  /* A table may continue onto the next page, but never silently: column headers
+     repeat on every page it spans and no row splits across a break. */
+  thead { display: table-header-group; }
+  tr, th, td { page-break-inside: avoid; break-inside: avoid; }
+  table { page-break-inside: auto; }
 }
 CSS
 )
@@ -114,7 +119,9 @@ render_one() {
   rm -f "$css_tmp"
 
   if [[ "$PDF_CMD" == "chrome" ]]; then
-    "$CHROME" --headless --disable-gpu --no-margins \
+    # --no-pdf-header-footer: Chrome's default header and footer print the render
+    # time and the local file:// path of the build machine on every page.
+    "$CHROME" --headless --disable-gpu --no-margins --no-pdf-header-footer \
       --print-to-pdf="$out_pdf" "file://$out_html" 2>/dev/null
   elif [[ "$PDF_CMD" == "wkhtmltopdf" ]]; then
     wkhtmltopdf --quiet "$out_html" "$out_pdf" 2>/dev/null
@@ -131,11 +138,21 @@ echo "Rendering docs to $OUT/"
 echo "PDF renderer: $PDF_CMD"
 echo ""
 
-# Render every .md file under docs/, except _rendered itself.
-while IFS= read -r f; do
-  render_one "$f"
-  count=$((count + 1))
-done < <(find "$DOCS" -type f -name '*.md' -not -path "$OUT/*" | sort)
+# With file arguments, render only those (paths under docs/); with none, render
+# every .md file under docs/, except _rendered itself.
+if [[ $# -gt 0 ]]; then
+  for f in "$@"; do
+    abs="$(cd "$(dirname "$f")" && pwd)/$(basename "$f")"
+    [[ "$abs" == "$DOCS"/* ]] || { echo "error: $f is not under $DOCS" >&2; exit 1; }
+    render_one "$abs"
+    count=$((count + 1))
+  done
+else
+  while IFS= read -r f; do
+    render_one "$f"
+    count=$((count + 1))
+  done < <(find "$DOCS" -type f -name '*.md' -not -path "$OUT/*" | sort)
+fi
 
 
 # Generate a top-level index.html linking every rendered doc.

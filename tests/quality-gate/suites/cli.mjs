@@ -46,7 +46,10 @@ export async function run(r, root) {
   r.contains('cli.help', 'help advertises CI mode', help.out, '--ci');
 
   // --- the existing lib test harness ---
-  const libTests = sh('bash', [join(root, 'tests', 'run-tests.sh')], { cwd: root });
+  // The post-quantum family's tests run every check against three fixture trees
+  // and drive the CLI; give the suite headroom over the 240s default rather than
+  // let a slow runner turn into a failed gate that blocks every deploy.
+  const libTests = sh('bash', [join(root, 'tests', 'run-tests.sh')], { cwd: root, timeout: 600000 });
   r.equal('cli.lib-tests', 'tests/run-tests.sh passes', libTests.code, 0);
   if (libTests.code !== 0) {
     info(libTests.out.split('\n').filter(l => /FAIL/.test(l)).slice(0, 10).join('\n'));

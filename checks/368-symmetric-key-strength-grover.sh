@@ -1,0 +1,91 @@
+#!/bin/bash
+
+: <<'PRESTON_META'
+schema_version: 1
+id: P-368
+name: Symmetric Key Strength After Grover
+description: Finds AES-128 used for data that must stay confidential for years. Grover's algorithm roughly halves the effective strength of a symmetric key, taking AES-128 to about 64 bits against a quantum adversary, while AES-256 keeps a comfortable margin. This is a margin issue, not a break, which is why the default severity is low; NSA CNSA 2.0 nevertheless requires AES-256.
+category: code-scan
+severity: low
+languages: any
+min_tier: free
+runtime_class: static-grep
+evidence_required: false
+version: 1.0.0
+added_in: 1.9.0
+author_name: Preston-Check Maintainers
+author_github: prestoncheck
+frameworks: NIST-FIPS:197, NIST-CSF:2.0:PR.DS, ISO-27001:2022:8.24, PCI-DSS:4.0:3.6, CNSA:2.0
+cwe: 326
+tags: pqc
+false_positive_rate: medium
+performance_class: fast
+origin: Grover's search gives a quadratic speed-up on exhaustive key search. NIST treats AES-128 as acceptable, but CNSA 2.0 mandates AES-256 for national security systems, and the cost of moving to 256-bit keys is negligible when done at design time rather than as a migration.
+PRESTON_META
+
+echo "P-368: Symmetric Key Strength After Grover"
+
+# --- pqc-common:begin (byte-identical in every P-361..P-378 check; tests/lib/test_pqc_checks.sh enforces it)
+SRC="${SOURCE_DIR:-.}"; SRC="${SRC%/}"; [[ -n "$SRC" ]] || SRC=/
+_PQ_SKIP='(^|/)(tests?|__tests__|specs?|e2e|mocks?|examples?)/|\.(test|spec)\.[A-Za-z]+$|_test\.(go|py|rs)$|(^|/)test_[^/]*\.py$|(^|/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|go\.sum|composer\.lock|Gemfile\.lock|poetry\.lock)$|\.(min\.js|map)$'
+_PQ_XD=(--exclude-dir=node_modules --exclude-dir=.git --exclude-dir=vendor --exclude-dir=dist --exclude-dir=build --exclude-dir=target --exclude-dir=.venv --exclude-dir=venv --exclude-dir=third_party --exclude-dir=__pycache__ --exclude-dir=.next --exclude-dir=coverage)
+_PQ_CODE=(--include='*.ts' --include='*.tsx' --include='*.js' --include='*.jsx' --include='*.mjs' --include='*.cjs' --include='*.java' --include='*.kt' --include='*.kts' --include='*.scala' --include='*.groovy' --include='*.py' --include='*.go' --include='*.rs' --include='*.rb' --include='*.php' --include='*.cs' --include='*.swift' --include='*.m' --include='*.c' --include='*.cc' --include='*.cpp' --include='*.h' --include='*.hpp' --include='*.sol' --include='*.vy' --include='*.move' --include='*.dart' --include='*.sh')
+_PQ_CONF=(--include='*.conf' --include='*.cfg' --include='*.cnf' --include='*.ini' --include='*.yml' --include='*.yaml' --include='*.json' --include='*.toml' --include='*.properties' --include='*.tf' --include='*.tfvars' --include='*.hcl' --include='*.service' --include='*.sh' --include='*.sql' --include='*.j2' --include='*.template' --include='Dockerfile' --include='Makefile' --include='Caddyfile' --include='sshd_config' --include='ssh_config')
+_PQ_DEPS=(--include='package.json' --include='go.mod' --include='Cargo.toml' --include='requirements*.txt' --include='pyproject.toml' --include='Pipfile' --include='pom.xml' --include='build.gradle' --include='build.gradle.kts' --include='Gemfile' --include='composer.json' --include='*.csproj' --include='Package.swift' --include='*.podspec')
+_PQ_DOCS=(--include='*.md' --include='*.markdown' --include='*.rst' --include='*.txt' --include='*.adoc')
+# BSD grep is single-threaded and its cost grows with the number of alternatives, so list the
+# candidate files once and fan the grep out across cores. Falls back to one job if xargs has no -P.
+_PQ_JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+[[ "$_PQ_JOBS" -gt 8 ]] 2>/dev/null && _PQ_JOBS=8
+[[ "$_PQ_JOBS" -ge 1 ]] 2>/dev/null || _PQ_JOBS=1
+printf 'x\0' | xargs -0 -P 2 -n 1 true >/dev/null 2>&1 || _PQ_JOBS=1
+_pq_files() {
+  local ci="" a first=1
+  [[ "${1:-}" == "-i" ]] && { ci="-i"; shift; }
+  local pattern="$1"; shift
+  local -a prune=() names=()
+  for a in "${_PQ_XD[@]}"; do prune+=(-name "${a#--exclude-dir=}" -prune -o); done
+  for a in "$@"; do
+    [[ "$first" -eq 1 ]] || names+=(-o)
+    names+=(-name "${a#--include=}"); first=0
+  done
+  find "$SRC" "${prune[@]}" -type f \( "${names[@]}" \) -print 2>/dev/null \
+    | SKIP="$_PQ_SKIP" PFX="$SRC/" awk '{ r = $0; p = ENVIRON["PFX"]; if (index(r, p) == 1) r = substr(r, length(p) + 1); if (r !~ ENVIRON["SKIP"]) print }' \
+    | tr '\n' '\0' \
+    | xargs -0 -P "$_PQ_JOBS" -n 40 grep -lIE $ci -e "$pattern" 2>/dev/null \
+    | LC_ALL=C sort
+}
+_pq_scan() {
+  local ci="" files
+  [[ "${1:-}" == "-i" ]] && { ci="-i"; shift; }
+  local pattern="$1"; shift
+  files="$(_pq_files $ci "$pattern" "$@")"
+  [[ -n "$files" ]] || return 0
+  printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 grep -HnIE $ci -e "$pattern" 2>/dev/null
+}
+# --- pqc-common:end
+
+AES128_RE='aes-?128|A128(GCM|CBC-HS256|KW)|AES/[A-Z]+/[A-Za-z0-9]+.*128|(KeyGenerator|generateKey|keySize|key_size|keylen)[^0-9]{0,12}128([^0-9]|$)|bit_length[[:space:]]*=[[:space:]]*128([^0-9]|$)|name:[[:space:]]*.AES-(GCM|CBC|CTR|KW).[^}]*length:[[:space:]]*128([^0-9]|$)'
+AES256_RE='aes-?256|A256(GCM|KW|CBC-HS512)'
+
+a128="$(_pq_scan -i "$AES128_RE" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}")"
+# Java and friends size the key on a separate line from the KeyGenerator, so
+# look for init(128) inside the files that use a KeyGenerator at all.
+java_128=""
+while IFS= read -r f; do
+  [[ -n "$f" ]] || continue
+  hit="$(grep -HnE '\.init\([[:space:]]*128[[:space:]]*[,)]' "$f" 2>/dev/null || true)"
+  [[ -n "$hit" ]] && java_128="${java_128}${hit}"$'\n'
+done <<< "$(_pq_files 'KeyGenerator' --include='*.java' --include='*.kt' --include='*.scala' --include='*.groovy')"
+a128="$(printf '%s\n%s\n' "$a128" "$java_128" | grep -v '^$' || true)"
+if [[ -z "$a128" ]]; then
+  record "SKIP" "P-368 Symmetric key strength" "No AES-128 usage found"
+else
+  n=$(printf '%s\n' "$a128" | wc -l | tr -d ' ')
+  a256="$(_pq_files -i "$AES256_RE" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" | head -1)"
+  if [[ -n "$a256" ]]; then
+    record "WARN" "P-368 Symmetric key strength" "$n AES-128 site(s) alongside AES-256 elsewhere: standardise on 256-bit keys for long-lived data" "$(printf '%s\n' "$a128" | head -10)"
+  else
+    record "WARN" "P-368 Symmetric key strength" "$n AES-128 site(s): about 64-bit strength against Grover; use AES-256 for data that must stay confidential past ~2035" "$(printf '%s\n' "$a128" | head -10)"
+  fi
+fi
