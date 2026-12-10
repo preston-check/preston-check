@@ -80,7 +80,7 @@ Don't sell to everyone. Three concentric circles:
 
 ### Cold email — fintech founder
 
-Subject: `<Name>, 294 fintech-specific security checks for ~10 mins of your time`
+Subject: `<Name>, 322 fintech-specific security checks for ~10 mins of your time`
 
 ```
 Hi <Name>,
@@ -88,7 +88,7 @@ Hi <Name>,
 I built Preston-Check for the gap I kept hitting at <fintech-vertical>:
 generic security scanners flag 50 issues per scan and 45 are noise.
 
-It's 294 hand-curated checks scoped specifically to fintech compliance —
+It's 322 hand-curated checks scoped specifically to fintech compliance —
 PCI-DSS, MiCA, DORA, NYDFS, OWASP API + Smart Contract Top 10, FATF Travel
 Rule. Open-source under Apache 2.0. The catalog is built from real
 incident post-mortems (Wormhole, Cetus, Beanstalk Farms, the 21,201-call
@@ -122,7 +122,7 @@ without manual reformatting. Preston-Check ships compliance evidence
 bundles mapped directly to PCI-DSS / SOC 2 / ISO 27001 / MiCA / DORA
 control catalogs — the bundle IS the evidence document.
 
-Open-source scanner (294 checks). Closed SaaS layer wraps the output as
+Open-source scanner (322 hand-curated checks, 1,353 in all). Closed SaaS layer wraps the output as
 the auditor-ready PDF. $4,999/year unlimited repos.
 
 I've got 5 founding-customer slots at 50% off the first year. Code:
@@ -145,7 +145,7 @@ Subject: `<Mutual contact> mentioned you might find this useful`
 product / dealing with security tooling fatigue>. Preston-Check might
 help.
 
-It's a fintech-narrow pre-deployment security scanner — 294 hand-curated
+It's a fintech-narrow pre-deployment security scanner — 322 hand-curated
 checks scoped to PCI-DSS, MiCA, DORA, OWASP API + Smart Contract Top 10,
 FATF, etc. Open-source under Apache 2.0, scans run locally (no source
 code leaves your machine), AI-augmented findings include suggested
@@ -164,7 +164,7 @@ patches it produces if useful. Otherwise enjoy.
 
 ```
 Hey <Name>, saw your post about <recent SOC 2 / MiCA / Solidity audit
-topic>. Built Preston-Check (preston-check.com) — 294 fintech-narrow
+topic>. Built Preston-Check (preston-check.com) — 322 fintech-narrow
 security checks + AI auto-fix, open source. Worth a look if you're
 preparing for an audit.
 ```
@@ -221,7 +221,7 @@ The wow-moment sequence in order. Don't deviate; this is what works.
 brew trust --tap preston-check/tap && brew install preston-check/tap/preston-check
 preston-check --high-and-up
 ```
-Let it run. Talk while the output streams: explain the 294 checks,
+Let it run. Talk while the output streams: explain the 322 hand-curated checks,
 the catalog curation, the 1.3M traces it was validated against. By
 the time you're done explaining, the scan is done.
 
@@ -271,7 +271,7 @@ The eight most common objections and the one-line responses that work:
 | "We already use Snyk" | "Snyk is excellent for general-purpose. We're fintech-narrow — different cohort. Customers run both. Want to compare reports?" |
 | "We don't have budget" | "Free tier is the same scanner — you only pay for the audit-ready packaging. Try the free version first." |
 | "We don't want our code leaving our machines" | "It doesn't. Scans run locally. The opt-in telemetry is aggregate scores only, no source." |
-| "Too many tools already" | "Replaces Semgrep + Snyk Code + a manual fintech-checklist spreadsheet for the 294 fintech-specific checks. Reduces your stack, doesn't add to it." |
+| "Too many tools already" | "Replaces Semgrep + Snyk Code + a manual fintech-checklist spreadsheet for the 322 fintech-specific checks. Reduces your stack, doesn't add to it." |
 | "We need SSO / SOC 2 / Enterprise features" | "All on the Enterprise tier — let's get on a call with sales@preston-check.com." |
 | "Open source — what's your moat?" | "The catalog is curated, not crawled. AI auto-fix improves with scan volume. The annual State of Fintech Security report is the canonical industry benchmark in 2-3 years. Open source IS the funnel." |
 | "We need a security review of your tool first" | "Read the source — it's all on GitHub. Apache 2.0. SECURITY.md has our disclosure policy. Happy to answer specific questions." |

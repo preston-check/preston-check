@@ -1,0 +1,9 @@
+name: release
+on: { push: { tags: ['v*'] } }
+env:
+  SIGNING_ALGORITHM: ML-DSA-65
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: cosign sign --key cosign.key ghcr.io/example/app:${{ github.ref_name }}

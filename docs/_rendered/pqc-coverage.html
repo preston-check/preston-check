@@ -1,0 +1,770 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>pqc-coverage</title>
+  <style>
+    /* Default styles provided by pandoc.
+    ** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+    */
+    html {
+      color: #1a1a1a;
+      background-color: #fdfdfd;
+    }
+    body {
+      margin: 0 auto;
+      max-width: 36em;
+      padding-left: 50px;
+      padding-right: 50px;
+      padding-top: 50px;
+      padding-bottom: 50px;
+      hyphens: auto;
+      overflow-wrap: break-word;
+      text-rendering: optimizeLegibility;
+      font-kerning: normal;
+    }
+    @media (max-width: 600px) {
+      body {
+        font-size: 0.9em;
+        padding: 12px;
+      }
+      h1 {
+        font-size: 1.8em;
+      }
+    }
+    @media print {
+      html {
+        background-color: white;
+      }
+      body {
+        background-color: transparent;
+        color: black;
+        font-size: 12pt;
+      }
+      p, h2, h3 {
+        orphans: 3;
+        widows: 3;
+      }
+      h2, h3, h4 {
+        page-break-after: avoid;
+      }
+    }
+    p {
+      margin: 1em 0;
+    }
+    a {
+      color: #1a1a1a;
+    }
+    a:visited {
+      color: #1a1a1a;
+    }
+    img {
+      max-width: 100%;
+    }
+    svg {
+      height: auto;
+      max-width: 100%;
+    }
+    h1, h2, h3, h4, h5, h6 {
+      margin-top: 1.4em;
+    }
+    h5, h6 {
+      font-size: 1em;
+      font-style: italic;
+    }
+    h6 {
+      font-weight: normal;
+    }
+    ol, ul {
+      padding-left: 1.7em;
+      margin-top: 1em;
+    }
+    li > ol, li > ul {
+      margin-top: 0;
+    }
+    blockquote {
+      margin: 1em 0 1em 1.7em;
+      padding-left: 1em;
+      border-left: 2px solid #e6e6e6;
+      color: #606060;
+    }
+    code {
+      font-family: Menlo, Monaco, Consolas, 'Lucida Console', monospace;
+      font-size: 85%;
+      margin: 0;
+      hyphens: manual;
+    }
+    pre {
+      margin: 1em 0;
+      overflow: auto;
+    }
+    pre code {
+      padding: 0;
+      overflow: visible;
+      overflow-wrap: normal;
+    }
+    .sourceCode {
+     background-color: transparent;
+     overflow: visible;
+    }
+    hr {
+      border: none;
+      border-top: 1px solid #1a1a1a;
+      height: 1px;
+      margin: 1em 0;
+    }
+    table {
+      margin: 1em 0;
+      border-collapse: collapse;
+      width: 100%;
+      overflow-x: auto;
+      display: block;
+      font-variant-numeric: lining-nums tabular-nums;
+    }
+    table caption {
+      margin-bottom: 0.75em;
+    }
+    tbody {
+      margin-top: 0.5em;
+      border-top: 1px solid #1a1a1a;
+      border-bottom: 1px solid #1a1a1a;
+    }
+    th {
+      border-top: 1px solid #1a1a1a;
+      padding: 0.25em 0.5em 0.25em 0.5em;
+    }
+    td {
+      padding: 0.125em 0.5em 0.25em 0.5em;
+    }
+    header {
+      margin-bottom: 4em;
+      text-align: center;
+    }
+    #TOC li {
+      list-style: none;
+    }
+    #TOC ul {
+      padding-left: 1.3em;
+    }
+    #TOC > ul {
+      padding-left: 0;
+    }
+    #TOC a:not(:hover) {
+      text-decoration: none;
+    }
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {   }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { color: #ff0000; font-weight: bold; } /* Alert */
+    code span.an { color: #60a0b0; font-weight: bold; font-style: italic; } /* Annotation */
+    code span.at { color: #7d9029; } /* Attribute */
+    code span.bn { color: #40a070; } /* BaseN */
+    code span.bu { color: #008000; } /* BuiltIn */
+    code span.cf { color: #007020; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #4070a0; } /* Char */
+    code span.cn { color: #880000; } /* Constant */
+    code span.co { color: #60a0b0; font-style: italic; } /* Comment */
+    code span.cv { color: #60a0b0; font-weight: bold; font-style: italic; } /* CommentVar */
+    code span.do { color: #ba2121; font-style: italic; } /* Documentation */
+    code span.dt { color: #902000; } /* DataType */
+    code span.dv { color: #40a070; } /* DecVal */
+    code span.er { color: #ff0000; font-weight: bold; } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { color: #40a070; } /* Float */
+    code span.fu { color: #06287e; } /* Function */
+    code span.im { color: #008000; font-weight: bold; } /* Import */
+    code span.in { color: #60a0b0; font-weight: bold; font-style: italic; } /* Information */
+    code span.kw { color: #007020; font-weight: bold; } /* Keyword */
+    code span.op { color: #666666; } /* Operator */
+    code span.ot { color: #007020; } /* Other */
+    code span.pp { color: #bc7a00; } /* Preprocessor */
+    code span.sc { color: #4070a0; } /* SpecialChar */
+    code span.ss { color: #bb6688; } /* SpecialString */
+    code span.st { color: #4070a0; } /* String */
+    code span.va { color: #19177c; } /* Variable */
+    code span.vs { color: #4070a0; } /* VerbatimString */
+    code span.wa { color: #60a0b0; font-weight: bold; font-style: italic; } /* Warning */
+  </style>
+  <style>
+  :root {
+    --ink: #0B1F3A; --paper: #FFFFFF; --paper-2: #F8FAFC; --rule: #E2E8F0;
+    --mute: #475569; --mute-2: #94A3B8; --accent: #10B981; --accent-2: #2563EB;
+    --bad: #DC2626; --warn: #F59E0B;
+    --serif: ui-serif, Georgia, "Times New Roman", serif;
+    --sans: ui-sans-serif, system-ui, -apple-system, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { font-family: var(--sans); font-size: 16px; line-height: 1.65; color: var(--ink);
+         max-width: 780px; margin: 48px auto; padding: 0 32px; background: var(--paper);
+         -webkit-font-smoothing: antialiased; }
+  h1, h2, h3, h4 { font-family: var(--serif); font-weight: 600; color: var(--ink);
+                   letter-spacing: -0.01em; line-height: 1.2; margin: 1.4em 0 0.5em; }
+  h1 { font-size: 38px; border-bottom: 2px solid var(--rule); padding-bottom: 0.3em;
+       margin-top: 0; }
+  h2 { font-size: 26px; border-bottom: 1px solid var(--rule); padding-bottom: 0.2em; }
+  h3 { font-size: 20px; }
+  h4 { font-size: 17px; }
+  p { margin: 0 0 1em; }
+  a { color: var(--accent-2); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { font-family: var(--mono); font-size: 0.9em; background: var(--paper-2);
+         padding: 1px 6px; border-radius: 4px; border: 1px solid var(--rule); }
+  pre { font-family: var(--mono); font-size: 13px; background: var(--ink); color: #E2E8F0;
+        padding: 16px 20px; border-radius: 8px; overflow-x: auto; line-height: 1.5; }
+  pre code { background: transparent; padding: 0; border: 0; color: inherit; font-size: inherit; }
+  table { border-collapse: collapse; width: 100%; margin: 1em 0; font-size: 14px; }
+  th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--rule); }
+  thead th { background: var(--paper-2); font-weight: 600; font-size: 12px; text-transform: uppercase;
+             letter-spacing: 1px; color: var(--mute-2); border-bottom: 2px solid var(--rule); }
+  tbody tr:hover { background: var(--paper-2); }
+  ul, ol { margin: 0.6em 0 1em 1.6em; padding: 0; }
+  li { margin: 0.3em 0; }
+  blockquote { margin: 1em 0; padding: 0.5em 1.2em; border-left: 4px solid var(--accent);
+               background: var(--paper-2); color: var(--mute); font-style: italic; }
+  hr { border: 0; border-top: 1px solid var(--rule); margin: 2em 0; }
+  .title-block-header { padding-bottom: 16px; margin-bottom: 24px; border-bottom: 2px solid var(--ink); }
+  .title-block-header h1 { border-bottom: 0; padding-bottom: 0; }
+  .title-block-header .subtitle { color: var(--mute); font-size: 17px; font-style: italic; }
+  .title-block-header .author, .title-block-header .date { color: var(--mute-2); font-size: 13px; }
+  @media print {
+    body { max-width: none; margin: 0; padding: 24px; font-size: 11pt; }
+    pre, code { font-size: 10pt; }
+    h1 { page-break-before: auto; }
+    h2 { page-break-after: avoid; }
+    /* A table may continue onto the next page, but never silently: column headers
+       repeat on every page it spans and no row splits across a break. */
+    thead { display: table-header-group; }
+    tr, th, td { page-break-inside: avoid; break-inside: avoid; }
+    table { page-break-inside: auto; }
+  }
+  </style>
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">pqc-coverage</h1>
+</header>
+<h1 id="post-quantum-cryptography-coverage">Post-Quantum Cryptography
+Coverage</h1>
+<p>Preston-Check ships a family of eighteen post-quantum checks, P-361
+to P-378, alongside the original readiness assessment P-360. Together
+they answer one question for a fintech or custody codebase: <em>what in
+this repository stops working, or stops being trustworthy, the day a
+cryptographically relevant quantum computer exists, and how much of the
+migration work can already be seen from the source?</em></p>
+<p>Run only these checks with <code>preston-check --pqc</code>, or
+select the fifteen that map to a NIST FIPS standard with the compliance
+filter <code>--framework FIPS</code>. See <a
+href="#running-the-post-quantum-checks">Running the post-quantum
+checks</a>.</p>
+<h2 id="why-this-matters-now">Why this matters now</h2>
+<p>A large quantum computer running Shor’s algorithm breaks every
+public-key scheme in common use: RSA of any size, finite-field
+Diffie-Hellman, and all elliptic-curve schemes, including the P-256,
+P-384 and P-521 curves, secp256k1 (Bitcoin and Ethereum), Curve25519 and
+Ed25519 (Solana and most modern TLS and SSH), and the pairing curves
+used for BLS signatures and zero-knowledge proofs. Grover’s algorithm
+only halves the effective strength of symmetric keys and hashes, so
+those need a larger margin, not replacement.</p>
+<p>The risk is not on the day such a machine appears. It starts earlier,
+in two different ways that the checks treat differently:</p>
+<ul>
+<li><strong>Harvest now, decrypt later.</strong> An adversary records
+encrypted traffic or copies encrypted backups today and decrypts them
+when the machine exists. Anything whose confidentiality must outlive
+that date (customer records, transaction data, wrapped data-encryption
+keys, archived backups) is already exposed if it relies on classical key
+exchange or classical key wrapping. This half of the problem is urgent
+and cannot be fixed retroactively.</li>
+<li><strong>Forgery later.</strong> Signatures are not harvested; they
+are forged once the key can be recovered. This matters most for
+signatures that must stay trustworthy for years: firmware and code
+signing, long-lived certificate authorities, signed documents, and
+blockchain keys whose public half is published on a ledger and can never
+be un-published.</li>
+</ul>
+<p>Fintech has a particular exposure because it combines long retention
+periods (seven to ten years for financial records), immutable ledgers,
+and regulators that now ask for migration plans.</p>
+<h2 id="standards-and-deployed-reality">Standards and deployed
+reality</h2>
+<p>NIST published the first three post-quantum standards in August 2024:
+FIPS 203 (ML-KEM, key encapsulation), FIPS 204 (ML-DSA, signatures) and
+FIPS 205 (SLH-DSA, hash-based signatures). A fourth, FN-DSA (Falcon), is
+in draft as FIPS 206, and NIST selected HQC in March 2025 as a backup
+key-encapsulation mechanism. NIST SP 800-208 covers the stateful
+hash-based signatures LMS and XMSS. The NIST transition report IR 8547
+(draft) proposes deprecating quantum-vulnerable algorithms at the
+112-bit security level by 2030 and disallowing all of them by 2035. The
+NSA’s CNSA 2.0 sets earlier dates for national security systems
+(software and firmware signing first) and requires AES-256, SHA-384 or
+stronger, ML-KEM-1024 and ML-DSA-87. The EU coordinated roadmap and the
+UK NCSC timeline both put discovery and planning in the next two years
+and full migration around 2035. Treat the dates as context; they are
+published guidance that moves, and no check here depends on a date.</p>
+<p>Deployment is further along than most roadmaps suggest. OpenSSL 3.5
+includes ML-KEM, ML-DSA and SLH-DSA and negotiates the hybrid
+X25519MLKEM768 group in TLS 1.3 by default. OpenSSH 10.0 defaults to the
+hybrid mlkem768x25519-sha256 key exchange. Go 1.24 ships
+<code>crypto/mlkem</code> and negotiates X25519MLKEM768 by default. JDK
+24 added ML-KEM and ML-DSA. The major browsers and CDNs already
+negotiate hybrid key exchange. The practical consequence: <strong>a
+service that pins its TLS groups to a classical list, or caps TLS at
+1.2, is now actively opting out of post-quantum protection that its
+platform would otherwise give it.</strong> That is a high-signal,
+low-false-positive finding, and P-362 looks for it.</p>
+<h2 id="what-each-algorithm-family-means-for-a-codebase">What each
+algorithm family means for a codebase</h2>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr>
+<th>Family</th>
+<th>Quantum attack</th>
+<th>What breaks</th>
+<th>Migration target</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>RSA, DSA, finite-field DH/ElGamal</td>
+<td>Shor</td>
+<td>Key exchange, encryption, signatures, any size</td>
+<td>ML-KEM, ML-DSA, SLH-DSA</td>
+</tr>
+<tr>
+<td>ECDH, ECDSA, EdDSA, X25519, Ed25519, secp256k1</td>
+<td>Shor</td>
+<td>Key exchange, signatures, wallet keys</td>
+<td>ML-KEM (hybrid first), ML-DSA, SLH-DSA</td>
+</tr>
+<tr>
+<td>BLS12-381, BN254 pairings (BLS signatures, Groth16, PLONK, KZG)</td>
+<td>Shor</td>
+<td>Signature aggregation, proof soundness</td>
+<td>Hash-based proofs (STARK/FRI), PQ signatures</td>
+</tr>
+<tr>
+<td>AES-128</td>
+<td>Grover</td>
+<td>Effective strength about 64 bits</td>
+<td>AES-256</td>
+</tr>
+<tr>
+<td>SHA-256 and larger</td>
+<td>Grover (preimage), BHT (collision)</td>
+<td>Margin reduced, not broken</td>
+<td>SHA-384 or stronger where policy requires it</td>
+</tr>
+<tr>
+<td>3DES, RC4 and other legacy ciphers</td>
+<td>Already weak classically</td>
+<td>Out of scope here, covered by P-260</td>
+<td>AES-256</td>
+</tr>
+</tbody>
+</table>
+<h2 id="the-checks">The checks</h2>
+<p>Severity is the check’s default weight for triage. The status a given
+finding gets (<code>FAIL</code>, <code>WARN</code>, <code>PASS</code>,
+<code>SKIP</code>) depends on what the scan sees: a check reports
+<code>SKIP</code> when the repository contains nothing it applies to, so
+a codebase without a blockchain component is not penalised by the wallet
+checks.</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr>
+<th>ID</th>
+<th>Name</th>
+<th>Severity</th>
+<th>Flags</th>
+<th>PASS means</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P-361</td>
+<td>Post-Quantum Key Exchange Readiness</td>
+<td>high</td>
+<td>ECDH, DH, X25519 and sealed-box key agreement in application
+code</td>
+<td>A post-quantum or hybrid KEM (ML-KEM, X25519MLKEM768, FrodoKEM,
+liboqs) is present in code, configuration or dependencies</td>
+</tr>
+<tr>
+<td>P-362</td>
+<td>TLS Hybrid-KEM Compatibility</td>
+<td>high</td>
+<td>TLS capped at 1.2, key-exchange groups pinned to classical curves
+(FAIL for static RSA key exchange)</td>
+<td>No ceiling, no classical-only pin (or a hybrid group is configured),
+no static RSA suites</td>
+</tr>
+<tr>
+<td>P-363</td>
+<td>SSH, VPN and IPsec Key Exchange</td>
+<td>medium</td>
+<td><code>KexAlgorithms</code> pins without a PQ hybrid, RSA/DSA host
+keys, IKE without an additional key exchange, WireGuard peers without a
+preshared key</td>
+<td>A PQ hybrid KEX, an IKE additional exchange, or a preshared key on
+every peer</td>
+</tr>
+<tr>
+<td>P-364</td>
+<td>Signature Algorithm Agility</td>
+<td>medium</td>
+<td>RSA, ECDSA and EdDSA signing in JWT, JCA, Go, Python, Rust, .NET and
+WebCrypto code</td>
+<td>ML-DSA, SLH-DSA, FN-DSA or LMS/XMSS is present alongside</td>
+</tr>
+<tr>
+<td>P-365</td>
+<td>Release and Code-Signing Chain</td>
+<td>medium</td>
+<td>Release, container and package signing steps (cosign, gpg,
+jarsigner, signtool, codesign)</td>
+<td>A PQ or hash-based signing path is configured</td>
+</tr>
+<tr>
+<td>P-366</td>
+<td>Long-Lived Certificates and Private PKI</td>
+<td>medium</td>
+<td>Classical CA and certificate key generation; certificate lifetimes
+of five years or more (always reported)</td>
+<td>PQ or composite certificate generation is also present</td>
+</tr>
+<tr>
+<td>P-367</td>
+<td>Asymmetric Key Wrapping of Stored Data</td>
+<td>high</td>
+<td>RSA-OAEP, ECIES, ECDH-ES, sealed boxes, PGP and age recipients, KMS
+RSA wrapping</td>
+<td>A post-quantum KEM is present alongside (SKIP when nothing is
+wrapped asymmetrically)</td>
+</tr>
+<tr>
+<td>P-368</td>
+<td>Symmetric Key Strength After Grover</td>
+<td>low</td>
+<td>AES-128 for long-lived data</td>
+<td>Never passes: reports AES-128 where found, SKIP otherwise</td>
+</tr>
+<tr>
+<td>P-369</td>
+<td>Wallet and Custody Signing Lock-In</td>
+<td>high</td>
+<td>Raw <code>ecrecover</code>, secp256k1 and Ed25519 wallet keys,
+threshold-ECDSA stacks (always reported)</td>
+<td>Signature validation is pluggable (EIP-1271, ERC-4337) or a PQ
+signing path is present</td>
+</tr>
+<tr>
+<td>P-370</td>
+<td>Public-Key Exposure and Address Reuse</td>
+<td>medium</td>
+<td>Fixed deposit and hot-wallet address constants; Taproot and P2PK
+outputs (always reported)</td>
+<td>Per-deposit HD derivation is present alongside the constants</td>
+</tr>
+<tr>
+<td>P-371</td>
+<td>Pairing-Based Cryptography and zk Proof Systems</td>
+<td>medium</td>
+<td>BN254 and BLS12-381 pairings, Groth16, PLONK, KZG, BLS
+signatures</td>
+<td>A hash-based proof system (STARK/FRI) is present alongside</td>
+</tr>
+<tr>
+<td>P-372</td>
+<td>Broken and Pre-Standard PQ Algorithms</td>
+<td>critical</td>
+<td>SIKE/SIDH and Rainbow (FAIL); round-3 Kyber, Dilithium, SPHINCS+ and
+the X25519Kyber768Draft00 hybrid</td>
+<td>Only final FIPS 203/204/205 algorithm names appear</td>
+</tr>
+<tr>
+<td>P-373</td>
+<td>PQ Implementation Hygiene</td>
+<td>high</td>
+<td>Hand-written lattice arithmetic in application code; derandomised
+encapsulation outside tests (FAIL)</td>
+<td>Vetted libraries only</td>
+</tr>
+<tr>
+<td>P-374</td>
+<td>Stateful Hash-Signature State Safety</td>
+<td>high</td>
+<td>LMS, HSS and XMSS in files with no sign of durable, atomic state
+handling</td>
+<td>Every such file persists state atomically or uses an HSM</td>
+</tr>
+<tr>
+<td>P-375</td>
+<td>Crypto-Agility: Hard-Coded Algorithms</td>
+<td>medium</td>
+<td>Five or more hard-coded algorithm sites across three or more files
+with no configuration or registry indirection</td>
+<td>Algorithms come from configuration or a registry, or there are few
+enough sites to migrate by hand</td>
+</tr>
+<tr>
+<td>P-376</td>
+<td>PQ Size-Assumption Blast Radius</td>
+<td>medium</td>
+<td>Signature, key, certificate and token columns of 512 characters or
+fewer; constants and buffers sized for 64-byte signatures and 32 or
+33-byte keys</td>
+<td>Never passes: SKIP when no small fixed sizes are found</td>
+</tr>
+<tr>
+<td>P-377</td>
+<td>Crypto Inventory (CBOM) and PQC Migration Plan</td>
+<td>medium</td>
+<td>Classical public-key crypto in use with no CBOM and no written
+migration plan with a timeline</td>
+<td>A CBOM and a plan both exist</td>
+</tr>
+<tr>
+<td>P-378</td>
+<td>KMS and HSM Key-Spec PQ Readiness</td>
+<td>medium</td>
+<td>RSA and EC key specs in Terraform, CloudFormation, CLI and PKCS#11
+configuration</td>
+<td>PQ key specs are provisioned, or keys are symmetric-only</td>
+</tr>
+</tbody>
+</table>
+<p>P-360, the original readiness assessment, is unchanged. It remains
+the coarse umbrella signal; P-361 to P-378 are the specific, actionable
+checks the roadmap in <code>docs/crypto-coverage.md</code> promised once
+FIPS 203, 204 and 205 were routinely deployed.</p>
+<h3 id="why-artefact-sizes-get-their-own-check">Why artefact sizes get
+their own check</h3>
+<p>Post-quantum artefacts are an order of magnitude larger than the
+classical ones they replace. An ML-DSA-65 signature is 3,309 bytes and
+its public key 1,952 bytes; ML-DSA-44 uses 2,420 and 1,312, and
+ML-DSA-87 uses 4,627 and 2,592. An ML-KEM-768 public key is 1,184 bytes
+and its ciphertext 1,088. The smallest SLH-DSA signatures are 7,856
+bytes. A 64-byte Ed25519 signature fits in almost anything; these do
+not. Migrations stall on this more often than on the cryptography: a
+<code>VARCHAR(255)</code> signature column, a 4 KB cookie carrying a
+JWT, a message format with a fixed field, calldata gas on a blockchain.
+P-376 finds the places where today’s sizes are baked in.</p>
+<h2 id="design-decisions">Design decisions</h2>
+<p><strong>Harvest-now-decrypt-later is weighted above forgery.</strong>
+Key exchange and key wrapping (P-361, P-362, P-367) default to high
+because the exposure is already accruing. Signature checks default to
+medium because they bite later, with the exception of the wallet and
+custody checks, where a published public key makes the exposure
+permanent.</p>
+<p><strong>Findings are locations, never text.</strong> A matched source
+line can carry a secret: a literal key in
+<code>new Wallet("0x...")</code>, a <code>-storepass</code> flag, a
+one-line JWK with its private parameter, a mnemonic, and reports travel
+to CI artifacts. A first design masked credentials inside the echoed
+line and a second made the masking fail-safe, but automated review kept
+finding bypasses of each (quote styles, typed declarations, digit-only
+and alternating-hex tokens, masking order, unbalanced quotes), which is
+the nature of deciding what part of arbitrary text is safe to print. So
+no text from a scanned file is printed at all: a finding is a
+<code>file:line</code> location, which is what an IDE, a CI annotation
+or an auditor navigates by, and the check’s message says what was looked
+for. Two tests hold the line: a static test fails if any findings
+argument bypasses the location-only formatter, and a behavioural test
+plants fifteen fake credentials in a fixture tree, in the shapes a
+masking approach misses, and fails if any reaches any check’s
+output.*Static analysis has a ceiling, and the checks say so.** A
+repository cannot reveal which TLS group a deployed load balancer
+negotiates, or what a SaaS vendor uses internally. The checks cover what
+source, configuration, IaC and CI definitions state. Where the answer
+needs runtime evidence, the check asks for the inventory (P-377) rather
+than guessing.</p>
+<p><strong>Near-misses are tested, not just hits.</strong> Each check
+ships with a clean fixture containing the look-alikes that cause false
+positives in this domain: the RainbowKit wallet library next to the
+Rainbow signature scheme, <code>intt</code> and <code>entity</code> next
+to an <code>ntt</code> transform, the word “kyber” in prose, a test file
+using RSA on purpose.</p>
+<p><strong>Test code and vendored code are excluded</strong>, as in the
+other checks: paths under <code>tests/</code>, <code>__tests__/</code>,
+<code>spec/</code>, <code>node_modules/</code>, <code>vendor/</code>,
+build output and generated directories do not count.</p>
+<h2 id="running-the-post-quantum-checks">Running the post-quantum
+checks</h2>
+<pre><code>preston-check --pqc                    # only the post-quantum family (P-360..P-378)
+preston-check --framework FIPS         # the fifteen checks mapped to a NIST FIPS standard
+preston-check --tag pqc --verbose      # the same selection, with findings
+preston-check --pqc --ci               # fail the build on any post-quantum FAIL</code></pre>
+<p>In GitHub Actions, set the <code>pqc-only</code> input:</p>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="kw">-</span><span class="at"> </span><span class="fu">uses</span><span class="kw">:</span><span class="at"> preston-check/preston-check@v1</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">with</span><span class="kw">:</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">pqc-only</span><span class="kw">:</span><span class="at"> </span><span class="st">&#39;true&#39;</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">fail-on</span><span class="kw">:</span><span class="at"> high</span></span></code></pre></div>
+<p>The family is tagged <code>pqc</code> in its metadata, which is what
+<code>--pqc</code> and <code>--tag</code> select. Fifteen of the
+nineteen also carry a <code>NIST-FIPS</code> framework token (FIPS 197,
+203, 204 or 205), so the existing <code>--framework FIPS</code> filter
+reaches them for compliance reporting. P-370, P-371, P-375 and P-377
+have no honest FIPS mapping and are reached only through
+<code>--pqc</code> or <code>--tag pqc</code>.</p>
+<h2 id="reading-the-results">Reading the results</h2>
+<p>A <code>FAIL</code> means something is broken today regardless of
+quantum computers: a broken post-quantum algorithm (SIKE, Rainbow),
+static RSA key exchange, derandomised encapsulation in production code.
+A <code>WARN</code> means the code relies on a quantum-vulnerable
+primitive with no sign of a migration path. A <code>PASS</code> means
+the relevant surface exists and is handled. <code>SKIP</code> means the
+check found nothing it applies to.</p>
+<p>A reasonable remediation order is: stop actively blocking
+post-quantum protection (P-362, P-363); inventory what you have (P-377,
+P-375); protect data that must stay confidential for a decade (P-367,
+P-361); make signature formats and storage able to hold post-quantum
+sizes (P-376); then plan the signature migration for long-lived trust
+(P-364, P-365, P-366), and for any custody component, the wallet checks
+(P-369, P-370).</p>
+<h2 id="standards-mapping">Standards mapping</h2>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr>
+<th>Standard</th>
+<th>Checks</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NIST FIPS 203 (ML-KEM)</td>
+<td>P-361, P-362, P-363, P-367, P-372, P-373, P-376, P-378</td>
+</tr>
+<tr>
+<td>NIST FIPS 204 (ML-DSA)</td>
+<td>P-364, P-365, P-366, P-369, P-372, P-373, P-376, P-378</td>
+</tr>
+<tr>
+<td>NIST FIPS 205 (SLH-DSA)</td>
+<td>P-364, P-365, P-369, P-372, P-373, P-374</td>
+</tr>
+<tr>
+<td>NIST FIPS 197 (AES)</td>
+<td>P-368</td>
+</tr>
+<tr>
+<td>NIST SP 800-208 (LMS, XMSS)</td>
+<td>P-365, P-374</td>
+</tr>
+<tr>
+<td>NIST IR 8547 (transition)</td>
+<td>P-375, P-376, P-377</td>
+</tr>
+<tr>
+<td>NIST CSF 2.0 PR.DS</td>
+<td>P-361, P-362, P-363, P-364, P-366, P-367, P-368, P-369, P-370,
+P-371, P-372, P-373, P-374, P-375, P-376, P-377, P-378</td>
+</tr>
+<tr>
+<td>PCI DSS 4.0 req. 3.6 (key management)</td>
+<td>P-367, P-368</td>
+</tr>
+<tr>
+<td>PCI DSS 4.0 req. 4.2.1 (strong cryptography in transit)</td>
+<td>P-361, P-362, P-363</td>
+</tr>
+<tr>
+<td>PCI DSS 4.0 req. 12.3.3 (cipher inventory and response plan)</td>
+<td>P-366, P-375, P-377</td>
+</tr>
+<tr>
+<td>ISO 27001:2022 A.8.24 (use of cryptography)</td>
+<td>P-361, P-362, P-363, P-364, P-365, P-366, P-367, P-368, P-369,
+P-370, P-371, P-375, P-377, P-378</td>
+</tr>
+<tr>
+<td>NSA CNSA 2.0</td>
+<td>P-361, P-362, P-363, P-364, P-365, P-366, P-367, P-368, P-372,
+P-373, P-374, P-377, P-378</td>
+</tr>
+</tbody>
+</table>
+<p>PCI DSS requirement 12.3.3 is worth noting for payments teams: it
+already requires an inventory of the cipher suites and protocols in use
+and a documented plan to respond to anticipated changes in cryptographic
+vulnerabilities, which is what P-377 looks for evidence of.</p>
+<h2 id="limitations">Limitations</h2>
+<p>These checks read source, configuration, infrastructure-as-code, CI
+definitions and documentation. They do not observe a running system, so
+they cannot say which group a deployed endpoint negotiates, what a
+third-party API uses, or what is inside a binary. Pattern-based
+detection has a false-positive rate that the check metadata records
+honestly (<code>false_positive_rate</code>); the agility and size checks
+are the noisiest and are intended to start a conversation, not to gate a
+build on their own. For runtime confirmation, pair them with a TLS scan
+of your public endpoints and a review of vendor roadmaps.</p>
+</body>
+</html>

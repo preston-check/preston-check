@@ -1,0 +1,90 @@
+#!/bin/bash
+
+: <<'PRESTON_META'
+schema_version: 1
+id: P-364
+name: Signature Algorithm Agility
+description: Finds RSA, ECDSA and EdDSA signing and verification in application code (JWT, JCA, Go, Python, Rust, .NET, WebCrypto, the openssl CLI) and checks whether any post-quantum signature (ML-DSA, SLH-DSA, FN-DSA, LMS/XMSS) is present alongside it. Signatures are not harvested; they are forged once the key can be recovered, so this matters most for artefacts that must stay trustworthy for years.
+category: code-scan
+severity: medium
+languages: any
+min_tier: free
+runtime_class: static-grep
+evidence_required: false
+version: 1.0.0
+added_in: 1.9.0
+author_name: Preston-Check Maintainers
+author_github: prestoncheck
+frameworks: NIST-FIPS:204, NIST-FIPS:205, NIST-CSF:2.0:PR.DS, ISO-27001:2022:8.24, CNSA:2.0
+cwe: 327
+tags: pqc
+false_positive_rate: medium
+performance_class: fast
+origin: Shor's algorithm recovers RSA, ECDSA and EdDSA private keys from public keys. NIST IR 8547 (draft) proposes deprecating 112-bit RSA and ECC by 2030 and disallowing all quantum-vulnerable signatures by 2035; FIPS 204 (ML-DSA) and FIPS 205 (SLH-DSA) are the standardised replacements.
+PRESTON_META
+
+echo "P-364: Signature Algorithm Agility"
+
+# --- pqc-common:begin (byte-identical in every P-361..P-378 check; tests/lib/test_pqc_checks.sh enforces it)
+SRC="${SOURCE_DIR:-.}"; SRC="${SRC%/}"; [[ -n "$SRC" ]] || SRC=/
+_PQ_SKIP='(^|/)(tests?|__tests__|specs?|e2e|mocks?|examples?)/|\.(test|spec)\.[A-Za-z]+$|_test\.(go|py|rs)$|(^|/)test_[^/]*\.py$|(^|/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|go\.sum|composer\.lock|Gemfile\.lock|poetry\.lock)$|\.(min\.js|map)$'
+_PQ_XD=(--exclude-dir=node_modules --exclude-dir=.git --exclude-dir=vendor --exclude-dir=dist --exclude-dir=build --exclude-dir=target --exclude-dir=.venv --exclude-dir=venv --exclude-dir=third_party --exclude-dir=__pycache__ --exclude-dir=.next --exclude-dir=coverage)
+_PQ_CODE=(--include='*.ts' --include='*.tsx' --include='*.js' --include='*.jsx' --include='*.mjs' --include='*.cjs' --include='*.java' --include='*.kt' --include='*.kts' --include='*.scala' --include='*.groovy' --include='*.py' --include='*.go' --include='*.rs' --include='*.rb' --include='*.php' --include='*.cs' --include='*.swift' --include='*.m' --include='*.c' --include='*.cc' --include='*.cpp' --include='*.h' --include='*.hpp' --include='*.sol' --include='*.vy' --include='*.move' --include='*.dart' --include='*.sh')
+_PQ_CONF=(--include='*.conf' --include='*.cfg' --include='*.cnf' --include='*.ini' --include='*.yml' --include='*.yaml' --include='*.json' --include='*.toml' --include='*.properties' --include='*.tf' --include='*.tfvars' --include='*.hcl' --include='*.service' --include='*.sh' --include='*.sql' --include='*.j2' --include='*.template' --include='Dockerfile' --include='Makefile' --include='Caddyfile' --include='sshd_config' --include='ssh_config')
+_PQ_DEPS=(--include='package.json' --include='go.mod' --include='Cargo.toml' --include='requirements*.txt' --include='pyproject.toml' --include='Pipfile' --include='pom.xml' --include='build.gradle' --include='build.gradle.kts' --include='Gemfile' --include='composer.json' --include='*.csproj' --include='Package.swift' --include='*.podspec')
+_PQ_DOCS=(--include='*.md' --include='*.markdown' --include='*.rst' --include='*.txt' --include='*.adoc')
+# BSD grep is single-threaded and its cost grows with the number of alternatives, so list the
+# candidate files once and fan the grep out across cores. Falls back to one job if xargs has no -P.
+_PQ_JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+[[ "$_PQ_JOBS" -gt 8 ]] 2>/dev/null && _PQ_JOBS=8
+[[ "$_PQ_JOBS" -ge 1 ]] 2>/dev/null || _PQ_JOBS=1
+printf 'x\0' | xargs -0 -P 2 -n 1 true >/dev/null 2>&1 || _PQ_JOBS=1
+_pq_files() {
+  local ci="" a first=1
+  [[ "${1:-}" == "-i" ]] && { ci="-i"; shift; }
+  local pattern="$1"; shift
+  local -a prune=() names=()
+  for a in "${_PQ_XD[@]}"; do prune+=(-name "${a#--exclude-dir=}" -prune -o); done
+  for a in "$@"; do
+    [[ "$first" -eq 1 ]] || names+=(-o)
+    names+=(-name "${a#--include=}"); first=0
+  done
+  find "$SRC" "${prune[@]}" -type f \( "${names[@]}" \) -print 2>/dev/null \
+    | SKIP="$_PQ_SKIP" PFX="$SRC/" awk '{ r = $0; p = ENVIRON["PFX"]; if (index(r, p) == 1) r = substr(r, length(p) + 1); if (r !~ ENVIRON["SKIP"]) print }' \
+    | tr '\n' '\0' \
+    | xargs -0 -P "$_PQ_JOBS" -n 40 grep -lIE $ci -e "$pattern" 2>/dev/null \
+    | LC_ALL=C sort
+}
+_pq_scan() {
+  local ci="" files
+  [[ "${1:-}" == "-i" ]] && { ci="-i"; shift; }
+  local pattern="$1"; shift
+  files="$(_pq_files $ci "$pattern" "$@")"
+  [[ -n "$files" ]] || return 0
+  printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 grep -HnIE $ci -e "$pattern" 2>/dev/null
+}
+# A matched source line can carry a credential (a literal key, a -storepass flag, a one-line JWK).
+# Heuristic masking of such lines has bypasses (every fix invited the next), so findings carry
+# locations only: file:line, never any text from the scanned files. Every findings argument goes
+# through _pq_show; tests/lib/test_pqc_checks.sh fails if one bypasses it or if a planted secret
+# reaches any output.
+_pq_show() {
+  cut -d: -f1,2 | awk '!seen[$0]++' | head -10
+}
+# --- pqc-common:end
+
+SIG_RE='["'"'"'](RS|PS|ES)(256|384|512)["'"'"']|["'"'"']EdDSA["'"'"']|Signature\.getInstance\([[:space:]]*"[A-Za-z0-9]*with(RSA|ECDSA|DSA)|Signature\.getInstance\([[:space:]]*"(Ed25519|Ed448|EdDSA)|KeyPairGenerator\.getInstance\([[:space:]]*"(RSA|EC|DSA|Ed25519|EdDSA)|rsa\.(SignPKCS1v15|SignPSS|GenerateKey)|ecdsa\.(Sign|SignASN1|GenerateKey)|ed25519\.(Sign|GenerateKey)|rsa\.generate_private_key|ec\.generate_private_key|Ed25519PrivateKey|Ed448PrivateKey|ec\.ECDSA\(|padding\.(PSS|PKCS1v15)|ecdsa\.SigningKey|crypto\.(createSign|generateKeyPair(Sync)?)\(|name:[[:space:]]*.(RSASSA-PKCS1-v1_5|RSA-PSS|ECDSA|Ed25519).|(ed25519|secp256k1|schnorr)\.sign\(|ed25519_dalek|k256::ecdsa|p256::ecdsa|ring::signature|RSA\.Create\(|ECDsa\.Create\(|RSACryptoServiceProvider|openssl[[:space:]]+(dgst[[:space:]]+-sign|genrsa|ecparam)'
+PQSIG_RE='ML[-_ ]?DSA|MLDSA|Dilithium|SLH[-_ ]?DSA|SLHDSA|SPHINCS|FN[-_ ]?DSA|falcon[-_]?(512|1024)|LMSigParameters|LMOtsParameters|XMSS|OQS_SIG|@noble/post-quantum|liboqs'
+
+sig="$(_pq_scan "$SIG_RE" "${_PQ_CODE[@]}")"
+if [[ -z "$sig" ]]; then
+  record "SKIP" "P-364 Signature agility" "No classical signing code found"
+else
+  n=$(printf '%s\n' "$sig" | wc -l | tr -d ' ')
+  pq="$(_pq_files -i "$PQSIG_RE" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" "${_PQ_DEPS[@]}" | head -1)"
+  if [[ -n "$pq" ]]; then
+    record "PASS" "P-364 Signature agility" "$n classical signing site(s); a post-quantum signature scheme is present (${pq#"$SRC"/})"
+  else
+    record "WARN" "P-364 Signature agility" "$n RSA/ECDSA/EdDSA signing site(s) and no ML-DSA, SLH-DSA, FN-DSA or LMS/XMSS: plan a migration for anything that must stay trustworthy past ~2030" "$(printf '%s\n' "$sig" | _pq_show)"
+  fi
+fi

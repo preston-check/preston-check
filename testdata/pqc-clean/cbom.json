@@ -1,0 +1,7 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "components": [
+    { "type": "cryptographic-asset", "name": "ecdsa-p256", "cryptoProperties": { "assetType": "algorithm" } }
+  ]
+}

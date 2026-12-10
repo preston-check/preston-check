@@ -1,7 +1,8 @@
 # Crypto / DeFi Suite Coverage
 
 Preston-Check ships a dedicated crypto-business security suite spanning IDs
-**P-301 through P-360** — sixty checks organized into six thematic groups
+**P-301 through P-360** — sixty checks organized into six thematic groups (extended by the
+post-quantum family P-361 to P-378, below)
 covering smart contract security, key custody and storage, outbound
 transaction safety, inbound asset hygiene, source-wallet integrity, and
 regulatory compliance.
@@ -156,6 +157,36 @@ post-quantum cryptography readiness assessment.
 | P-359 | Emergency Pause / Circuit Breaker Pattern | medium |
 | P-360 | Post-Quantum Cryptography Readiness Assessment | low |
 
+## Post-quantum family (P-361..P-378)
+
+Eighteen checks extend the P-360 readiness assessment into specific, actionable post-quantum checks,
+grouped by urgency: key exchange and key wrapping first (harvest now, decrypt later), then signatures
+and long-lived trust, wallet and custody signing, post-quantum adoption hygiene, and migration
+readiness. They deliver the migration tracking this document's earlier roadmap called for. Run them
+alone with `preston-check --pqc`. Design, coverage, standards mapping and remediation order are in
+`docs/pqc-coverage.md`.
+
+| ID | Name | Severity |
+|---|---|---|
+| P-361 | Post-Quantum Key Exchange Readiness | high |
+| P-362 | TLS Hybrid-KEM Compatibility | high |
+| P-363 | SSH, VPN and IPsec Key Exchange | medium |
+| P-364 | Signature Algorithm Agility | medium |
+| P-365 | Release and Code-Signing Chain | medium |
+| P-366 | Long-Lived Certificates and Private PKI | medium |
+| P-367 | Asymmetric Key Wrapping of Stored Data | high |
+| P-368 | Symmetric Key Strength After Grover | low |
+| P-369 | Wallet and Custody Signing Lock-In | high |
+| P-370 | Public-Key Exposure and Address Reuse | medium |
+| P-371 | Pairing-Based Cryptography and zk Proof Systems | medium |
+| P-372 | Broken and Pre-Standard PQ Algorithms | critical |
+| P-373 | PQ Implementation Hygiene | high |
+| P-374 | Stateful Hash-Signature State Safety | high |
+| P-375 | Crypto-Agility: Hard-Coded Algorithms | medium |
+| P-376 | PQ Size-Assumption Blast Radius | medium |
+| P-377 | Crypto Inventory (CBOM) and PQC Migration Plan | medium |
+| P-378 | KMS and HSM Key-Spec PQ Readiness | medium |
+
 ## Running the suite
 
 To run the full crypto suite against a project:
@@ -202,7 +233,7 @@ All sixty checks default to `min_tier: free` so that crypto businesses
 of any size can validate their controls without a license. The Pro and
 Enterprise tiers add value through the audit-package layer (compliance
 evidence bundling, branded reports, multi-repo dashboard), not by
-gating the scanning. Trust tier for the full P-301..P-360 range is
+gating the scanning. Trust tier for the full P-301..P-378 range is
 core (maintainer-authored).
 
 ## Roadmap
@@ -217,9 +248,6 @@ for v1.2+:
   smart-contract-focused checks are Solidity-first.
 - Bridge-specific replay protection extending P-308 with chain-specific
   validator-set verification patterns (LayerZero, Wormhole, IBC).
-- Post-quantum migration tracking — graduating P-360 from a readiness
-  assessment to specific algorithm checks once FIPS 203/204/205 are
-  routinely deployed.
 - MAS TRM (Singapore), APRA CPS 234 (Australia), Reserve Bank of India
   IT Framework — Asia-Pacific compliance overlays.
 - Account abstraction (ERC-4337) as the bundler/paymaster ecosystem

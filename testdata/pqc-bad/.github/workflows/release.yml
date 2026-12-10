@@ -1,0 +1,8 @@
+name: release
+on: { push: { tags: ['v*'] } }
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: cosign sign --key cosign.key ghcr.io/example/app:${{ github.ref_name }}
+      - run: gpg --detach-sign --armor dist/app.tar.gz

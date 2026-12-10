@@ -1,0 +1,96 @@
+#!/bin/bash
+
+: <<'PRESTON_META'
+schema_version: 1
+id: P-374
+name: Stateful Hash-Signature State Safety
+description: Finds LMS, HSS and XMSS (NIST SP 800-208) usage and checks the same file for evidence of durable, atomic state handling. These hash-based signatures are quantum-safe and recommended for firmware and code signing, but each one-time key must be used exactly once: a restored backup, a cloned VM or a racing signer that reuses one lets an attacker forge signatures. Reports file paths only.
+category: code-scan
+severity: high
+languages: any
+min_tier: free
+runtime_class: static-grep
+evidence_required: false
+version: 1.0.0
+added_in: 1.9.0
+author_name: Preston-Check Maintainers
+author_github: prestoncheck
+frameworks: NIST-SP:800-208, NIST-FIPS:205, CNSA:2.0, NIST-CSF:2.0:PR.DS
+cwe: 323
+tags: pqc
+false_positive_rate: medium
+performance_class: fast
+origin: LMS and XMSS are the post-quantum signatures CNSA 2.0 names first for software and firmware signing, and SP 800-208 requires the private-key state to be updated and persisted before a signature is released. Reusing a one-time key is not a degraded mode; it is a forgery.
+PRESTON_META
+
+echo "P-374: Stateful Hash-Signature State Safety"
+
+# --- pqc-common:begin (byte-identical in every P-361..P-378 check; tests/lib/test_pqc_checks.sh enforces it)
+SRC="${SOURCE_DIR:-.}"; SRC="${SRC%/}"; [[ -n "$SRC" ]] || SRC=/
+_PQ_SKIP='(^|/)(tests?|__tests__|specs?|e2e|mocks?|examples?)/|\.(test|spec)\.[A-Za-z]+$|_test\.(go|py|rs)$|(^|/)test_[^/]*\.py$|(^|/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|go\.sum|composer\.lock|Gemfile\.lock|poetry\.lock)$|\.(min\.js|map)$'
+_PQ_XD=(--exclude-dir=node_modules --exclude-dir=.git --exclude-dir=vendor --exclude-dir=dist --exclude-dir=build --exclude-dir=target --exclude-dir=.venv --exclude-dir=venv --exclude-dir=third_party --exclude-dir=__pycache__ --exclude-dir=.next --exclude-dir=coverage)
+_PQ_CODE=(--include='*.ts' --include='*.tsx' --include='*.js' --include='*.jsx' --include='*.mjs' --include='*.cjs' --include='*.java' --include='*.kt' --include='*.kts' --include='*.scala' --include='*.groovy' --include='*.py' --include='*.go' --include='*.rs' --include='*.rb' --include='*.php' --include='*.cs' --include='*.swift' --include='*.m' --include='*.c' --include='*.cc' --include='*.cpp' --include='*.h' --include='*.hpp' --include='*.sol' --include='*.vy' --include='*.move' --include='*.dart' --include='*.sh')
+_PQ_CONF=(--include='*.conf' --include='*.cfg' --include='*.cnf' --include='*.ini' --include='*.yml' --include='*.yaml' --include='*.json' --include='*.toml' --include='*.properties' --include='*.tf' --include='*.tfvars' --include='*.hcl' --include='*.service' --include='*.sh' --include='*.sql' --include='*.j2' --include='*.template' --include='Dockerfile' --include='Makefile' --include='Caddyfile' --include='sshd_config' --include='ssh_config')
+_PQ_DEPS=(--include='package.json' --include='go.mod' --include='Cargo.toml' --include='requirements*.txt' --include='pyproject.toml' --include='Pipfile' --include='pom.xml' --include='build.gradle' --include='build.gradle.kts' --include='Gemfile' --include='composer.json' --include='*.csproj' --include='Package.swift' --include='*.podspec')
+_PQ_DOCS=(--include='*.md' --include='*.markdown' --include='*.rst' --include='*.txt' --include='*.adoc')
+# BSD grep is single-threaded and its cost grows with the number of alternatives, so list the
+# candidate files once and fan the grep out across cores. Falls back to one job if xargs has no -P.
+_PQ_JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+[[ "$_PQ_JOBS" -gt 8 ]] 2>/dev/null && _PQ_JOBS=8
+[[ "$_PQ_JOBS" -ge 1 ]] 2>/dev/null || _PQ_JOBS=1
+printf 'x\0' | xargs -0 -P 2 -n 1 true >/dev/null 2>&1 || _PQ_JOBS=1
+_pq_files() {
+  local ci="" a first=1
+  [[ "${1:-}" == "-i" ]] && { ci="-i"; shift; }
+  local pattern="$1"; shift
+  local -a prune=() names=()
+  for a in "${_PQ_XD[@]}"; do prune+=(-name "${a#--exclude-dir=}" -prune -o); done
+  for a in "$@"; do
+    [[ "$first" -eq 1 ]] || names+=(-o)
+    names+=(-name "${a#--include=}"); first=0
+  done
+  find "$SRC" "${prune[@]}" -type f \( "${names[@]}" \) -print 2>/dev/null \
+    | SKIP="$_PQ_SKIP" PFX="$SRC/" awk '{ r = $0; p = ENVIRON["PFX"]; if (index(r, p) == 1) r = substr(r, length(p) + 1); if (r !~ ENVIRON["SKIP"]) print }' \
+    | tr '\n' '\0' \
+    | xargs -0 -P "$_PQ_JOBS" -n 40 grep -lIE $ci -e "$pattern" 2>/dev/null \
+    | LC_ALL=C sort
+}
+_pq_scan() {
+  local ci="" files
+  [[ "${1:-}" == "-i" ]] && { ci="-i"; shift; }
+  local pattern="$1"; shift
+  files="$(_pq_files $ci "$pattern" "$@")"
+  [[ -n "$files" ]] || return 0
+  printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 grep -HnIE $ci -e "$pattern" 2>/dev/null
+}
+# A matched source line can carry a credential (a literal key, a -storepass flag, a one-line JWK).
+# Heuristic masking of such lines has bypasses (every fix invited the next), so findings carry
+# locations only: file:line, never any text from the scanned files. Every findings argument goes
+# through _pq_show; tests/lib/test_pqc_checks.sh fails if one bypasses it or if a planted secret
+# reaches any output.
+_pq_show() {
+  cut -d: -f1,2 | awk '!seen[$0]++' | head -10
+}
+# --- pqc-common:end
+
+STATEFUL_RE='LMSigParameters|LMOtsParameters|HSSKeyPairGenerator|HSSSigner|LMSKeyPairGenerator|XMSSKeyPairGenerator|XMSSMTKeyPairGenerator|XMSSMT|(^|[^A-Za-z0-9])XMSS([^A-Za-z0-9]|$)|hash-sigs|hss_(sign|generate|keygen)|lms_(sign|keygen)|OQS_SIG_STFL|LMS_SHA256_M32|lmots'
+SAFE_RE='fsync|flock|O_SYNC|O_DSYNC|atomic|ATOMIC_MOVE|rename\(|COMMIT|FOR UPDATE|transaction|[Mm]utex|synchronized|ReentrantLock|\.lock\(|PKCS11|CloudHSM|(^|[^A-Za-z])HSM([^A-Za-z]|$)|persistState|saveState|writeState|stateStore|StateManager|state_store|KeyStateStore'
+
+files="$(_pq_files -i "$STATEFUL_RE" "${_PQ_CODE[@]}")"
+if [[ -z "$files" ]]; then
+  record "SKIP" "P-374 Stateful hash-signature state" "No LMS, HSS or XMSS usage found"
+else
+  unsafe=""
+  total=0
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    total=$((total + 1))
+    grep -qE "$SAFE_RE" "$f" 2>/dev/null || unsafe="${unsafe}${f#"$SRC"/}: stateful hash-based signing with no sign of durable, atomic state handling"$'\n'
+  done <<< "$files"
+  if [[ -n "$unsafe" ]]; then
+    n=$(printf '%s' "$unsafe" | grep -c '^' | tr -d ' ')
+    record "WARN" "P-374 Stateful hash-signature state" "$n of $total file(s) use LMS/HSS/XMSS without evidence the one-time-key state is persisted atomically or held in an HSM: a reused key is a forgery" "$(printf '%s' "$unsafe" | _pq_show)"
+  else
+    record "PASS" "P-374 Stateful hash-signature state" "$total file(s) use LMS/HSS/XMSS and show durable or HSM-backed state handling"
+  fi
+fi

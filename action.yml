@@ -18,6 +18,10 @@ inputs:
     description: 'light (P-01..P-20, fast) or full (all checks)'
     required: false
     default: 'full'
+  pqc-only:
+    description: 'Run only the post-quantum checks (P-360..P-378) and print a post-quantum exposure summary. Overrides mode.'
+    required: false
+    default: 'false'
   fail-on:
     description: 'Severity threshold that causes the action to fail: critical, high, medium, any, never'
     required: false
@@ -95,6 +99,7 @@ runs:
         SRC="${SRC:-$GITHUB_WORKSPACE}"
         ARGS=(--report "${{ inputs.report-path }}")
         [[ "${{ inputs.mode }}" == "light" ]] && ARGS+=(--light)
+        [[ "${{ inputs.pqc-only }}" == "true" ]] && ARGS+=(--pqc)
         [[ "${{ inputs.airgap }}" == "true" ]] && ARGS+=(--airgap)
         [[ "${{ inputs.telemetry-opt-in }}" == "true" ]] && ARGS+=(--telemetry-opt-in)
         if [[ -n "${{ inputs.config }}" ]]; then

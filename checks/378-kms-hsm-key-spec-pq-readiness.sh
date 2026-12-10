@@ -1,0 +1,98 @@
+#!/bin/bash
+
+: <<'PRESTON_META'
+schema_version: 1
+id: P-378
+name: KMS and HSM Key-Spec PQ Readiness
+description: Finds the cryptographic key specifications declared in infrastructure-as-code, CLI scripts and HSM configuration (AWS KMS key specs, Cloud KMS algorithms, Azure Key Vault key types, PKCS#11 mechanisms) and checks whether any post-quantum spec is provisioned. Keys that live in a KMS or HSM are the ones that outlive application releases, and many providers now offer post-quantum signature key specs for new long-lived keys.
+category: infra-scan
+severity: medium
+languages: any
+min_tier: free
+runtime_class: static-grep
+evidence_required: false
+version: 1.0.0
+added_in: 1.9.0
+author_name: Preston-Check Maintainers
+author_github: prestoncheck
+frameworks: NIST-FIPS:204, NIST-FIPS:203, NIST-CSF:2.0:PR.DS, ISO-27001:2022:8.24, CNSA:2.0
+cwe: 327
+tags: pqc
+false_positive_rate: low
+performance_class: fast
+origin: Hardware and cloud key stores are where signing roots and wrapping keys live, and a key created today as RSA-2048 or P-256 will still be in service in 2035. Providers have begun to offer ML-DSA and ML-KEM key specs (for example AWS KMS ML-DSA), and PKCS#11 3.2 defines post-quantum mechanisms.
+PRESTON_META
+
+echo "P-378: KMS and HSM Key-Spec PQ Readiness"
+
+# --- pqc-common:begin (byte-identical in every P-361..P-378 check; tests/lib/test_pqc_checks.sh enforces it)
+SRC="${SOURCE_DIR:-.}"; SRC="${SRC%/}"; [[ -n "$SRC" ]] || SRC=/
+_PQ_SKIP='(^|/)(tests?|__tests__|specs?|e2e|mocks?|examples?)/|\.(test|spec)\.[A-Za-z]+$|_test\.(go|py|rs)$|(^|/)test_[^/]*\.py$|(^|/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|go\.sum|composer\.lock|Gemfile\.lock|poetry\.lock)$|\.(min\.js|map)$'
+_PQ_XD=(--exclude-dir=node_modules --exclude-dir=.git --exclude-dir=vendor --exclude-dir=dist --exclude-dir=build --exclude-dir=target --exclude-dir=.venv --exclude-dir=venv --exclude-dir=third_party --exclude-dir=__pycache__ --exclude-dir=.next --exclude-dir=coverage)
+_PQ_CODE=(--include='*.ts' --include='*.tsx' --include='*.js' --include='*.jsx' --include='*.mjs' --include='*.cjs' --include='*.java' --include='*.kt' --include='*.kts' --include='*.scala' --include='*.groovy' --include='*.py' --include='*.go' --include='*.rs' --include='*.rb' --include='*.php' --include='*.cs' --include='*.swift' --include='*.m' --include='*.c' --include='*.cc' --include='*.cpp' --include='*.h' --include='*.hpp' --include='*.sol' --include='*.vy' --include='*.move' --include='*.dart' --include='*.sh')
+_PQ_CONF=(--include='*.conf' --include='*.cfg' --include='*.cnf' --include='*.ini' --include='*.yml' --include='*.yaml' --include='*.json' --include='*.toml' --include='*.properties' --include='*.tf' --include='*.tfvars' --include='*.hcl' --include='*.service' --include='*.sh' --include='*.sql' --include='*.j2' --include='*.template' --include='Dockerfile' --include='Makefile' --include='Caddyfile' --include='sshd_config' --include='ssh_config')
+_PQ_DEPS=(--include='package.json' --include='go.mod' --include='Cargo.toml' --include='requirements*.txt' --include='pyproject.toml' --include='Pipfile' --include='pom.xml' --include='build.gradle' --include='build.gradle.kts' --include='Gemfile' --include='composer.json' --include='*.csproj' --include='Package.swift' --include='*.podspec')
+_PQ_DOCS=(--include='*.md' --include='*.markdown' --include='*.rst' --include='*.txt' --include='*.adoc')
+# BSD grep is single-threaded and its cost grows with the number of alternatives, so list the
+# candidate files once and fan the grep out across cores. Falls back to one job if xargs has no -P.
+_PQ_JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+[[ "$_PQ_JOBS" -gt 8 ]] 2>/dev/null && _PQ_JOBS=8
+[[ "$_PQ_JOBS" -ge 1 ]] 2>/dev/null || _PQ_JOBS=1
+printf 'x\0' | xargs -0 -P 2 -n 1 true >/dev/null 2>&1 || _PQ_JOBS=1
+_pq_files() {
+  local ci="" a first=1
+  [[ "${1:-}" == "-i" ]] && { ci="-i"; shift; }
+  local pattern="$1"; shift
+  local -a prune=() names=()
+  for a in "${_PQ_XD[@]}"; do prune+=(-name "${a#--exclude-dir=}" -prune -o); done
+  for a in "$@"; do
+    [[ "$first" -eq 1 ]] || names+=(-o)
+    names+=(-name "${a#--include=}"); first=0
+  done
+  find "$SRC" "${prune[@]}" -type f \( "${names[@]}" \) -print 2>/dev/null \
+    | SKIP="$_PQ_SKIP" PFX="$SRC/" awk '{ r = $0; p = ENVIRON["PFX"]; if (index(r, p) == 1) r = substr(r, length(p) + 1); if (r !~ ENVIRON["SKIP"]) print }' \
+    | tr '\n' '\0' \
+    | xargs -0 -P "$_PQ_JOBS" -n 40 grep -lIE $ci -e "$pattern" 2>/dev/null \
+    | LC_ALL=C sort
+}
+_pq_scan() {
+  local ci="" files
+  [[ "${1:-}" == "-i" ]] && { ci="-i"; shift; }
+  local pattern="$1"; shift
+  files="$(_pq_files $ci "$pattern" "$@")"
+  [[ -n "$files" ]] || return 0
+  printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 grep -HnIE $ci -e "$pattern" 2>/dev/null
+}
+# A matched source line can carry a credential (a literal key, a -storepass flag, a one-line JWK).
+# Heuristic masking of such lines has bypasses (every fix invited the next), so findings carry
+# locations only: file:line, never any text from the scanned files. Every findings argument goes
+# through _pq_show; tests/lib/test_pqc_checks.sh fails if one bypasses it or if a planted secret
+# reaches any output.
+_pq_show() {
+  cut -d: -f1,2 | awk '!seen[$0]++' | head -10
+}
+# --- pqc-common:end
+
+CLASSICAL_SPEC_RE='(customer_master_key_spec|key_spec|KeySpec|CustomerMasterKeySpec|key-spec|keySpec)[[:space:]"'"'"'=:]+(RSA_(2048|3072|4096)|ECC_(NIST_P(256|384|521)|SECG_P256K1|NIST_EDWARDS25519))|algorithm[[:space:]]*=[[:space:]]*"(RSA_(SIGN|DECRYPT)|EC_SIGN)[A-Z0-9_]*"|CKM_(RSA|ECDSA|EC_KEY_PAIR_GEN|ECDH)[A-Z0-9_]*|"kty"[[:space:]]*:[[:space:]]*"(RSA|EC)"|--key-spec[[:space:]]+(RSA_|ECC_)'
+# Tied to a key-spec assignment, not a bare algorithm name: PQ code elsewhere in
+# the repository says nothing about how the KMS keys were provisioned.
+PQ_SPEC_RE='(customer_master_key_spec|key_spec|KeySpec|CustomerMasterKeySpec|key-spec|keySpec|algorithm)[[:space:]"'"'"'=:]+(ML_DSA_(44|65|87)|ML-DSA-(44|65|87)|PQ_SIGN[A-Z0-9_]*|SLH_DSA[A-Z0-9_]*|ML_KEM[A-Z0-9_]*|X_WING)|CKM_(ML_|SLH_|HSS|XMSS)[A-Z0-9_]*'
+SYM_SPEC_RE='SYMMETRIC_DEFAULT|key_spec[[:space:]]*=[[:space:]]*"AES_256"'
+
+classical="$(_pq_scan -i "$CLASSICAL_SPEC_RE" "${_PQ_CONF[@]}" "${_PQ_CODE[@]}")"
+pq="$(_pq_files -i "$PQ_SPEC_RE" "${_PQ_CONF[@]}" "${_PQ_CODE[@]}" | head -1)"
+if [[ -n "$classical" ]]; then
+  n=$(printf '%s\n' "$classical" | wc -l | tr -d ' ')
+  if [[ -n "$pq" ]]; then
+    record "PASS" "P-378 KMS and HSM key specs" "$n classical key spec(s) declared; post-quantum key specs are also provisioned (${pq#"$SRC"/})"
+  else
+    record "WARN" "P-378 KMS and HSM key specs" "$n RSA/EC key spec(s) and no post-quantum spec: provision PQ-capable keys where your provider offers them (for example AWS KMS ML-DSA) for new long-lived signing keys" "$(printf '%s\n' "$classical" | _pq_show)"
+  fi
+else
+  sym="$(_pq_files -i "$SYM_SPEC_RE" "${_PQ_CONF[@]}" "${_PQ_CODE[@]}" | head -1)"
+  if [[ -n "$pq" || -n "$sym" ]]; then
+    record "PASS" "P-378 KMS and HSM key specs" "Key specs are symmetric or post-quantum only (${pq:-$sym})"
+  else
+    record "SKIP" "P-378 KMS and HSM key specs" "No KMS or HSM key specifications found"
+  fi
+fi

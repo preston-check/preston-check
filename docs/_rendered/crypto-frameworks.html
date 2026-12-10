@@ -282,6 +282,11 @@
     pre, code { font-size: 10pt; }
     h1 { page-break-before: auto; }
     h2 { page-break-after: avoid; }
+    /* A table may continue onto the next page, but never silently: column headers
+       repeat on every page it spans and no row splits across a break. */
+    thead { display: table-header-group; }
+    tr, th, td { page-break-inside: avoid; break-inside: avoid; }
+    table { page-break-inside: auto; }
   }
   </style>
 </head>
@@ -570,6 +575,10 @@ and regular audits; the checks above touch each of those dimensions.</p>
 2.0</h2>
 <p>Filter: <code>--framework NIST-CSF</code></p>
 <table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
 <thead>
 <tr>
 <th>Check</th>
@@ -689,12 +698,19 @@ and regular audits; the checks above touch each of those dimensions.</p>
 <td>P-360 PQC Readiness</td>
 <td>PR.DS</td>
 </tr>
+<tr>
+<td>P-361, P-362, P-363, P-367, P-368 (post-quantum
+confidentiality)</td>
+<td>PR.DS</td>
+</tr>
 </tbody>
 </table>
 <h2 id="nist-post-quantum-cryptography-fips-203204205">NIST Post-Quantum
 Cryptography (FIPS 203/204/205)</h2>
 <p>Filter: <code>--framework FIPS</code> or
-<code>--framework "NIST-FIPS"</code></p>
+<code>--framework "NIST-FIPS"</code>. To run the whole post-quantum
+family regardless of framework mapping, use <code>--pqc</code> (see
+<code>docs/pqc-coverage.md</code>).</p>
 <table>
 <colgroup>
 <col style="width: 50%" />
@@ -708,8 +724,112 @@ Cryptography (FIPS 203/204/205)</h2>
 </thead>
 <tbody>
 <tr>
-<td>P-360 PQC Readiness Assessment</td>
-<td>NIST-FIPS:203 (ML-KEM), 204 (ML-DSA), 205 (SLH-DSA)</td>
+<td>P-360 Post-Quantum Cryptography Readiness Assessment</td>
+<td>NIST-FIPS: 204 (ML-DSA), 203 (ML-KEM), 205 (SLH-DSA)</td>
+</tr>
+<tr>
+<td>P-361 Post-Quantum Key Exchange Readiness</td>
+<td>NIST-FIPS: 203 (ML-KEM)</td>
+</tr>
+<tr>
+<td>P-362 TLS Hybrid-KEM Compatibility</td>
+<td>NIST-FIPS: 203 (ML-KEM)</td>
+</tr>
+<tr>
+<td>P-363 SSH, VPN and IPsec Key Exchange</td>
+<td>NIST-FIPS: 203 (ML-KEM)</td>
+</tr>
+<tr>
+<td>P-364 Signature Algorithm Agility</td>
+<td>NIST-FIPS: 204 (ML-DSA), 205 (SLH-DSA)</td>
+</tr>
+<tr>
+<td>P-365 Release and Code-Signing Chain</td>
+<td>NIST-FIPS: 204 (ML-DSA), 205 (SLH-DSA)</td>
+</tr>
+<tr>
+<td>P-366 Long-Lived Certificates and Private PKI</td>
+<td>NIST-FIPS: 204 (ML-DSA)</td>
+</tr>
+<tr>
+<td>P-367 Asymmetric Key Wrapping of Stored Data</td>
+<td>NIST-FIPS: 203 (ML-KEM)</td>
+</tr>
+<tr>
+<td>P-368 Symmetric Key Strength After Grover</td>
+<td>NIST-FIPS: 197 (AES)</td>
+</tr>
+<tr>
+<td>P-369 Wallet and Custody Signing Lock-In</td>
+<td>NIST-FIPS: 204 (ML-DSA), 205 (SLH-DSA)</td>
+</tr>
+<tr>
+<td>P-372 Broken and Pre-Standard PQ Algorithms</td>
+<td>NIST-FIPS: 203 (ML-KEM), 204 (ML-DSA), 205 (SLH-DSA)</td>
+</tr>
+<tr>
+<td>P-373 PQ Implementation Hygiene</td>
+<td>NIST-FIPS: 203 (ML-KEM), 204 (ML-DSA), 205 (SLH-DSA)</td>
+</tr>
+<tr>
+<td>P-374 Stateful Hash-Signature State Safety</td>
+<td>NIST-FIPS: 205 (SLH-DSA)</td>
+</tr>
+<tr>
+<td>P-376 PQ Size-Assumption Blast Radius</td>
+<td>NIST-FIPS: 203 (ML-KEM), 204 (ML-DSA)</td>
+</tr>
+<tr>
+<td>P-378 KMS and HSM Key-Spec PQ Readiness</td>
+<td>NIST-FIPS: 204 (ML-DSA), 203 (ML-KEM)</td>
+</tr>
+</tbody>
+</table>
+<p>Related post-quantum mappings, with their filters:</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Standard</th>
+<th>Filter</th>
+<th>Checks</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NIST-SP:800-208</td>
+<td><code>--framework "NIST-SP:800-208"</code></td>
+<td>P-365, P-374</td>
+</tr>
+<tr>
+<td>NIST-IR:8547</td>
+<td><code>--framework "NIST-IR"</code></td>
+<td>P-375, P-376, P-377</td>
+</tr>
+<tr>
+<td>CNSA:2.0</td>
+<td><code>--framework CNSA</code></td>
+<td>P-361, P-362, P-363, P-364, P-365, P-366, P-367, P-368, P-372,
+P-373, P-374, P-377, P-378</td>
+</tr>
+<tr>
+<td>PCI-DSS:4.0:12.3.3</td>
+<td><code>--framework "PCI-DSS:4.0:12.3.3"</code></td>
+<td>P-366, P-375, P-377</td>
+</tr>
+<tr>
+<td>PCI-DSS:4.0:3.6</td>
+<td><code>--framework "PCI-DSS:4.0:3.6"</code></td>
+<td>P-367, P-368</td>
+</tr>
+<tr>
+<td>PCI-DSS:4.0:4.2.1</td>
+<td><code>--framework "PCI-DSS:4.0:4.2.1"</code></td>
+<td>P-361, P-362, P-363</td>
 </tr>
 </tbody>
 </table>

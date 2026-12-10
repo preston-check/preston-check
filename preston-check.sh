@@ -40,6 +40,8 @@ CI_SOFT_MODE=false             # --ci-soft: never exit 1 (CI handles its own thr
 FRAMEWORK_FILTER=""            # --framework FILTER: only run checks whose metadata frameworks contain FILTER
 CATEGORY_FILTER=""             # --category VAL[,VAL...]: filter by metadata category
 SEVERITY_FILTER=""             # --severity VAL[,VAL...]: filter by severity
+TAG_FILTER=""                  # --tag VAL[,VAL...]: only checks whose metadata tags contain a value
+PQC_RUN=false                  # --pqc: alias for --tag pqc, plus a post-quantum exposure summary
 PRESTON_VERSION="1.8.1"
 
 export AIRGAP_MODE PRESTON_VERSION
@@ -89,6 +91,8 @@ while [[ $# -gt 0 ]]; do
     --severity) SEVERITY_FILTER="$2"; shift 2 ;;
     --critical-only) SEVERITY_FILTER="critical"; shift ;;
     --high-and-up) SEVERITY_FILTER="critical,high"; shift ;;
+    --tag) TAG_FILTER="$2"; shift 2 ;;
+    --pqc) TAG_FILTER="pqc"; PQC_RUN=true; shift ;;
     --list)
       for d in "$CHECKS_DIR" "$CHECKS_DIR/core" "$CHECKS_DIR/community/verified" "$CHECKS_DIR/community/accepted" "$CHECKS_DIR/community/proposed"; do
         [[ -d "$d" ]] && ls "$d"/*.sh 2>/dev/null | xargs -I{} basename {} .sh
@@ -124,6 +128,9 @@ while [[ $# -gt 0 ]]; do
       echo "  --severity VAL       Filter by severity (comma-separated): critical, high, medium, low, info"
       echo "  --critical-only      Alias: --severity critical (fast core run, blocking issues only)"
       echo "  --high-and-up        Alias: --severity critical,high (CI-blocking severity)"
+      echo "  --tag VAL            Run only checks whose metadata tags include VAL (comma-separated)"
+      echo "  --pqc                Run only the post-quantum checks (P-360..P-378) and print a"
+      echo "                       post-quantum exposure summary. Alias: --tag pqc. Implies --full."
       echo "  --list               List available checks"
       echo "  --verbose            Show check details"
       echo "  --version, -V        Print version and exit"
@@ -133,6 +140,9 @@ while [[ $# -gt 0 ]]; do
     *) echo "Unknown option: $1"; exit 1 ;;
   esac
 done
+
+# The post-quantum family lives above P-20, so light mode would select nothing.
+[[ "$PQC_RUN" == "true" ]] && RUN_MODE="full"
 
 # Load config
 load_config() {
@@ -250,11 +260,14 @@ echo "  App:     ${APP_NAME:-not configured}"
 echo "  Config:  $CONFIG_FILE"
 echo "  Source:  ${SOURCE_DIR:-.}"
 echo "  Lang:    ${DETECTED_LANG} (primary) | ${DETECTED_LANGS}"
-if [[ "$RUN_MODE" == "light" ]]; then
+if [[ "$PQC_RUN" == "true" ]]; then
+  echo "  Mode:    POST-QUANTUM (P-360..P-378 — quantum-vulnerable cryptography only)"
+elif [[ "$RUN_MODE" == "light" ]]; then
   echo "  Mode:    LIGHT (P-01 to P-20 — core security checks)"
 else
   echo "  Mode:    FULL (all enterprise security checks)"
 fi
+[[ -n "$TAG_FILTER" && "$PQC_RUN" != "true" ]] && echo "  Tag:     $TAG_FILTER"
 declare -f print_license_status   >/dev/null && print_license_status
 declare -f print_oss_status       >/dev/null && print_oss_status
 declare -f print_telemetry_status >/dev/null && print_telemetry_status
@@ -399,6 +412,16 @@ should_run_check() {
       done
       [[ "$sev_match" == "true" ]] || return 1
     fi
+    if [[ -n "$TAG_FILTER" ]]; then
+      local tag_match=false _want _have_tags
+      _have_tags=",$(printf '%s' "${META_TAGS:-}" | tr -d ' ' | tr '[:upper:]' '[:lower:]'),"
+      IFS=',' read -ra _wanted_tags <<< "$TAG_FILTER"
+      for _want in "${_wanted_tags[@]}"; do
+        _want="$(printf '%s' "$_want" | tr -d ' ' | tr '[:upper:]' '[:lower:]')"
+        [[ -n "$_want" && "$_have_tags" == *",$_want,"* ]] && { tag_match=true; break; }
+      done
+      [[ "$tag_match" == "true" ]] || return 1
+    fi
   fi
   return 0
 }
@@ -427,8 +450,23 @@ else
   for d in "${CHECK_DIRS[@]}"; do
     # The proposed tier is unverified early-warning content; label its findings.
     [[ "$d" == */community/proposed ]] && CHECK_TIER_LABEL="unverified" || CHECK_TIER_LABEL=""
+    # Only a check that declares `tags:` can match a tag filter, so one grep per
+    # directory replaces parsing every check's metadata block. That parse costs
+    # several minutes across ~1,400 checks on bash 3.2 (macOS), which would
+    # defeat a post-quantum-only run. Other filters are left alone: checks with
+    # no metadata block get inferred defaults a text pre-filter would not see.
+    tagged_files=""
+    if [[ -n "$TAG_FILTER" ]]; then
+      tagged_files="$(grep -ls '^tags:' "$d"/*.sh 2>/dev/null || true)"
+    fi
     for check_file in "$d"/*.sh; do
       [[ -f "$check_file" ]] || continue
+      if [[ -n "$TAG_FILTER" ]]; then
+        case $'\n'"$tagged_files"$'\n' in
+          *$'\n'"$check_file"$'\n'*) ;;
+          *) continue ;;
+        esac
+      fi
       # In light mode, only run P-01 through P-20
       if [[ "$RUN_MODE" == "light" ]]; then
         # Strip leading zeros so bash doesn't try to parse "08"/"09" as octal.
@@ -471,6 +509,36 @@ else
 fi
 echo ""
 
+# A post-quantum run gets one extra view: where the exposure sits, because the
+# urgency differs by area. Data that must stay confidential is already being
+# harvested; signatures are forged later; the rest is about being able to move.
+if [[ "$PQC_RUN" == "true" ]]; then
+  pqc_conf=0; pqc_sig=0; pqc_hyg=0; pqc_mig=0; pqc_other=0
+  for pqc_row in "${RESULTS[@]+"${RESULTS[@]}"}"; do
+    IFS='|' read -r pqc_status pqc_name _ <<< "$pqc_row"
+    [[ "$pqc_status" == "FAIL" || "$pqc_status" == "WARN" ]] || continue
+    case "${pqc_name%% *}" in
+      P-361|P-362|P-363|P-367|P-368) pqc_conf=$((pqc_conf + 1)) ;;
+      P-364|P-365|P-366|P-369|P-370|P-371) pqc_sig=$((pqc_sig + 1)) ;;
+      P-372|P-373|P-374) pqc_hyg=$((pqc_hyg + 1)) ;;
+      P-375|P-376|P-377|P-378) pqc_mig=$((pqc_mig + 1)) ;;
+      *) pqc_other=$((pqc_other + 1)) ;;
+    esac
+  done
+  echo "============================================================================"
+  echo "  POST-QUANTUM EXPOSURE (findings by area)"
+  echo "============================================================================"
+  printf "  %-46s %d\n" "Confidentiality (harvest now, decrypt later)" "$pqc_conf"
+  printf "  %-46s %d\n" "Signatures and long-lived trust"              "$pqc_sig"
+  printf "  %-46s %d\n" "Post-quantum adoption hygiene"                "$pqc_hyg"
+  printf "  %-46s %d\n" "Migration readiness"                          "$pqc_mig"
+  [[ $pqc_other -gt 0 ]] && printf "  %-46s %d\n" "Readiness (umbrella assessment)" "$pqc_other"
+  echo ""
+  echo "  Fix confidentiality first: it is exposed today and cannot be fixed"
+  echo "  retroactively. Guidance and remediation order: docs/pqc-coverage.md"
+  echo ""
+fi
+
 # Report (Markdown)
 if [[ -n "$REPORT_FILE" ]]; then
   if [[ $TOTAL -gt 0 ]]; then
@@ -491,6 +559,7 @@ if [[ -n "$REPORT_FILE" ]]; then
     [[ -n "$FRAMEWORK_FILTER" ]] && echo "Framework: $FRAMEWORK_FILTER"
     [[ -n "$CATEGORY_FILTER"  ]] && echo "Category: $CATEGORY_FILTER"
     [[ -n "$SEVERITY_FILTER"  ]] && echo "Severity: $SEVERITY_FILTER"
+    [[ -n "$TAG_FILTER"       ]] && echo "Tag: $TAG_FILTER"
     [[ -n "${LICENSE_CUSTOMER:-}" ]] && echo "Customer: $LICENSE_CUSTOMER"
     [[ -n "${LICENSE_WARNING:-}" ]] && echo "Renewal: $LICENSE_WARNING"
     echo "Version: ${PRESTON_VERSION:-1.0.0}"

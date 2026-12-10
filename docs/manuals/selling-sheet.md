@@ -2,20 +2,21 @@
 title: "Preston-Check"
 subtitle: "Pre-deployment security audit for fintech, narrowed and curated"
 audience: "prospective customers, partners, press"
-date: "2026-05-04"
+date: "2026-12-09"
 geometry: margin=0.75in
 ---
 
 # Preston-Check
 
-**294 hand-curated security checks across 33 reputable frameworks.
-Open source. Your code never leaves your machine.**
+**322 hand-curated security checks across 33 reputable frameworks, plus 1,031
+more promoted from a verified threat-intel pipeline. Open source. Your code
+never leaves your machine.**
 
 Pre-deployment security tools have a quality problem: scanners that try
 to cover every domain end up covering none of them well. Preston-Check
-is fintech-narrow on purpose — the catalog is 294 checks built from
-real production audits, not 50,000 generic patterns crawled from public
-repos. Lower noise. Higher signal. Faster scans. Cleaner reports your
+is fintech-narrow on purpose — the hand-curated catalog is 322 checks
+(302 main and 20 deep smart-contract) built from real production audits, not
+50,000 generic patterns crawled from public repos. Lower noise. Higher signal. Faster scans. Cleaner reports your
 auditor will actually read.
 
 ## What it covers
@@ -40,7 +41,7 @@ is the post-mortem turned into automated regression tests.
 
 ## What makes it different
 
-**Curated, not crawled.** 294 checks where each has a name,
+**Curated, not crawled.** 322 hand-curated checks where each has a name,
 a story, and a citation. Not 50,000 patterns scraped from public
 repos.
 
@@ -57,6 +58,26 @@ CircleCI step, Docker image, Homebrew install, or pre-commit hook.
 
 **Compliance evidence bundles.** Filter by framework, generate a
 PDF mapped to the control catalog, hand it to your auditor.
+
+## Post-quantum readiness
+
+Encrypted traffic and backups are being recorded today to be opened when a
+large quantum computer exists, and a blockchain public key, once published,
+never un-publishes. Nineteen checks (P-360 to P-378) find where your code
+relies on cryptography a quantum computer defeats, rank it by urgency, and
+show what would stop you migrating.
+
+| Area | What it finds |
+|---|---|
+| Confidentiality (harvest now, decrypt later) | Classical key agreement with no ML-KEM hybrid; TLS capped at 1.2 or pinned to classical groups; static RSA key exchange; SSH, IPsec and WireGuard with no post-quantum protection; RSA and ECIES wrapping of stored data; AES-128 for long-lived data |
+| Signatures and long-lived trust | RSA, ECDSA and EdDSA signing with no post-quantum signature; classical release and code-signing chains; classical CA keys and certificates valid for five years or more |
+| Wallets, custody and ledgers | secp256k1 and Ed25519 signing with no EIP-1271 or ERC-4337 seam; threshold-ECDSA stacks; reused deposit addresses and Taproot exposure; pairing-based zk proofs |
+| Adoption hygiene | Broken algorithms (SIKE, Rainbow) and pre-standard Kyber and Dilithium; hand-written lattice code; derandomised encapsulation; stateful LMS and XMSS keys with no state safety |
+| Migration readiness | Hard-coded algorithms; columns and buffers too small for a 3.3 KB ML-DSA signature; no cryptographic inventory (CBOM) or migration plan; RSA and EC KMS and HSM key specs |
+
+Mapped to NIST FIPS 203, 204 and 205, SP 800-208, NSA CNSA 2.0 and PCI DSS
+4.0 requirement 12.3.3. Run only these checks with `preston-check --pqc`, or
+set `pqc-only: 'true'` on the GitHub Action.
 
 ## How it works
 
@@ -77,7 +98,7 @@ critical finding.
 | | Free | Pro | Enterprise |
 |---|---|---|---|
 | Price | $0, no signup | $999/repo/yr or $4,999/yr unlimited | $29,999+/yr |
-| Catalog | All 294 checks | All 294 checks | All 294 checks + custom |
+| Catalog | Every check (1,353) | Every check (1,353) | Every check + custom |
 | AI augmentation | Bring your own API key | Bring your own API key | Bring your own API key |
 | Markdown + local PDF reports | ✅ | ✅ | ✅ |
 | Branded PDF reports | — | ✅ | ✅ |
@@ -110,7 +131,7 @@ humans alone can write it.
 ## Ready to start
 
 ```bash
-curl -fsSL https://get.preston-check.com/install.sh | sh
+curl -fsSL https://github.com/preston-check/preston-check/releases/latest/download/install.sh | sh
 preston-check
 ```
 
