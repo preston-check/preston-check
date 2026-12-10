@@ -1,0 +1,6 @@
+{
+  "dvn": {
+    "network": "bridge",
+    "rpcUrls": ["https://rpc.example.invalid"]
+  }
+}

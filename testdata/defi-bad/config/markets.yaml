@@ -1,0 +1,8 @@
+# Fixture for the P-394 test: the first market is deprecated and still counts as collateral; the second is healthy.
+markets:
+  - symbol: fOLD
+    collateralFactor: 0.8
+    deprecated: true
+  - symbol: fNEW
+    collateralFactor: 0.5
+    supplyCap: 500000
