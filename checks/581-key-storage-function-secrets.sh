@@ -39,6 +39,9 @@ _PQ_JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 [[ "$_PQ_JOBS" -gt 8 ]] 2>/dev/null && _PQ_JOBS=8
 [[ "$_PQ_JOBS" -ge 1 ]] 2>/dev/null || _PQ_JOBS=1
 printf 'x\0' | xargs -0 -P 2 -n 1 true >/dev/null 2>&1 || _PQ_JOBS=1
+# --line-buffered: the parallel greps share one pipe, and a write larger than PIPE_BUF is not atomic, so a
+# batch of long paths spliced together (corrupt names, silently lost files) when output was block-buffered.
+# -mindepth 1: the scan root itself is never tested against the prune list (a root named vendor or build).
 _pq_files() {
   local ci="" a first=1
   [[ "${1:-}" == "-i" ]] && { ci="-i"; shift; }
@@ -49,10 +52,10 @@ _pq_files() {
     [[ "$first" -eq 1 ]] || names+=(-o)
     names+=(-name "${a#--include=}"); first=0
   done
-  find "$SRC" "${prune[@]}" -type f \( "${names[@]}" \) -print 2>/dev/null \
+  find "$SRC" -mindepth 1 "${prune[@]}" -type f \( "${names[@]}" \) -print 2>/dev/null \
     | SKIP="$_PQ_SKIP" PFX="$SRC/" awk '{ r = $0; p = ENVIRON["PFX"]; if (index(r, p) == 1) r = substr(r, length(p) + 1); if (r !~ ENVIRON["SKIP"]) print }' \
     | tr '\n' '\0' \
-    | xargs -0 -P "$_PQ_JOBS" -n 40 grep -lIE $ci -e "$pattern" 2>/dev/null \
+    | xargs -0 -P "$_PQ_JOBS" -n 40 grep -lIE --line-buffered $ci -e "$pattern" 2>/dev/null \
     | LC_ALL=C sort
 }
 _pq_scan() {
@@ -212,7 +215,7 @@ fi
 beside_out="$(
   prune=()
   for a in "${_PQ_XD[@]}"; do prune+=(-name "${a#--exclude-dir=}" -prune -o); done
-  find "$SRC" "${prune[@]}" -type f \( -name '*.key' -o -name '*.keyfile' -o -name '*.dek' -o -name 'data_key*' -o -name 'wrapped_key*' -o -name 'encryption_key*' -o -name '*.dump' -o -name '*.sql.gz' -o -name '*.bak' -o -name '*.backup' -o -name '*.enc' -o -name '*.encrypted' -o -name '*.gpg' \) -print 2>/dev/null \
+  find "$SRC" -mindepth 1 "${prune[@]}" -type f \( -name '*.key' -o -name '*.keyfile' -o -name '*.dek' -o -name 'data_key*' -o -name 'wrapped_key*' -o -name 'encryption_key*' -o -name '*.dump' -o -name '*.sql.gz' -o -name '*.bak' -o -name '*.backup' -o -name '*.enc' -o -name '*.encrypted' -o -name '*.gpg' \) -print 2>/dev/null \
     | SKIP="$_PQ_SKIP" PFX="$SRC/" LC_ALL=C awk "$AWK_BESIDE" 2>/dev/null
   printf '@awk-status %s\n' "${PIPESTATUS[1]}"
 )"
