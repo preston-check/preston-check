@@ -184,16 +184,22 @@ assert "every finding line is path:line and nothing else" \
 # lose the finding (dynamic).
 # ---------------------------------------------------------------------------
 CU_INTERP_RE='sed( -[A-Za-z]+)* "[^"]*\$[{(A-Za-z_]|awk( -[A-Za-z]+)* "[^"]*\$[{(A-Za-z_]'
-# One sanctioned variable program: _SC_AWK, the awk program text of the CI checks. It must only ever be
-# assigned by a quoted heredoc (text written in the check's own source), so no scanned name can reach it.
-cu_prog_only() { grep -vF 'awk "$_SC_AWK"'; }
+# Sanctioned variable programs: _SC_AWK (CI checks, assigned only by a quoted heredoc read) and AWK_* (fintech
+# checks, assigned only from a single-quoted literal). Both are text written in the check's own source, so no
+# scanned name can reach them. Everything else interpolated into a sed or awk program is caught.
+cu_prog_only() { grep -vE 'awk "\$(_SC_AWK|AWK_[A-Z_]+)"'; }
 cu_prog_assign=$(grep -nE '(^|[^A-Za-z_])_SC_AWK=' "$CHECKS"/56[0-9]-*.sh 2>/dev/null || true)
 assert "_SC_AWK is never assigned directly (only by a quoted heredoc read)" "${cu_prog_assign:-none}" "none"
 cu_prog_read=$(grep -c "read -r -d '' _SC_AWK <<'AWK'" "$CHECKS"/560-*.sh "$CHECKS"/561-*.sh "$CHECKS"/562-*.sh "$CHECKS"/566-*.sh | grep -vc ':1$' || true)
 assert "every check using _SC_AWK assigns it from exactly one quoted heredoc" "$cu_prog_read" "0"
-# The guard itself must discriminate: the sanctioned form passes, any other variable program is caught.
-cu_probe=$(printf '%s\n' 'x awk "$_SC_AWK" y' 'sed "s/$path/x/" f' 'awk "$prog" f' 'awk -F "${x}" f' | grep -nE "$CU_INTERP_RE" | cu_prog_only | wc -l | tr -d ' ')
-assert "the sed/awk interpolation guard flags other variables and allows only _SC_AWK" "$cu_probe" "3"
+cu_awk_assign=$(grep -nE "(^|[^A-Za-z_])AWK_[A-Z_]+=" "$CHECKS"/5[68][0-9]-*.sh 2>/dev/null | grep -vE "AWK_[A-Z_]+='" || true)
+assert "every AWK_* program variable is a single-quoted literal (nothing interpolated)" "${cu_awk_assign:-none}" "none"
+# _fin_awk reads its program as a positional parameter, which the regex above cannot see: pin the call sites.
+cu_fin_calls=$(grep -hE "(^|[^A-Za-z_])_fin_awk [a-z_]+ " "$CHECKS"/58[0-9]-*.sh 2>/dev/null | grep -vE '_fin_awk [a-z_]+ "\$[a-z_]+" "\$AWK_[A-Z_]+"' | grep -vE '^[[:space:]]*_fin_awk\(\)' || true)
+assert "every _fin_awk call passes an AWK_* variable as its program" "${cu_fin_calls:-none}" "none"
+# The guard itself must discriminate: the sanctioned forms pass, any other variable program is caught.
+cu_probe=$(printf '%s\n' 'x awk "$_SC_AWK" y' 'x awk "$AWK_NP" y' 'sed "s/$path/x/" f' 'awk "$prog" f' 'awk -F "${x}" f' 'awk "$AWK_NP$extra" f' | grep -nE "$CU_INTERP_RE" | cu_prog_only | wc -l | tr -d ' ')
+assert "the sed/awk interpolation guard flags other variables and allows only the sanctioned programs" "$cu_probe" "4"
 interp=$(grep -n -E "$CU_INTERP_RE" \
   "$CHECKS"/36[1-9]-*.sh "$CHECKS"/37[0-8]-*.sh "$CHECKS"/379-*.sh "$CHECKS"/38[0-9]-*.sh "$CHECKS"/39[0-9]-*.sh \
   "$CHECKS"/56[0-9]-*.sh "$CHECKS"/58[0-9]-*.sh 2>/dev/null | cu_prog_only || true)
