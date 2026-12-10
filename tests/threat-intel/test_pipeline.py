@@ -1593,6 +1593,33 @@ class IngestSourceHealthTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertIn("410", result["reason"])
 
+    # --- what reaches the committed state file --------------------------------------
+    # last_error is written to .preston-check/state/<source>.json, which is committed.
+    def test_recorded_errors_never_contain_a_configured_secret(self) -> None:
+        self.ic.reset_fetch_log()
+        with patch.dict(os.environ, {"ABUSECH_AUTH_KEY": "k-secret-1234"}):
+            self.ic.note_fetch(False, "https://x.example/api: Invalid header value b'k-secret-1234\\n'")
+        errors = self.ic.fetch_log()["errors"]
+        self.assertEqual(len(errors), 1)
+        self.assertNotIn("k-secret-1234", errors[0])
+        self.assertIn("Invalid header value", errors[0], "the diagnosis must survive the redaction")
+
+    def test_recorded_errors_drop_url_query_strings(self) -> None:
+        self.ic.reset_fetch_log()
+        self.ic.note_fetch(False, "https://api.example/v1/items?apiKey=abc123SECRET&page=2: HTTP Error 401: Unauthorized")
+        msg = self.ic.fetch_log()["errors"][0]
+        self.assertNotIn("abc123SECRET", msg)
+        self.assertIn("https://api.example/v1/items", msg)
+        self.assertIn("HTTP Error 401", msg)
+
+    def test_abuse_ch_key_is_stripped_and_never_reaches_the_state_file(self) -> None:
+        result, seen = self._abuse("k-newline-key\n", status=410, body=b"Gone")
+        self.assertEqual([s["auth"] for s in seen], ["k-newline-key"],
+                         "a trailing newline in the secret must not reach the header")
+        self.assertFalse(result["ok"])
+        raw = (self.tmp / "state" / "abuse_ch.json").read_text()
+        self.assertNotIn("k-newline-key", raw)
+
     def test_newsletter_unreachable_bucket_is_a_failure_not_an_empty_inbox(self) -> None:
         import ingest_sources  # type: ignore[import-not-found]
 

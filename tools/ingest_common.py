@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -125,13 +126,27 @@ def reset_fetch_log() -> None:
     _FETCH_LOG["errors"] = []
 
 
+_SECRET_ENV_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH", re.IGNORECASE)
+_URL_QUERY = re.compile(r"([?#]\S*?)(:?)(\s|$)")
+
+
+def scrub_error(message: str) -> str:
+    """Make an error message safe to write into a committed state file: remove the value
+    of every secret-looking environment variable (an invalid header value is echoed back
+    by http.client, key included) and drop URL query strings, where API keys travel."""
+    for name, value in os.environ.items():
+        if len(value) >= 6 and _SECRET_ENV_NAME.search(name):
+            message = message.replace(value, "[redacted]")
+    return _URL_QUERY.sub(lambda m: "?[query removed]" + m.group(2) + m.group(3), message)
+
+
 def note_fetch(ok: bool, message: str = "") -> None:
     """Record one outbound request made on behalf of the current source."""
     _FETCH_LOG["attempts"] += 1
     if not ok:
         _FETCH_LOG["failures"] += 1
         if len(_FETCH_LOG["errors"]) < 5:
-            _FETCH_LOG["errors"].append(message[:300])
+            _FETCH_LOG["errors"].append(scrub_error(message)[:300])
 
 
 def fetch_log() -> dict[str, Any]:

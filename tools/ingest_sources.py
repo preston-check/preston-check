@@ -584,7 +584,7 @@ def _abuse_ch_fetch(state: dict) -> tuple[list[CandidateRecord], dict]:
     """
     import os as _os
 
-    key = _os.environ.get("ABUSECH_AUTH_KEY", "")
+    key = _os.environ.get("ABUSECH_AUTH_KEY", "").strip()
     state = {**state, "last_run": now_iso()}
     if not key:
         state["status"] = ("skipped — ABUSECH_AUTH_KEY not configured (the ThreatFox export URL was retired "
