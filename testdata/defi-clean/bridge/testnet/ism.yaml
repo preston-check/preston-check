@@ -1,0 +1,6 @@
+# Fixture for the P-391 test: a one-validator ISM on a testnet path is how that network is meant to run.
+messageIdMultisigIsm:
+  chainA:
+    validators:
+      - FIXTURE_VALIDATOR_ONE
+    threshold: 1

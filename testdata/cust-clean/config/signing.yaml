@@ -1,0 +1,5 @@
+signers:
+  ethereum: { key_id: kms-eth-hot }
+  bitcoin: { key_id: kms-btc-hot }
+  tron: { key_id: kms-trx-hot }
+  solana: { key_id: kms-sol-hot }

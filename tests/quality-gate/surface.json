@@ -519,6 +519,10 @@
       "why": "ubuntu-latest rolled to 26.04, where Playwright 1.56 cannot install chromium. The gate died in ~13s on every run and, because it blocks all seven deploy workflows and every promotion PR, froze releases, the website and the check catalogue for 52 days. A browser installer on a floating runner label is that outage waiting for the next image rollover."
     },
     {
+      "id": "inv.no-download-piped-to-shell",
+      "why": "A workflow that runs `bash <(curl ...)` or `curl ... | sh` executes whatever the URL serves at that moment, with the job's privileges; with a tag or branch in the URL that is mutable upstream code. Two workflows installed actionlint that way while the same release's CI-supply-chain checks flag the pattern in users' repositories. Download a release asset and verify a pinned sha256. The detector is proven on known-bad and known-good samples so a regex that can never match cannot pass."
+    },
+    {
       "id": "inv.orchestrate-sweeps-superseded-prs",
       "why": "Every orchestrate cycle regenerates the candidates not yet on master, so an unmerged promotion PR is superseded by the next. Nothing closed them: behind a broken gate 46 PRs (#1014-#1059) piled up over five weeks, many carrying the same check, with shadow-deploy windows lapsing while they waited. The sweep must exist, run after the new PR opens, and run before the checks wait that fails the run."
     },

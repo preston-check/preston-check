@@ -39,7 +39,16 @@ jobs:
         run: pip install bashlex pyyaml cryptography requests
 
       - name: Install actionlint
-        run: bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12 && sudo mv actionlint /usr/local/bin/
+        # The release tarball is verified against a pinned sha256 (the value published in the
+        # release's checksums file), so a moved tag cannot change what runs.
+        run: |
+          version=1.7.12
+          sha256=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          curl -fsSL -o actionlint.tar.gz "https://github.com/rhysd/actionlint/releases/download/v${version}/actionlint_${version}_linux_amd64.tar.gz"
+          echo "${sha256}  actionlint.tar.gz" | sha256sum -c -
+          tar -xzf actionlint.tar.gz actionlint
+          rm actionlint.tar.gz
+          sudo mv actionlint /usr/local/bin/
 
       - name: Run security self-audit
         env:

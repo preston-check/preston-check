@@ -46,6 +46,9 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       NEWSLETTER_AWS_KEY_ID: ${{ secrets.NEWSLETTER_AWS_KEY_ID }}
       NEWSLETTER_AWS_SECRET: ${{ secrets.NEWSLETTER_AWS_SECRET }}
+      # Free key from https://auth.abuse.ch/. Without it the abuse_ch source records
+      # "skipped" and makes no request (the old export URL returns HTTP 410).
+      ABUSECH_AUTH_KEY: ${{ secrets.ABUSECH_AUTH_KEY }}
     steps:
       - uses: actions/checkout@v5
 

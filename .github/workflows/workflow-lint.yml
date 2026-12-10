@@ -27,13 +27,17 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Run actionlint
-        # Pinned to an immutable release tag (not main) so this workflow does
-        # not execute code from a mutable upstream branch on every run. The
-        # bootstrap script verifies the downloaded binary's checksum. Bump the
-        # version deliberately when new runner labels are needed — 1.7.12 knows
-        # the current label set (macos-15-intel, macos-26, ...).
+        # The release tarball is verified against a pinned sha256 (the value
+        # published in the release's checksums file), so neither a mutable tag
+        # nor a bootstrap script fetched at run time decides what executes. Bump
+        # version and sha256 together, deliberately, when new runner labels are
+        # needed — 1.7.12 knows the current label set (macos-15-intel, macos-26, ...).
         run: |
-          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
+          version=1.7.12
+          sha256=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          curl -fsSL -o actionlint.tar.gz "https://github.com/rhysd/actionlint/releases/download/v${version}/actionlint_${version}_linux_amd64.tar.gz"
+          echo "${sha256}  actionlint.tar.gz" | sha256sum -c -
+          tar -xzf actionlint.tar.gz actionlint
           # Findings at info/style level are advisory noise; parse errors,
           # unknown runner labels, and expression errors fail the build.
           ./actionlint -color -ignore 'SC[0-9]+:(info|style):' .github/workflows/*.yml
