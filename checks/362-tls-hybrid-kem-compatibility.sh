@@ -68,9 +68,36 @@ _pq_scan() {
 # through _pq_show, which keeps file:line and the surrounding code and masks the credential.
 _pq_show() {
   head -10 | awk '
-    function mask_flags(c,    i) {
-      for (i = 1; i <= nflags; i++) gsub(flags[i] "[ =]+[^ ]+", flags[i] " <redacted>", c)
-      gsub("pass:[^ ]+", "pass:<redacted>", c)
+    # A literal or token is evidence only if every word in it is a cryptographic name or a number.
+    # Anything else is masked, so unknown content can never be printed (fail-safe by default).
+    function benign(s,    t, i, n, ch, prev, nxt, parts, piece) {
+      gsub(/^["\047`]|["\047`]$/, "", s)
+      if (s == "") return 1
+      t = ""; prev = ""
+      for (i = 1; i <= length(s); i++) {
+        ch = substr(s, i, 1); nxt = substr(s, i + 1, 1)
+        if (prev != "" && ((prev ~ /[a-z]/ && ch ~ /[A-Z]/) || (prev ~ /[A-Za-z]/ && ch ~ /[0-9]/) || (prev ~ /[0-9]/ && ch ~ /[A-Za-z]/) || (prev ~ /[A-Z]/ && ch ~ /[A-Z]/ && nxt ~ /[a-z]/))) t = t " "
+        t = t ch; prev = ch
+      }
+      gsub(/[^A-Za-z0-9]+/, " ", t)
+      n = split(tolower(t), parts, " ")
+      for (i = 1; i <= n; i++) {
+        piece = parts[i]
+        if (piece == "" || piece ~ /^[0-9]+$/ || length(piece) == 1) continue
+        if (!(piece in VOC)) return 0
+      }
+      return 1
+    }
+    function mask_flags(c,    i, out, f) {
+      for (i = 1; i <= nflags; i++) {
+        f = flags[i]; out = ""
+        while (match(c, "(^|[ \t])" f "[ \t=]+(\"[^\"]*\"|\047[^\047]*\047|[^ \t]+)")) {
+          out = out substr(c, 1, RSTART - 1) (substr(c, RSTART, 1) ~ /[ \t]/ ? substr(c, RSTART, 1) : "") f " <redacted>"
+          c = substr(c, RSTART + RLENGTH)
+        }
+        c = out c
+      }
+      gsub("pass:[^ \t]+", "pass:<redacted>", c)
       return c
     }
     function mask_jwk(c,    out) {
@@ -78,44 +105,41 @@ _pq_show() {
       while (match(c, JWK)) { out = out substr(c, 1, RSTART - 1) "\"<private-parameter>\": \"<redacted>\""; c = substr(c, RSTART + RLENGTH) }
       return out c
     }
-    function mask_call_literals(c,    out, m, i) {
-      out = ""
-      while (match(c, CALL)) { m = substr(c, RSTART, RLENGTH); i = index(m, ","); out = out substr(c, 1, RSTART - 1) substr(m, 1, i) " \"<redacted>\""; c = substr(c, RSTART + RLENGTH) }
-      return out c
-    }
     function mask_assignments(c,    out) {
       out = ""
       while (match(c, ASSIGN)) { out = out substr(c, 1, RSTART - 1) "<credential redacted>"; c = substr(c, RSTART + RLENGTH) }
       return out c
     }
-    function mask_phrases(c,    out, q, t) {
+    function mask_literals(c,    out, q) {
       out = ""
-      while (match(c, /"[^"]*"/)) {
-        q = substr(c, RSTART, RLENGTH); t = q
-        out = out substr(c, 1, RSTART - 1) ((length(q) >= 25 && gsub(/ /, " ", t) >= 3) ? "\"<redacted>\"" : q)
+      while (match(c, QLIT)) {
+        q = substr(c, RSTART, RLENGTH)
+        out = out substr(c, 1, RSTART - 1) (benign(q) ? q : "\"<redacted>\"")
         c = substr(c, RSTART + RLENGTH)
       }
       return out c
     }
     function mask_tokens(c,    out, tok) {
       out = ""
-      while (match(c, /[A-Za-z0-9+\/=_]+/)) {
+      while (match(c, /[A-Za-z0-9+\/=_-]+/)) {
         tok = substr(c, RSTART, RLENGTH)
-        out = out substr(c, 1, RSTART - 1) ((length(tok) >= 28 && tok ~ /[0-9]/) ? "<redacted>" : tok)
+        out = out substr(c, 1, RSTART - 1) ((length(tok) >= 20 && !benign(tok)) ? "<redacted>" : tok)
         c = substr(c, RSTART + RLENGTH)
       }
       return out c
     }
     BEGIN {
-      nflags = split("-storepass -keypass -passin -passout -srcstorepass -deststorepass -pass --passphrase --password --storepass", flags, " ")
-      ASSIGN = "[A-Za-z_]*(pass|PASS|Pass|secret|SECRET|Secret|token|TOKEN|Token|api_?key|API_?KEY|[Aa]pi[Kk]ey|private_?key|PRIVATE_?KEY|[Pp]rivate[Kk]ey|mnemonic|MNEMONIC|[Mm]nemonic|seed|SEED|[Ss]eed)[A-Za-z_]*[ \t]*[:=][ \t]*(\"[^\"]*\"|\047[^\047]*\047|[^ \t,;)]+)"
-      CALL = "(sign|encode)\\([^,()]*,[ \t]*(\"[^\"]*\"|\047[^\047]*\047)"
+      nflags = split("-storepass -keypass -srckeypass -destkeypass -srcstorepass -deststorepass -passin -passout -pass -pw --passphrase --password --storepass /p", flags, " ")
+      split("rsa ecdsa ecdh ecies eddsa dsa dh ec ecb cbc gcm ctr ccm cfb ofb oaep pss pkcs padding nopadding no with and mgf sha md hmac hkdf pbkdf scrypt argon bcrypt aes des triple desede blowfish rc chacha poly curve prime secp sect brainpool nist es rs ps hs wrap kw cmac gmac kdf tls ssl tlsv sslv ssh kyber dilithium falcon sphincs ml kem slh fn xmss lms hss frodo mceliece hqc ed bls bn alt groth plonk kzg jwt jws jwe pem der oid ecdhe dhe edh ecc secg customer master key spec symmetric default sign verify encrypt decrypt usage algorithm alg algo size length bits mode name named", v, " ")
+      for (k in v) VOC[v[k]] = 1
+      QLIT = "\"[^\"]*\"|\047[^\047]*\047|`[^`]*`"
+      ASSIGN = "[A-Za-z_]*(pass|PASS|Pass|secret|SECRET|Secret|token|TOKEN|Token|api_?key|API_?KEY|[Aa]pi[Kk]ey|private_?key|PRIVATE_?KEY|[Pp]rivate[Kk]ey|mnemonic|MNEMONIC|[Mm]nemonic|seed|SEED|[Ss]eed)[A-Za-z_]*[\"\047]?\\]?([ \t]*:[ \t]*[A-Za-z_][A-Za-z0-9_<>., |]*)?[ \t]*[:=][ \t]*(\"[^\"]*\"|\047[^\047]*\047|`[^`]*`|[^ \t,;)]+)"
       JWK = "\"(d|p|q|dp|dq|qi|k)\"[ \t]*:[ \t]*\"[^\"]*\""
     }
     {
       pre = ""; c = $0
       if (match(c, /^[^:]+:([0-9]+:)?/)) { pre = substr(c, 1, RLENGTH); c = substr(c, RLENGTH + 1) }
-      c = mask_flags(c); c = mask_jwk(c); c = mask_call_literals(c); c = mask_assignments(c); c = mask_phrases(c); c = mask_tokens(c)
+      c = mask_flags(c); c = mask_jwk(c); c = mask_assignments(c); c = mask_literals(c); c = mask_tokens(c)
       print pre c
     }
   '

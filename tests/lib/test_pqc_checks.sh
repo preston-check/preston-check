@@ -211,7 +211,9 @@ done
 for marker in \
   deadbeefdeadbeef "test test test test" fixture-hmac-secret-value fixture-passphrase-value \
   changeit-fixture-pass fixture-pass-value FIXTURE_PRIVATE_PARAMETER 4c0883a69102937d \
-  0123456789abcdef0123456789abcdef; do
+  0123456789abcdef0123456789abcdef \
+  fixture-hmac-secret-two fixture-json-password fixture-seed-phrase-value \
+  fixture-signtool-pass "fixture quoted passphrase" fixture-key-0123; do
   assert "no check echoes the planted secret '$marker'" \
     "$([[ "$leak_out" == *"$marker"* ]] && echo leaked || echo clean)" "clean"
 done
