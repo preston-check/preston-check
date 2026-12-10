@@ -2,9 +2,9 @@ name: Deploy auth Worker to Cloudflare
 
 # Publishes workers/auth/ as 'preston-check-auth' on every master push
 # touching the source. Skips when Cloudflare credentials are absent.
-# RESEND_API_KEY (for magic-link email) is set out-of-band via
-# 'wrangler secret put' against the deployed Worker — never appears in
-# this workflow or in repo secrets.
+# The e-mail provider secrets (RESEND_API_KEY, and the legacy SES pair) are
+# synced from repo secrets into the Worker by the "Sync e-mail provider
+# secrets" step below, piped through stdin so values never reach a log.
 #
 # This workflow consumes no untrusted input. Only repository secrets
 # and static paths are referenced inside run: blocks.
