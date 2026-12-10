@@ -1,0 +1,12 @@
+name: deploy signer
+on: { workflow_dispatch: {} }
+permissions: { id-token: write, contents: read }
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: signing-prod
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::000000000000:role/fixture
+      - run: kubectl apply -f k8s/signer.yaml
