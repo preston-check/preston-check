@@ -88,7 +88,7 @@ IFS= read -r -d '' _SC_AWK <<'AWK' || true
 function ind(s,  t) { t = s; sub(/[^ ].*$/, "", t); return length(t) }
 function reset_file() {
   curfile = FILENAME; section = ""; injobs = 0; onind = -1; cur_trig = ""; trig_out = 0
-  wf_write = 0; jind = -1; nj = 0; cur = 0; jcind = -1; prev_defaults = 0; in_body = 0; body_ind = 0; in_if = 0; if_ind = 0
+  wf_write = 0; jind = -1; nj = 0; cur = 0; jcind = -1; prev_defaults = -1; in_body = 0; body_ind = 0; in_if = 0; if_ind = 0
 }
 function note_trigger(nm) {
   if (nm ~ /^(issue_comment|issues|pull_request_target|pull_request|pull_request_review|pull_request_review_comment|discussion|discussion_comment)$/) trig_out = 1
@@ -107,7 +107,7 @@ BEGIN {
   SEC = "secrets[.][a-z_]|secrets[[]|tojson[(]secrets[)]|secrets:[ ]*inherit"
   PERMW = "^[ ]+(actions|attestations|checks|contents|deployments|discussions|id-token|issues|models|packages|pages|pull-requests|repository-projects|security-events|statuses):[ ]*write([ #]|$)|^[ ]+permissions:[ ]*write-all"
   GATE = "author_association|github[.]actor[ ]*(==|!=)|github[.]triggering_actor|sender[.]login[ ]*(==|!=)|labels[.][*][.]name|github[.]event[.]label[.]name|head[.]repo[.]full_name"
-  PERMCHK = "getcollaboratorpermissionlevel"
+  PERMCHK = "getcollaboratorpermissionlevel[ ]*[(]"
   OPEN = "allowed_(bots|non_write_users)[\"']?:[ ]*[\"']?[^ \"'#]"
 }
 FNR == 1 { if (seen) fileflush(); reset_file(); seen = 1 }
@@ -116,8 +116,16 @@ FNR == 1 { if (seen) fileflush(); reset_file(); seen = 1 }
 /^[ ]*$/ { next }
 {
   l = tolower($0); n = ind($0)
-  jobhdr = 0; was_defaults = prev_defaults
+  jobhdr = 0; defrun = (prev_defaults >= 0 && n > prev_defaults && $0 !~ /^[ ]*-[ ]/)
   if (in_body && n <= body_ind) in_body = 0
+  if (!in_body) in_blk = 0
+  # Executable text of this line, for the permission-lookup gate only. Comment forms are removed with a bias
+  # toward removing too much: a gate that goes unseen reports a finding, a gate seen inside a comment hides one.
+  code = l
+  if (in_blk) { if (index(code, "*/")) { sub(/^.*\*\//, "", code); in_blk = 0 } else code = "" }
+  gsub(/\/\*([^*]|\*+[^*\/])*\*+\//, "", code)
+  if (index(code, "/*")) { sub(/\/\*.*$/, "", code); in_blk = 1 }
+  sub(/(^|[^:])\/\/.*$/, "", code); sub(/(^|[ \t;])#.*$/, "", code)
   if (in_if && n <= if_ind) in_if = 0
   ifline = in_if
   if (!in_body && !in_if && $0 ~ /^[ ]*(-[ ]+)?["']?if["']?:/) {
@@ -148,7 +156,6 @@ FNR == 1 { if (seen) fileflush(); reset_file(); seen = 1 }
       if (jcind < 0) jcind = n
       if (n == jcind && l ~ /^[ ]+["']?environment["']?:/) jmit[cur] = 1
       if (ifline && l ~ GATE) jmit[cur] = 1
-      code = l; sub(/^[ ]*\/\/.*$/, "", code); sub(/[ \t]\/\/.*$/, "", code); sub(/[ \t]#.*$/, "", code)
       if (is_exec && code ~ PERMCHK) jmit[cur] = 1
       if (!in_body && l ~ OPEN) jsec[cur] = 1
       if (l ~ PERMW) jwrite[cur] = 1
@@ -157,12 +164,12 @@ FNR == 1 { if (seen) fileflush(); reset_file(); seen = 1 }
       if (is_exec && !cmt && !jagent[cur] && (l ~ AGENT_USES || (in_body || l ~ /^[ ]*(-[ ]+)?["']?run["']?:/) && l ~ AGENT_RUN)) jagent[cur] = FNR
     }
   }
-  if (!in_body && !jobhdr && !was_defaults && $0 ~ /^[ ]*(-[ ]+)?["']?(run|script)["']?:/) {
+  if (!in_body && !jobhdr && !defrun && $0 ~ /^[ ]*(-[ ]+)?["']?(run|script)["']?:/) {
     kc = n; t = $0
     if (t ~ /^[ ]*-[ ]+/) { sub(/^[ ]*-[ ]+/, "", t); kc = length($0) - length(t) }
     in_body = 1; body_ind = kc
   }
-  prev_defaults = (l ~ /^[ ]*["']?defaults["']?:[ ]*(#.*)?$/)
+  prev_defaults = (!in_body && l ~ /^[ ]*["']?defaults["']?:[ ]*(#.*)?$/ && (n == 0 || n == jcind)) ? n : -1
 }
 END { if (seen) fileflush() }
 AWK

@@ -532,3 +532,65 @@ assert_warns "P-563 does not count a ;-commented ignore-scripts line as a guard"
 printf 'ignore-scripts=true\n' > "$d/.npmrc"
 assert_passes "P-563 counts a real ignore-scripts=true line as a guard" "$(sc 563)" "$d" "Install-time hardening"
 rm -rf "$d"
+
+# ---------------------------------------------------------------------------
+# Review round 3. (a) `defaults:` suppresses the run-body parser only when it is a real
+# defaults key (workflow level or job-child level) and the next line is a deeper mapping
+# key, never a list item: an empty input named `defaults` before a `- run:` step must not
+# hide that step. (b) The permission-lookup gate is a call, outside any comment form.
+# ---------------------------------------------------------------------------
+d=$(sc_tree defaults-input <<'YML'
+name: tricky
+on:
+  pull_request_target:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: some/action@v1
+        with:
+          defaults:
+      - run: echo ${{ github.event.pull_request.title }}
+YML
+)
+out="$(sc_full "$(sc 560)" "$d")"
+assert "P-560 still reads the run step after an empty input named defaults" \
+  "$(sc_has "$out" "REC:WARN|P-560 Untrusted expression")" "yes"
+rm -rf "$d"
+
+d=$(sc_tree defaults-job <<'YML'
+name: jobdefaults
+on:
+  pull_request_target:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: echo ${{ github.event.pull_request.title }}
+YML
+)
+out="$(sc_full "$(sc 560)" "$d")"
+assert "P-560 reads the steps after a job-level defaults.run" \
+  "$(sc_has "$out" "REC:WARN|P-560 Untrusted expression")" "yes"
+rm -rf "$d"
+
+for variant in \
+  '            /* await github.rest.repos.getCollaboratorPermissionLevel(args) */' \
+  $'            /*\n             await github.rest.repos.getCollaboratorPermissionLevel(args)\n            */' \
+  '            doIt(); // github.rest.repos.getCollaboratorPermissionLevel(args)' \
+  '            const s = 1; /* x */ // github.rest.repos.getCollaboratorPermissionLevel(args)' \
+  '            const note = "getCollaboratorPermissionLevel is not called here"'; do
+  d=$(agent_wf "$variant" | sc_tree agent-comment-variant)
+  assert_warns "P-566 does not count a comment or bare mention as a gate: $(printf '%s' "$variant" | tr '\n' ' ' | cut -c1-60)" "$(sc 566)" "$d" "AI agent on untrusted triggers"
+  rm -rf "$d"
+done
+for variant in \
+  '            /* check */ const r = await github.rest.repos.getCollaboratorPermissionLevel(args)' \
+  $'            /* a\n               comment */\n            const r = await github.rest.repos.getCollaboratorPermissionLevel(args)'; do
+  d=$(agent_wf "$variant" | sc_tree agent-call-after-comment)
+  assert_passes "P-566 counts a real call that follows a block comment: $(printf '%s' "$variant" | tr '\n' ' ' | cut -c1-60)" "$(sc 566)" "$d" "AI agent on untrusted triggers"
+  rm -rf "$d"
+done

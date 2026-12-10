@@ -85,7 +85,7 @@ IFS= read -r -d '' _SC_AWK <<'AWK' || true
 function ind(s,  t) { t = s; sub(/[^ ].*$/, "", t); return length(t) }
 function reset_file() {
   curfile = FILENAME; section = ""; injobs = 0; prt = 0; wr = 0; wf_write = 0
-  jind = -1; nj = 0; cur = 0; jcind = -1; prev_defaults = 0; in_body = 0; body_ind = 0
+  jind = -1; nj = 0; cur = 0; jcind = -1; prev_defaults = -1; in_body = 0; body_ind = 0
 }
 function fileflush(  i, tag) {
   if (!(prt || wr)) return
@@ -114,7 +114,7 @@ FNR == 1 { if (seen) fileflush(); reset_file(); seen = 1 }
 /^[ ]*$/ { next }
 {
   l = tolower($0); n = ind($0)
-  jobhdr = 0; was_defaults = prev_defaults
+  jobhdr = 0; defrun = (prev_defaults >= 0 && n > prev_defaults && $0 !~ /^[ ]*-[ ]/)
   if (in_body && n <= body_ind) in_body = 0
   if ($0 ~ /^[A-Za-z"']/) {
     key = l; sub(/:.*/, "", key); gsub(/["' ]/, "", key)
@@ -140,14 +140,14 @@ FNR == 1 { if (seen) fileflush(); reset_file(); seen = 1 }
   }
   if (in_body) {
     if (l ~ INJ) print curfile ":" FNR ":INJ"
-  } else if (!jobhdr && !was_defaults && $0 ~ /^[ ]*(-[ ]+)?["']?(run|script)["']?:/) {
+  } else if (!jobhdr && !defrun && $0 ~ /^[ ]*(-[ ]+)?["']?(run|script)["']?:/) {
     kc = n; t = $0
     if (t ~ /^[ ]*-[ ]+/) { sub(/^[ ]*-[ ]+/, "", t); kc = length($0) - length(t) }
     v = tolower(t); sub(/^["']?(run|script)["']?:[ ]*/, "", v)
     in_body = 1; body_ind = kc
     if (v != "" && v !~ /^[|>][-+0-9]*[ ]*(#.*)?$/ && v ~ INJ) print curfile ":" FNR ":INJ"
   }
-  prev_defaults = (l ~ /^[ ]*["']?defaults["']?:[ ]*(#.*)?$/)
+  prev_defaults = (!in_body && l ~ /^[ ]*["']?defaults["']?:[ ]*(#.*)?$/ && (n == 0 || n == jcind)) ? n : -1
 }
 END { if (seen) fileflush() }
 AWK
