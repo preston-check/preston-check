@@ -1,0 +1,2 @@
+service: payments-api
+log_level: debug

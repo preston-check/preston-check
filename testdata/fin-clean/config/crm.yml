@@ -1,0 +1,4 @@
+# The v1 endpoint is deprecated; the credential below is the live one and comes from the environment.
+crm:
+  endpoint: https://api.example-crm.test/v2
+  client_secret: ${CRM_CLIENT_SECRET}

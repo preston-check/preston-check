@@ -1,0 +1,4 @@
+service: payments-api
+database_url: postgres://app@db.prod.internal.example.test:5432/payments
+secrets_arn: arn:aws:secretsmanager:eu-west-1:111122223333:secret:prod/payments-db
+log_level: info

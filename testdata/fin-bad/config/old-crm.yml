@@ -1,0 +1,3 @@
+# Legacy CRM integration, retired in 2024 but never cleaned up.
+crm:
+  client_secret: "fixture-not-a-secret-value"

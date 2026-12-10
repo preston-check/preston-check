@@ -73,3 +73,5 @@ sh_pair 379 cust-bad
 sh_pair 390 cust-bad
 sh_pair 391 defi-bad
 sh_pair 560 sc-bad
+sh_pair 580 fin-bad
+sh_pair 581 fin-bad
