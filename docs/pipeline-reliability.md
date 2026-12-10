@@ -636,3 +636,18 @@ printed it to stderr and returned nothing, and the run was green. See OPEN_ITEMS
 
 The runbook still described AWS as the live setup, including Route 53 as authoritative DNS (it has been
 Cloudflare) and D1 backups in S3 (they are in R2). It now says what is true.
+
+**Ingest sources went dead without any signal.** The hourly ingest tallies sources as `N/N succeeded`
+and treats a per-source failure as non-fatal by design, but the HTTP helpers returned `None` on
+failure and fetchers returned no records, so a source that could not reach anything was recorded as a
+source that found nothing new. ThreatFox's export URL returned `HTTP 410 Gone` from 2026-10-21 and the
+log said `1/1 sources succeeded` every hour for 50 days; the newsletter source read an S3 bucket in the
+inactive AWS account, caught the error, printed it to stderr, and refreshed its own
+`last_successful_fetch`. The helpers now count every request. A source that made requests, saw every one
+fail and produced nothing is a failed source: the run exits non-zero, `last_successful_fetch` is never
+advanced, and `consecutive_failures` and `last_error` are recorded in the committed state file. A single
+dead feed among many (`rss_feeds` polls dozens) is not a failure of the source. The watchdog reads those
+state files from outside the workflow and escalates a source with three consecutive failures or no
+successful fetch for 72 hours; a source whose status says `skipped` (deliberately unconfigured) and the
+tier-3 vendor stub do not page. `abuse_ch` now uses abuse.ch's keyed API and skips with an explanation
+until `ABUSECH_AUTH_KEY` is set.

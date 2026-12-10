@@ -24,7 +24,10 @@ import sys
 
 from ingest_common import (
     check_budget,
+    fetch_log,
     load_state,
+    now_iso,
+    reset_fetch_log,
     save_state,
     write_queue_batch,
 )
@@ -47,13 +50,50 @@ def run_source(source_id: str, dry_run: bool = False) -> dict:
 
     state = load_state(source_id)
     fetch = cfg["fetch"]
+    reset_fetch_log()
     records, new_state = fetch(state)
+    log = fetch_log()
+
+    # A source that made requests, saw every one of them fail and produced nothing has
+    # not "found nothing new": it is down. Record that honestly (never advance
+    # last_successful_fetch, count consecutive failures) and fail the run, so the
+    # workflow tally and the watchdog can see it. A single dead feed among many is not
+    # a failure of the source: only a total failure is.
+    failed = log["attempts"] > 0 and log["failures"] == log["attempts"] and not records
+    new_state = dict(new_state)
+    now = now_iso()
+    if failed:
+        new_state["last_run"] = now
+        new_state["last_successful_fetch"] = state.get("last_successful_fetch")
+        new_state["last_error"] = log["errors"][0] if log["errors"] else "every request failed"
+        new_state["last_error_at"] = now
+        new_state["consecutive_failures"] = int(state.get("consecutive_failures") or 0) + 1
+        new_state["status"] = "error"
+    else:
+        new_state["consecutive_failures"] = 0
+        new_state.pop("last_error", None)
+        new_state.pop("last_error_at", None)
+        if new_state.get("status") == "error":
+            new_state.pop("status")
+        if log["failures"]:
+            new_state["last_partial_error"] = log["errors"][0] if log["errors"] else "some requests failed"
+        else:
+            new_state.pop("last_partial_error", None)
 
     if not dry_run:
         save_state(source_id, new_state)
         queue_path = write_queue_batch(source_id, records)
     else:
         queue_path = None
+
+    if failed:
+        return {
+            "ok": False,
+            "reason": f"every request failed: {new_state['last_error']}",
+            "source_id": source_id,
+            "consecutive_failures": new_state["consecutive_failures"],
+            "last_successful_fetch": new_state.get("last_successful_fetch"),
+        }
 
     return {
         "ok": True,

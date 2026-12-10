@@ -23,9 +23,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -110,6 +112,66 @@ def write_queue_batch(source_id: str, records: list[CandidateRecord]) -> Path:
     return path
 
 
+# --- fetch health -----------------------------------------------------------
+# A failed HTTP fetch used to be indistinguishable from "nothing new": the helpers
+# below returned None, fetchers returned no records, and the run reported success.
+# ThreatFox's export URL returned HTTP 410 for 50 days and "1/1 sources succeeded"
+# every hour. The helpers now count every request, so the runner can tell a source
+# that hit nothing new from a source that could not reach anything.
+_FETCH_LOG: dict[str, Any] = {"attempts": 0, "failures": 0, "errors": []}
+
+
+def reset_fetch_log() -> None:
+    _FETCH_LOG["attempts"] = 0
+    _FETCH_LOG["failures"] = 0
+    _FETCH_LOG["errors"] = []
+
+
+_SECRET_ENV_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH", re.IGNORECASE)
+_URL_QUERY = re.compile(r"([?#]\S*?)(:?)(\s|$)")
+
+
+def _secret_forms() -> set[str]:
+    """Every spelling of each secret-looking environment value that an exception could echo:
+    the value, its stripped form and each of its lines (a secret stored with a trailing
+    newline is echoed escaped, never byte-for-byte), plus the escaped and URL-encoded forms."""
+    forms: set[str] = set()
+    for name, value in os.environ.items():
+        if not _SECRET_ENV_NAME.search(name):
+            continue
+        for part in {value, value.strip(), *(ln.strip() for ln in value.splitlines())}:
+            if len(part) < 6:
+                continue
+            forms.update({part, repr(part)[1:-1], urllib.parse.quote(part, safe="")})
+    return forms
+
+
+def scrub_error(message: str) -> str:
+    """Make an error message safe to write into a committed state file: remove the value
+    of every secret-looking environment variable (an invalid header value is echoed back
+    by http.client, key included) and drop URL query strings, where API keys travel."""
+    for form in sorted(_secret_forms(), key=len, reverse=True):
+        message = message.replace(form, "[redacted]")
+    return _URL_QUERY.sub(lambda m: "?[query removed]" + m.group(2) + m.group(3), message)
+
+
+def note_fetch(ok: bool, message: str = "") -> None:
+    """Record one outbound request made on behalf of the current source."""
+    _FETCH_LOG["attempts"] += 1
+    if not ok:
+        _FETCH_LOG["failures"] += 1
+        if len(_FETCH_LOG["errors"]) < 5:
+            _FETCH_LOG["errors"].append(scrub_error(message)[:300])
+
+
+def fetch_log() -> dict[str, Any]:
+    return {
+        "attempts": _FETCH_LOG["attempts"],
+        "failures": _FETCH_LOG["failures"],
+        "errors": list(_FETCH_LOG["errors"]),
+    }
+
+
 def http_get_json(
     url: str,
     headers: dict[str, str] | None = None,
@@ -127,7 +189,9 @@ def http_get_json(
             req = urllib.request.Request(url, headers=h)
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = resp.read()
-                return json.loads(data) if data else None
+                parsed = json.loads(data) if data else None
+                note_fetch(True)
+                return parsed
         except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError) as exc:
             last_err = exc
             if attempt < retries:
@@ -140,6 +204,7 @@ def http_get_json(
             last_err = exc
             break
     print(f"[ingest_common] http_get_json failed for {url}: {last_err}", file=sys.stderr)
+    note_fetch(False, f"{url}: {last_err}")
     return None
 
 
@@ -156,9 +221,12 @@ def http_get_text(
     try:
         req = urllib.request.Request(url, headers=h)
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read().decode("utf-8", errors="replace")
+            text = resp.read().decode("utf-8", errors="replace")
+            note_fetch(True)
+            return text
     except Exception as exc:
         print(f"[ingest_common] http_get_text failed for {url}: {exc}", file=sys.stderr)
+        note_fetch(False, f"{url}: {exc}")
         return None
 
 

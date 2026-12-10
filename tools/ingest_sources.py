@@ -33,14 +33,20 @@ Stub for tier-3 (commercial threat-intel partner feed):
 from __future__ import annotations
 
 import html
+import json
 import re
 import sys
+import urllib.error
+import urllib.request
 from typing import Any
 
 from ingest_common import (
+    HTTP_TIMEOUT,
+    USER_AGENT,
     CandidateRecord,
     http_get_json,
     http_get_text,
+    note_fetch,
     now_iso,
 )
 
@@ -565,28 +571,61 @@ def _github_trending_fetch(state: dict) -> tuple[list[CandidateRecord], dict]:
     return records, state
 
 
+THREATFOX_API = "https://threatfox-api.abuse.ch/api/v1/"
+
+
 def _abuse_ch_fetch(state: dict) -> tuple[list[CandidateRecord], dict]:
-    url = "https://threatfox.abuse.ch/export/json/recent/"
-    data = http_get_json(url)
-    if not data:
+    """ThreatFox recent IOCs.
+
+    The old export URL (threatfox.abuse.ch/export/json/recent/) returns HTTP 410 Gone and
+    abuse.ch now requires a free Auth-Key (https://auth.abuse.ch/). Until ABUSECH_AUTH_KEY is
+    set the source says so and does nothing, instead of hitting a dead endpoint every hour
+    while the run reports success, which is what happened from 2026-10-21.
+    """
+    import os as _os
+
+    key = _os.environ.get("ABUSECH_AUTH_KEY", "").strip()
+    state = {**state, "last_run": now_iso()}
+    if not key:
+        state["status"] = ("skipped — ABUSECH_AUTH_KEY not configured (the ThreatFox export URL was retired "
+                           "and returns HTTP 410; a free key is issued at https://auth.abuse.ch/)")
         return [], state
-    state["last_run"] = now_iso()
+    state.pop("status", None)
+
+    req = urllib.request.Request(
+        THREATFOX_API,
+        data=json.dumps({"query": "get_iocs", "days": 1}).encode("utf-8"),
+        headers={"Auth-Key": key, "Content-Type": "application/json", "User-Agent": USER_AGENT},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
+            data = json.loads(resp.read() or b"null")
+    except Exception as exc:  # noqa: BLE001 — any failure is recorded, never swallowed
+        if isinstance(exc, urllib.error.HTTPError):
+            exc.close()
+        # http.client's ValueError for a malformed header echoes the header value, key included.
+        detail = "ValueError (request could not be built)" if type(exc) is ValueError else str(exc)
+        print(f"[abuse_ch] ThreatFox API failed: {detail}", file=sys.stderr)
+        note_fetch(False, f"{THREATFOX_API}: {detail}")
+        return [], state
+    if not isinstance(data, dict) or data.get("query_status") != "ok":
+        status = data.get("query_status") if isinstance(data, dict) else type(data).__name__
+        print(f"[abuse_ch] ThreatFox API refused the query: {status}", file=sys.stderr)
+        note_fetch(False, f"{THREATFOX_API}: query_status={status}")
+        return [], state
+    note_fetch(True)
+
     records: list[CandidateRecord] = []
     seen = set(state.get("processed_ids", []))
-    items: list[Any] = []
-    if isinstance(data, dict):
-        for v in data.values():
-            if isinstance(v, list):
-                items.extend(v)
-    elif isinstance(data, list):
-        items = data
+    items = data.get("data") or []
     for entry in items[:200]:
         if not isinstance(entry, dict):
             continue
-        eid = f"threatfox:{entry.get('id', entry.get('ioc_value', ''))}"
+        eid = f"threatfox:{entry.get('id', entry.get('ioc', ''))}"
         if eid in seen:
             continue
-        desc = entry.get("threat_type_desc") or entry.get("malware_printable", "") or ""
+        desc = entry.get("threat_type_desc") or entry.get("threat_type") or entry.get("malware_printable", "") or ""
         rec: CandidateRecord = {
             "source": "abuse_ch",
             "source_id": eid,
@@ -1038,9 +1077,14 @@ def _newsletter_fetch(state: dict) -> tuple[list[CandidateRecord], dict]:
         paginator = s3.get_paginator("list_objects_v2")
         pages = paginator.paginate(Bucket=bucket, Prefix=prefix)
         objects = [obj for page in pages for obj in page.get("Contents", [])]
+        note_fetch(True)
     except Exception as exc:
+        # Previously this printed to stderr, returned nothing and refreshed
+        # last_successful_fetch, so a dead bucket looked like an empty inbox. The AWS
+        # account behind it went inactive in December 2026 and nothing said so.
         print(f"[newsletter] S3 list failed: {exc}", file=sys.stderr)
-        return [], new_state
+        note_fetch(False, f"s3://{bucket}/{prefix}: {exc}")
+        return [], state
 
     processed = set(state.get("processed_ids", []))
     records: list[CandidateRecord] = []
