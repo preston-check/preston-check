@@ -63,6 +63,63 @@ _pq_scan() {
   [[ -n "$files" ]] || return 0
   printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 grep -HnIE $ci -e "$pattern" 2>/dev/null
 }
+# Findings echo matched source lines, and a matched line can carry a credential (a literal key,
+# a -storepass flag, a one-line JWK with its private parameter). Every findings argument goes
+# through _pq_show, which keeps file:line and the surrounding code and masks the credential.
+_pq_show() {
+  head -10 | awk '
+    function mask_flags(c,    i) {
+      for (i = 1; i <= nflags; i++) gsub(flags[i] "[ =]+[^ ]+", flags[i] " <redacted>", c)
+      gsub("pass:[^ ]+", "pass:<redacted>", c)
+      return c
+    }
+    function mask_jwk(c,    out) {
+      out = ""
+      while (match(c, JWK)) { out = out substr(c, 1, RSTART - 1) "\"<private-parameter>\": \"<redacted>\""; c = substr(c, RSTART + RLENGTH) }
+      return out c
+    }
+    function mask_call_literals(c,    out, m, i) {
+      out = ""
+      while (match(c, CALL)) { m = substr(c, RSTART, RLENGTH); i = index(m, ","); out = out substr(c, 1, RSTART - 1) substr(m, 1, i) " \"<redacted>\""; c = substr(c, RSTART + RLENGTH) }
+      return out c
+    }
+    function mask_assignments(c,    out) {
+      out = ""
+      while (match(c, ASSIGN)) { out = out substr(c, 1, RSTART - 1) "<credential redacted>"; c = substr(c, RSTART + RLENGTH) }
+      return out c
+    }
+    function mask_phrases(c,    out, q, t) {
+      out = ""
+      while (match(c, /"[^"]*"/)) {
+        q = substr(c, RSTART, RLENGTH); t = q
+        out = out substr(c, 1, RSTART - 1) ((length(q) >= 25 && gsub(/ /, " ", t) >= 3) ? "\"<redacted>\"" : q)
+        c = substr(c, RSTART + RLENGTH)
+      }
+      return out c
+    }
+    function mask_tokens(c,    out, tok) {
+      out = ""
+      while (match(c, /[A-Za-z0-9+\/=_]+/)) {
+        tok = substr(c, RSTART, RLENGTH)
+        out = out substr(c, 1, RSTART - 1) ((length(tok) >= 28 && tok ~ /[0-9]/) ? "<redacted>" : tok)
+        c = substr(c, RSTART + RLENGTH)
+      }
+      return out c
+    }
+    BEGIN {
+      nflags = split("-storepass -keypass -passin -passout -srcstorepass -deststorepass -pass --passphrase --password --storepass", flags, " ")
+      ASSIGN = "[A-Za-z_]*(pass|PASS|Pass|secret|SECRET|Secret|token|TOKEN|Token|api_?key|API_?KEY|[Aa]pi[Kk]ey|private_?key|PRIVATE_?KEY|[Pp]rivate[Kk]ey|mnemonic|MNEMONIC|[Mm]nemonic|seed|SEED|[Ss]eed)[A-Za-z_]*[ \t]*[:=][ \t]*(\"[^\"]*\"|\047[^\047]*\047|[^ \t,;)]+)"
+      CALL = "(sign|encode)\\([^,()]*,[ \t]*(\"[^\"]*\"|\047[^\047]*\047)"
+      JWK = "\"(d|p|q|dp|dq|qi|k)\"[ \t]*:[ \t]*\"[^\"]*\""
+    }
+    {
+      pre = ""; c = $0
+      if (match(c, /^[^:]+:([0-9]+:)?/)) { pre = substr(c, 1, RLENGTH); c = substr(c, RLENGTH + 1) }
+      c = mask_flags(c); c = mask_jwk(c); c = mask_call_literals(c); c = mask_assignments(c); c = mask_phrases(c); c = mask_tokens(c)
+      print pre c
+    }
+  '
+}
 # --- pqc-common:end
 
 FIXED_RE='(deposit|receiv|hot|cold|treasury|custody|settlement)[A-Za-z_]*(address|addr)[A-Za-z_]*[[:space:]]*[:=][[:space:]]*.(0x[0-9a-fA-F]{40}|bc1[a-z0-9]{25,87}|tb1[a-z0-9]{25,87}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|[1-9A-HJ-NP-Za-km-z]{32,44}).'
@@ -79,7 +136,7 @@ if [[ -n "$fixed" ]]; then
   if [[ -n "$derive" ]]; then
     record "PASS" "P-370 Fixed receive addresses" "$n fixed address constant(s); per-deposit derivation is also present (${derive#"$SRC"/})"
   else
-    record "WARN" "P-370 Fixed receive addresses" "$n fixed deposit or hot-wallet address constant(s) and no per-deposit derivation: a reused address keeps its public key exposed after the first spend" "$(printf '%s\n' "$fixed" | head -10)"
+    record "WARN" "P-370 Fixed receive addresses" "$n fixed deposit or hot-wallet address constant(s) and no per-deposit derivation: a reused address keeps its public key exposed after the first spend" "$(printf '%s\n' "$fixed" | _pq_show)"
   fi
 fi
 
@@ -87,7 +144,7 @@ tap="$(_pq_scan "$TAPROOT_RE" "${_PQ_CODE[@]}")"
 if [[ -n "$tap" ]]; then
   emitted=1
   n=$(printf '%s\n' "$tap" | wc -l | tr -d ' ')
-  record "WARN" "P-370 Taproot and P2PK outputs" "$n Taproot or P2PK reference(s): these outputs commit the public key on-chain from the moment they are funded; plan a script-path or commit-reveal migration" "$(printf '%s\n' "$tap" | head -10)"
+  record "WARN" "P-370 Taproot and P2PK outputs" "$n Taproot or P2PK reference(s): these outputs commit the public key on-chain from the moment they are funded; plan a script-path or commit-reveal migration" "$(printf '%s\n' "$tap" | _pq_show)"
 fi
 
 if [[ "$emitted" -eq 0 ]]; then

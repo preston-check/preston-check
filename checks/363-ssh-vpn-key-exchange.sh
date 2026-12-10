@@ -63,6 +63,63 @@ _pq_scan() {
   [[ -n "$files" ]] || return 0
   printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 grep -HnIE $ci -e "$pattern" 2>/dev/null
 }
+# Findings echo matched source lines, and a matched line can carry a credential (a literal key,
+# a -storepass flag, a one-line JWK with its private parameter). Every findings argument goes
+# through _pq_show, which keeps file:line and the surrounding code and masks the credential.
+_pq_show() {
+  head -10 | awk '
+    function mask_flags(c,    i) {
+      for (i = 1; i <= nflags; i++) gsub(flags[i] "[ =]+[^ ]+", flags[i] " <redacted>", c)
+      gsub("pass:[^ ]+", "pass:<redacted>", c)
+      return c
+    }
+    function mask_jwk(c,    out) {
+      out = ""
+      while (match(c, JWK)) { out = out substr(c, 1, RSTART - 1) "\"<private-parameter>\": \"<redacted>\""; c = substr(c, RSTART + RLENGTH) }
+      return out c
+    }
+    function mask_call_literals(c,    out, m, i) {
+      out = ""
+      while (match(c, CALL)) { m = substr(c, RSTART, RLENGTH); i = index(m, ","); out = out substr(c, 1, RSTART - 1) substr(m, 1, i) " \"<redacted>\""; c = substr(c, RSTART + RLENGTH) }
+      return out c
+    }
+    function mask_assignments(c,    out) {
+      out = ""
+      while (match(c, ASSIGN)) { out = out substr(c, 1, RSTART - 1) "<credential redacted>"; c = substr(c, RSTART + RLENGTH) }
+      return out c
+    }
+    function mask_phrases(c,    out, q, t) {
+      out = ""
+      while (match(c, /"[^"]*"/)) {
+        q = substr(c, RSTART, RLENGTH); t = q
+        out = out substr(c, 1, RSTART - 1) ((length(q) >= 25 && gsub(/ /, " ", t) >= 3) ? "\"<redacted>\"" : q)
+        c = substr(c, RSTART + RLENGTH)
+      }
+      return out c
+    }
+    function mask_tokens(c,    out, tok) {
+      out = ""
+      while (match(c, /[A-Za-z0-9+\/=_]+/)) {
+        tok = substr(c, RSTART, RLENGTH)
+        out = out substr(c, 1, RSTART - 1) ((length(tok) >= 28 && tok ~ /[0-9]/) ? "<redacted>" : tok)
+        c = substr(c, RSTART + RLENGTH)
+      }
+      return out c
+    }
+    BEGIN {
+      nflags = split("-storepass -keypass -passin -passout -srcstorepass -deststorepass -pass --passphrase --password --storepass", flags, " ")
+      ASSIGN = "[A-Za-z_]*(pass|PASS|Pass|secret|SECRET|Secret|token|TOKEN|Token|api_?key|API_?KEY|[Aa]pi[Kk]ey|private_?key|PRIVATE_?KEY|[Pp]rivate[Kk]ey|mnemonic|MNEMONIC|[Mm]nemonic|seed|SEED|[Ss]eed)[A-Za-z_]*[ \t]*[:=][ \t]*(\"[^\"]*\"|\047[^\047]*\047|[^ \t,;)]+)"
+      CALL = "(sign|encode)\\([^,()]*,[ \t]*(\"[^\"]*\"|\047[^\047]*\047)"
+      JWK = "\"(d|p|q|dp|dq|qi|k)\"[ \t]*:[ \t]*\"[^\"]*\""
+    }
+    {
+      pre = ""; c = $0
+      if (match(c, /^[^:]+:([0-9]+:)?/)) { pre = substr(c, 1, RLENGTH); c = substr(c, RLENGTH + 1) }
+      c = mask_flags(c); c = mask_jwk(c); c = mask_call_literals(c); c = mask_assignments(c); c = mask_phrases(c); c = mask_tokens(c)
+      print pre c
+    }
+  '
+}
 # --- pqc-common:end
 
 emitted=0
@@ -75,7 +132,7 @@ if [[ -n "$kex" ]]; then
   kex_classical="$(printf '%s\n' "$kex" | grep -viE 'mlkem|sntrup761' || true)"
   if [[ -n "$kex_classical" ]]; then
     n=$(printf '%s\n' "$kex_classical" | wc -l | tr -d ' ')
-    record "WARN" "P-363 SSH key exchange" "$n KexAlgorithms pin(s) with no post-quantum hybrid (mlkem768x25519-sha256, sntrup761x25519-sha512)" "$(printf '%s\n' "$kex_classical" | head -10)"
+    record "WARN" "P-363 SSH key exchange" "$n KexAlgorithms pin(s) with no post-quantum hybrid (mlkem768x25519-sha256, sntrup761x25519-sha512)" "$(printf '%s\n' "$kex_classical" | _pq_show)"
   else
     record "PASS" "P-363 SSH key exchange" "KexAlgorithms includes a post-quantum hybrid"
   fi
@@ -86,7 +143,7 @@ keytypes="$(_pq_scan '(HostKeyAlgorithms|PubkeyAcceptedAlgorithms|PubkeyAccepted
 if [[ -n "$keytypes" ]]; then
   emitted=1
   n=$(printf '%s\n' "$keytypes" | wc -l | tr -d ' ')
-  record "WARN" "P-363 SSH host and user key types" "$n RSA/DSA key type reference(s): quantum-vulnerable and, for ssh-rsa and ssh-dss, already deprecated" "$(printf '%s\n' "$keytypes" | head -10)"
+  record "WARN" "P-363 SSH host and user key types" "$n RSA/DSA key type reference(s): quantum-vulnerable and, for ssh-rsa and ssh-dss, already deprecated" "$(printf '%s\n' "$keytypes" | _pq_show)"
 fi
 
 # IPsec: classical-only proposals.
@@ -96,7 +153,7 @@ if [[ -n "$ike" ]]; then
   ike_classical="$(printf '%s\n' "$ike" | grep -viE 'ke1_|ke1=|mlkem' || true)"
   if [[ -n "$ike_classical" ]]; then
     n=$(printf '%s\n' "$ike_classical" | wc -l | tr -d ' ')
-    record "WARN" "P-363 IPsec key exchange" "$n IKE/ESP proposal(s) use only classical key exchange; add a post-quantum additional exchange (RFC 9370, ke1_ with ML-KEM)" "$(printf '%s\n' "$ike_classical" | head -10)"
+    record "WARN" "P-363 IPsec key exchange" "$n IKE/ESP proposal(s) use only classical key exchange; add a post-quantum additional exchange (RFC 9370, ke1_ with ML-KEM)" "$(printf '%s\n' "$ike_classical" | _pq_show)"
   else
     record "PASS" "P-363 IPsec key exchange" "IKE proposals include an additional post-quantum key exchange"
   fi
@@ -119,7 +176,7 @@ if [[ "$wg_peers_total" -gt 0 ]]; then
   emitted=1
   if [[ -n "$wg_findings" ]]; then
     n=$(printf '%s' "$wg_findings" | grep -c '^' | tr -d ' ')
-    record "WARN" "P-363 WireGuard preshared keys" "$n WireGuard config(s) have peers without a PresharedKey, which is WireGuard's only post-quantum protection" "$(printf '%s' "$wg_findings" | head -10)"
+    record "WARN" "P-363 WireGuard preshared keys" "$n WireGuard config(s) have peers without a PresharedKey, which is WireGuard's only post-quantum protection" "$(printf '%s' "$wg_findings" | _pq_show)"
   else
     record "PASS" "P-363 WireGuard preshared keys" "Every WireGuard peer has a PresharedKey"
   fi

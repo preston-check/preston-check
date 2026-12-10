@@ -63,6 +63,63 @@ _pq_scan() {
   [[ -n "$files" ]] || return 0
   printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 grep -HnIE $ci -e "$pattern" 2>/dev/null
 }
+# Findings echo matched source lines, and a matched line can carry a credential (a literal key,
+# a -storepass flag, a one-line JWK with its private parameter). Every findings argument goes
+# through _pq_show, which keeps file:line and the surrounding code and masks the credential.
+_pq_show() {
+  head -10 | awk '
+    function mask_flags(c,    i) {
+      for (i = 1; i <= nflags; i++) gsub(flags[i] "[ =]+[^ ]+", flags[i] " <redacted>", c)
+      gsub("pass:[^ ]+", "pass:<redacted>", c)
+      return c
+    }
+    function mask_jwk(c,    out) {
+      out = ""
+      while (match(c, JWK)) { out = out substr(c, 1, RSTART - 1) "\"<private-parameter>\": \"<redacted>\""; c = substr(c, RSTART + RLENGTH) }
+      return out c
+    }
+    function mask_call_literals(c,    out, m, i) {
+      out = ""
+      while (match(c, CALL)) { m = substr(c, RSTART, RLENGTH); i = index(m, ","); out = out substr(c, 1, RSTART - 1) substr(m, 1, i) " \"<redacted>\""; c = substr(c, RSTART + RLENGTH) }
+      return out c
+    }
+    function mask_assignments(c,    out) {
+      out = ""
+      while (match(c, ASSIGN)) { out = out substr(c, 1, RSTART - 1) "<credential redacted>"; c = substr(c, RSTART + RLENGTH) }
+      return out c
+    }
+    function mask_phrases(c,    out, q, t) {
+      out = ""
+      while (match(c, /"[^"]*"/)) {
+        q = substr(c, RSTART, RLENGTH); t = q
+        out = out substr(c, 1, RSTART - 1) ((length(q) >= 25 && gsub(/ /, " ", t) >= 3) ? "\"<redacted>\"" : q)
+        c = substr(c, RSTART + RLENGTH)
+      }
+      return out c
+    }
+    function mask_tokens(c,    out, tok) {
+      out = ""
+      while (match(c, /[A-Za-z0-9+\/=_]+/)) {
+        tok = substr(c, RSTART, RLENGTH)
+        out = out substr(c, 1, RSTART - 1) ((length(tok) >= 28 && tok ~ /[0-9]/) ? "<redacted>" : tok)
+        c = substr(c, RSTART + RLENGTH)
+      }
+      return out c
+    }
+    BEGIN {
+      nflags = split("-storepass -keypass -passin -passout -srcstorepass -deststorepass -pass --passphrase --password --storepass", flags, " ")
+      ASSIGN = "[A-Za-z_]*(pass|PASS|Pass|secret|SECRET|Secret|token|TOKEN|Token|api_?key|API_?KEY|[Aa]pi[Kk]ey|private_?key|PRIVATE_?KEY|[Pp]rivate[Kk]ey|mnemonic|MNEMONIC|[Mm]nemonic|seed|SEED|[Ss]eed)[A-Za-z_]*[ \t]*[:=][ \t]*(\"[^\"]*\"|\047[^\047]*\047|[^ \t,;)]+)"
+      CALL = "(sign|encode)\\([^,()]*,[ \t]*(\"[^\"]*\"|\047[^\047]*\047)"
+      JWK = "\"(d|p|q|dp|dq|qi|k)\"[ \t]*:[ \t]*\"[^\"]*\""
+    }
+    {
+      pre = ""; c = $0
+      if (match(c, /^[^:]+:([0-9]+:)?/)) { pre = substr(c, 1, RLENGTH); c = substr(c, RLENGTH + 1) }
+      c = mask_flags(c); c = mask_jwk(c); c = mask_call_literals(c); c = mask_assignments(c); c = mask_phrases(c); c = mask_tokens(c)
+      print pre c
+    }
+  '
+}
 # --- pqc-common:end
 
 AES128_RE='aes-?128|A128(GCM|CBC-HS256|KW)|AES/[A-Z]+/[A-Za-z0-9]+.*128|(KeyGenerator|generateKey|keySize|key_size|keylen)[^0-9]{0,12}128([^0-9]|$)|bit_length[[:space:]]*=[[:space:]]*128([^0-9]|$)|name:[[:space:]]*.AES-(GCM|CBC|CTR|KW).[^}]*length:[[:space:]]*128([^0-9]|$)'
@@ -84,8 +141,8 @@ else
   n=$(printf '%s\n' "$a128" | wc -l | tr -d ' ')
   a256="$(_pq_files -i "$AES256_RE" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" | head -1)"
   if [[ -n "$a256" ]]; then
-    record "WARN" "P-368 Symmetric key strength" "$n AES-128 site(s) alongside AES-256 elsewhere: standardise on 256-bit keys for long-lived data" "$(printf '%s\n' "$a128" | head -10)"
+    record "WARN" "P-368 Symmetric key strength" "$n AES-128 site(s) alongside AES-256 elsewhere: standardise on 256-bit keys for long-lived data" "$(printf '%s\n' "$a128" | _pq_show)"
   else
-    record "WARN" "P-368 Symmetric key strength" "$n AES-128 site(s): about 64-bit strength against Grover; use AES-256 for data that must stay confidential past ~2035" "$(printf '%s\n' "$a128" | head -10)"
+    record "WARN" "P-368 Symmetric key strength" "$n AES-128 site(s): about 64-bit strength against Grover; use AES-256 for data that must stay confidential past ~2035" "$(printf '%s\n' "$a128" | _pq_show)"
   fi
 fi

@@ -580,10 +580,13 @@ others, and verifies after deploying that the host serves a shell script over va
 `inv.every-worker-has-a-deploy-workflow` fails the gate for any Worker under `workers/`
 that no gated workflow deploys. The Action's install step now fetches the release asset
 directly, the same bytes the Worker proxies, so it no longer depends on the custom domain.
-Attaching the custom domain requires deleting the stale `get` CNAME in Cloudflare DNS;
-wrangler refuses while it exists, which turns the deploy red rather than quietly leaving
-the old record. That one step is the owner's (the repo's Cloudflare token is scoped to
-Workers, Pages, KV, D1 and R2, not DNS).
+Attaching the custom domain needs two things the pipeline cannot do for itself. The
+repo's Cloudflare token has no access to the `preston-check.com` zone at all (the first deploy
+run failed with "No access to the specified resource" on the zone's Workers routes, before
+reaching the DNS question), and the stale `get` CNAME must be deleted, which wrangler would
+otherwise refuse to override. Both are the owner's; the deploy goes red rather than quietly
+leaving the old record in place, and the watchdog's new install-host probe keeps reporting
+the host until it is fixed.
 
 **Nothing watched the public endpoints.** The watchdog now probes the marketing site,
 the install host, the customer and admin portals, and the sign-in e-mail path from

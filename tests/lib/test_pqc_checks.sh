@@ -180,6 +180,58 @@ assert "P-363 never echoes a PrivateKey or PresharedKey line" \
   "$([[ "$wg_out" == *PLACEHOLDER* ]] && echo leaked || echo clean)" "clean"
 
 # ---------------------------------------------------------------------------
+# Findings must not carry credentials. A matched line can hold a literal key,
+# a -storepass flag or a one-line JWK with its private parameter, and reports go
+# to CI artifacts. Two guards: every findings argument is routed through the
+# shared redactor (static), and no marker secret planted in pqc-secrets reaches
+# any check's output (behavioural), while the finding still names the file.
+# ---------------------------------------------------------------------------
+PQ_SECRETS="$ROOT/testdata/pqc-secrets"
+
+bypassing=0
+for n in $PQ_IDS; do
+  # A record() call that builds its findings argument from matched lines must use _pq_show.
+  if grep -E 'record "(WARN|FAIL)".*\$\(printf' "$(pq $n)" | grep -qv '_pq_show'; then
+    bypassing=$((bypassing + 1)); echo "    P-$n has a findings argument that bypasses _pq_show"
+  fi
+done
+assert "every findings argument goes through the credential redactor" "$bypassing" "0"
+
+leak_out=""
+for n in $PQ_IDS; do
+  leak_out="$leak_out$(_HARNESS_FIXTURE="$PQ_SECRETS" _HARNESS_CHECK="$(pq $n)" bash --noprofile --norc <<'LEAK' 2>/dev/null
+unset -f grep 2>/dev/null || true
+record() { printf '%s | %s | %s | %s\n' "$1" "$2" "$3" "${4:-}"; }
+SOURCE_DIR="$_HARNESS_FIXTURE"
+source "$_HARNESS_CHECK"
+LEAK
+)
+"
+done
+for marker in \
+  deadbeefdeadbeef "test test test test" fixture-hmac-secret-value fixture-passphrase-value \
+  changeit-fixture-pass fixture-pass-value FIXTURE_PRIVATE_PARAMETER 4c0883a69102937d \
+  0123456789abcdef0123456789abcdef; do
+  assert "no check echoes the planted secret '$marker'" \
+    "$([[ "$leak_out" == *"$marker"* ]] && echo leaked || echo clean)" "clean"
+done
+assert "findings still name the offending files after redaction" \
+  "$([[ "$leak_out" == *wallet.ts* && "$leak_out" == *release.sh* && "$leak_out" == *jwks.json* ]] && echo yes || echo no)" "yes"
+assert "findings show that redaction happened" \
+  "$([[ "$leak_out" == *"<redacted>"* ]] && echo yes || echo no)" "yes"
+
+# The redactor must leave ordinary evidence readable.
+benign_out=$(_HARNESS_FIXTURE="$PQ_BAD" _HARNESS_CHECK="$(pq 367)" bash --noprofile --norc <<'BEN' 2>/dev/null
+unset -f grep 2>/dev/null || true
+record() { printf '%s | %s | %s | %s\n' "$1" "$2" "$3" "${4:-}"; }
+SOURCE_DIR="$_HARNESS_FIXTURE"
+source "$_HARNESS_CHECK"
+BEN
+)
+assert "ordinary algorithm names survive redaction" \
+  "$([[ "$benign_out" == *'RSA/ECB/OAEPWithSHA-256AndMGF1Padding'* ]] && echo yes || echo no)" "yes"
+
+# ---------------------------------------------------------------------------
 # Run mode: --pqc, --tag and the exposure summary, through the real CLI.
 # ---------------------------------------------------------------------------
 pq_cli() {

@@ -130,9 +130,7 @@ accruing. Signature checks default to medium because they bite later, with the
 exception of the wallet and custody checks, where a published public key makes
 the exposure permanent.
 
-**Findings never echo key material.** Several surfaces (WireGuard, SSH, PEM
-files) contain secrets on the very lines a naive grep would print. The checks
-for those surfaces report file paths and counts, not matching lines.
+**Findings never echo credentials.** A matched source line can carry a secret: a literal key in `new Wallet("0x...")`, a `-storepass` flag, a one-line JWK with its private parameter, a mnemonic. Reports travel to CI artifacts, so the WireGuard check reports file paths and counts only, and every other finding that echoes a line first passes through one shared redactor. It masks credential flags (`-storepass`, `--passphrase`, `pass:`), credential-named assignments, long key-shaped tokens, secret-looking quoted phrases, the literal key argument of a `sign(...)` call and the private parameters of a JWK, while keeping the file, the line number and the surrounding code, so a finding stays actionable. Two tests hold the line: a static test fails if any findings argument bypasses the redactor, and a behavioural test plants fake credentials in a fixture tree and fails if one reaches any check's output.
 
 **Static analysis has a ceiling, and the checks say so.** A repository cannot
 reveal which TLS group a deployed load balancer negotiates, or what a SaaS

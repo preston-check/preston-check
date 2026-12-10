@@ -63,6 +63,63 @@ _pq_scan() {
   [[ -n "$files" ]] || return 0
   printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 grep -HnIE $ci -e "$pattern" 2>/dev/null
 }
+# Findings echo matched source lines, and a matched line can carry a credential (a literal key,
+# a -storepass flag, a one-line JWK with its private parameter). Every findings argument goes
+# through _pq_show, which keeps file:line and the surrounding code and masks the credential.
+_pq_show() {
+  head -10 | awk '
+    function mask_flags(c,    i) {
+      for (i = 1; i <= nflags; i++) gsub(flags[i] "[ =]+[^ ]+", flags[i] " <redacted>", c)
+      gsub("pass:[^ ]+", "pass:<redacted>", c)
+      return c
+    }
+    function mask_jwk(c,    out) {
+      out = ""
+      while (match(c, JWK)) { out = out substr(c, 1, RSTART - 1) "\"<private-parameter>\": \"<redacted>\""; c = substr(c, RSTART + RLENGTH) }
+      return out c
+    }
+    function mask_call_literals(c,    out, m, i) {
+      out = ""
+      while (match(c, CALL)) { m = substr(c, RSTART, RLENGTH); i = index(m, ","); out = out substr(c, 1, RSTART - 1) substr(m, 1, i) " \"<redacted>\""; c = substr(c, RSTART + RLENGTH) }
+      return out c
+    }
+    function mask_assignments(c,    out) {
+      out = ""
+      while (match(c, ASSIGN)) { out = out substr(c, 1, RSTART - 1) "<credential redacted>"; c = substr(c, RSTART + RLENGTH) }
+      return out c
+    }
+    function mask_phrases(c,    out, q, t) {
+      out = ""
+      while (match(c, /"[^"]*"/)) {
+        q = substr(c, RSTART, RLENGTH); t = q
+        out = out substr(c, 1, RSTART - 1) ((length(q) >= 25 && gsub(/ /, " ", t) >= 3) ? "\"<redacted>\"" : q)
+        c = substr(c, RSTART + RLENGTH)
+      }
+      return out c
+    }
+    function mask_tokens(c,    out, tok) {
+      out = ""
+      while (match(c, /[A-Za-z0-9+\/=_]+/)) {
+        tok = substr(c, RSTART, RLENGTH)
+        out = out substr(c, 1, RSTART - 1) ((length(tok) >= 28 && tok ~ /[0-9]/) ? "<redacted>" : tok)
+        c = substr(c, RSTART + RLENGTH)
+      }
+      return out c
+    }
+    BEGIN {
+      nflags = split("-storepass -keypass -passin -passout -srcstorepass -deststorepass -pass --passphrase --password --storepass", flags, " ")
+      ASSIGN = "[A-Za-z_]*(pass|PASS|Pass|secret|SECRET|Secret|token|TOKEN|Token|api_?key|API_?KEY|[Aa]pi[Kk]ey|private_?key|PRIVATE_?KEY|[Pp]rivate[Kk]ey|mnemonic|MNEMONIC|[Mm]nemonic|seed|SEED|[Ss]eed)[A-Za-z_]*[ \t]*[:=][ \t]*(\"[^\"]*\"|\047[^\047]*\047|[^ \t,;)]+)"
+      CALL = "(sign|encode)\\([^,()]*,[ \t]*(\"[^\"]*\"|\047[^\047]*\047)"
+      JWK = "\"(d|p|q|dp|dq|qi|k)\"[ \t]*:[ \t]*\"[^\"]*\""
+    }
+    {
+      pre = ""; c = $0
+      if (match(c, /^[^:]+:([0-9]+:)?/)) { pre = substr(c, 1, RLENGTH); c = substr(c, RLENGTH + 1) }
+      c = mask_flags(c); c = mask_jwk(c); c = mask_call_literals(c); c = mask_assignments(c); c = mask_phrases(c); c = mask_tokens(c)
+      print pre c
+    }
+  '
+}
 # --- pqc-common:end
 
 PQCTX_RE='kyber|dilithium|ml[-_ ]?kem|ml[-_ ]?dsa|mlkem|mldsa|lattice|falcon[-_]?(512|1024)|ntru|sphincs|slh[-_ ]?dsa'
@@ -83,7 +140,7 @@ else
   custom="$(printf '%s' "$custom" | grep -v '^$' || true)"
   if [[ -n "$custom" ]]; then
     n=$(printf '%s\n' "$custom" | wc -l | tr -d ' ')
-    record "WARN" "P-373 Hand-written lattice arithmetic" "$n hand-written NTT/reduction/polynomial routine(s) in application code: use a vetted FIPS 203/204 implementation (timing flaws such as KyberSlash live exactly here)" "$(printf '%s\n' "$custom" | head -10)"
+    record "WARN" "P-373 Hand-written lattice arithmetic" "$n hand-written NTT/reduction/polynomial routine(s) in application code: use a vetted FIPS 203/204 implementation (timing flaws such as KyberSlash live exactly here)" "$(printf '%s\n' "$custom" | _pq_show)"
   else
     record "PASS" "P-373 Hand-written lattice arithmetic" "No hand-written lattice arithmetic in application code"
   fi
@@ -91,7 +148,7 @@ else
   derand="$(_pq_scan -i "$DERAND_RE" "${_PQ_CODE[@]}" | grep -viE "$VETTED_RE" || true)"
   if [[ -n "$derand" ]]; then
     n=$(printf '%s\n' "$derand" | wc -l | tr -d ' ')
-    record "FAIL" "P-373 Derandomised encapsulation" "$n use(s) of deterministic or seed-taking encapsulation outside tests: FIPS 203 allows this only for known-answer testing, and it destroys the scheme's security" "$(printf '%s\n' "$derand" | head -10)"
+    record "FAIL" "P-373 Derandomised encapsulation" "$n use(s) of deterministic or seed-taking encapsulation outside tests: FIPS 203 allows this only for known-answer testing, and it destroys the scheme's security" "$(printf '%s\n' "$derand" | _pq_show)"
   else
     record "PASS" "P-373 Derandomised encapsulation" "No derandomised encapsulation outside tests"
   fi
