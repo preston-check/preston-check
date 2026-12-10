@@ -323,6 +323,48 @@ print(json.dumps(res))
     'every CI job that installs a browser runs on a pinned runner image',
     browserProblems.length === 0, browserProblems.join(' | ') || null);
 
+  // --- 7b. No workflow may pipe a download into a shell ---
+  // `bash <(curl ...)` and `curl ... | sh` run whatever the URL serves at that
+  // moment: with a tag or a branch in the URL that is code from a mutable ref,
+  // with the privileges of the job. The new CI supply-chain checks flag exactly
+  // this line, so the repository's own workflows must not carry it. Download a
+  // release asset and verify a pinned sha256 instead. The detector is proven on
+  // known-bad samples first, so a regex that can never match cannot pass.
+  const installerProblems = [];
+  const INSTALLER = /(curl|wget)[^|\n]*\|\s*(sudo\s+)?(ba|z)?sh(\s|$)|(ba|z)?sh\s+<\(\s*(curl|wget)/;
+  const knownBad = [
+    'curl -fsSL https://example.test/i.sh | bash',
+    'wget -qO- https://example.test/i.sh | sudo sh -s -- --flag',
+    'bash <(curl -fsSL https://example.test/i.sh) 1.0',
+    'sh <(wget -qO- https://example.test/i.sh)',
+  ];
+  const knownGood = [
+    'curl -fsSL -o a.tgz https://example.test/a.tgz',
+    'echo "abc  a.tgz" | sha256sum -c -',
+    'curl -fsSL https://example.test/data.json | jq .version',
+  ];
+  for (const line of knownBad) {
+    if (!INSTALLER.test(line)) installerProblems.push(`detector is blind to: ${line}`);
+  }
+  for (const line of knownGood) {
+    if (INSTALLER.test(line)) installerProblems.push(`detector flags a safe line: ${line}`);
+  }
+  try {
+    const wfDir = join(root, '.github', 'workflows');
+    for (const f of readdirSync(wfDir).filter(n => /\.ya?ml$/.test(n)).sort()) {
+      readFileSync(join(wfDir, f), 'utf8').split('\n').forEach((line, i) => {
+        if (!/^\s*#/.test(line) && INSTALLER.test(line)) {
+          installerProblems.push(`${f}:${i + 1} pipes a download into a shell`);
+        }
+      });
+    }
+  } catch (e) {
+    installerProblems.push(`could not scan workflows: ${e.message.split('\n')[0]}`);
+  }
+  r.record('inv.no-download-piped-to-shell',
+    'no workflow runs a downloaded script by piping it into a shell',
+    installerProblems.length === 0, installerProblems.join(' | ') || null);
+
   // --- 8. A promotion PR that fails to merge must not outlive the next cycle ---
   // Each orchestrate cycle regenerates every candidate that is not on master, so
   // an earlier unmerged promotion PR is wholly superseded. Nothing closed them:
