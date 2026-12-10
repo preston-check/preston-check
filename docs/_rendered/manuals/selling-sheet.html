@@ -299,13 +299,13 @@ and curated</p>
 <p class="date">2026-12-09</p>
 </header>
 <h1 id="preston-check">Preston-Check</h1>
-<p><strong>322 hand-curated security checks across 33 reputable
-frameworks, plus 1,031 more promoted from a verified threat-intel
+<p><strong>355 hand-curated security checks across 33 reputable
+frameworks, plus 1,032 more promoted from a verified threat-intel
 pipeline. Open source. Your code never leaves your machine.</strong></p>
 <p>Pre-deployment security tools have a quality problem: scanners that
 try to cover every domain end up covering none of them well.
 Preston-Check is fintech-narrow on purpose — the hand-curated catalog is
-322 checks (302 main and 20 deep smart-contract) built from real
+355 checks (335 main and 20 deep smart-contract) built from real
 production audits, not 50,000 generic patterns crawled from public
 repos. Lower noise. Higher signal. Faster scans. Cleaner reports your
 auditor will actually read.</p>
@@ -369,7 +369,7 @@ applicable) the real-world incident that motivated it. Wormhole bridge.
 Cetus integer overflow. Beanstalk Farms governance attack. The catalog
 is the post-mortem turned into automated regression tests.</p>
 <h2 id="what-makes-it-different">What makes it different</h2>
-<p><strong>Curated, not crawled.</strong> 322 hand-curated checks where
+<p><strong>Curated, not crawled.</strong> 355 hand-curated checks where
 each has a name, a story, and a citation. Not 50,000 patterns scraped
 from public repos.</p>
 <p><strong>AI auto-fix.</strong> Pass <code>--ai-fix</code> and every
@@ -440,6 +440,62 @@ RSA and EC KMS and HSM key specs</td>
 PCI DSS 4.0 requirement 12.3.3. Run only these checks with
 <code>preston-check --pqc</code>, or set <code>pqc-only: 'true'</code>
 on the GitHub Action.</p>
+<h2 id="built-from-the-2026-incidents">Built from the 2026
+incidents</h2>
+<p>When Binance lost about 6.3 billion dollars on 29 October, the
+intrusion was not one bug: a trojanized developer tool, a fake job
+assignment, an internal AI tool that reached other engineers’ machines,
+a deployment token, and a signing service that signed what it was asked
+to. Thirty-three checks look for the repository-visible preconditions of
+that chain and of the other 2026 incidents, and each one cites the
+incident that motivated it, labelled as reported.</p>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr>
+<th>Area</th>
+<th>What it finds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Custody signing chain (Binance, 13 checks)</td>
+<td>EIP-7702 delegations from treasury accounts with no policy or
+revocation path; raw-sign surfaces and signing decisions that trust
+caller-supplied fields; pre-signed and durable-nonce transactions;
+deploy paths and AI agents that hold signing credentials; MPC retried
+after an abort; quorum keys kept together</td>
+</tr>
+<tr>
+<td>Bridges and lending forks (4 checks)</td>
+<td>A single verifier or DVN; mint amounts the signer does not
+constrain; fields concatenated before signing with no framing; exchange
+rates derived from balances, empty markets, spot-price valuation</td>
+</tr>
+<tr>
+<td>CI and supply chain (7 checks)</td>
+<td>Privileged workflows that run pull-request code; mutable action
+references and secret exposure; publish pipelines and registry tokens;
+install-time scripts; agent and IDE configuration; unverified
+installers; AI agents in CI reading untrusted text</td>
+</tr>
+<tr>
+<td>Fintech, cloud and API (9 checks)</td>
+<td>Cross-account cloud trust; keys beside ciphertext; webhook
+verification that fails open; third-party scripts on payment pages;
+non-production bridged to production; static payment credentials; OAuth
+token hygiene; phishing-resistant MFA; payment data in logs</td>
+</tr>
+</tbody>
+</table>
+<p>A source scan finds preconditions. It does not see a compromised
+laptop, an employee persuaded to run a coding test, or a provider-side
+policy, and the incident guide says so for each incident. Run these with
+<code>preston-check --tag incident-2026</code>, or only the Binance
+chain with <code>--tag binance-2026</code>.</p>
 <h2 id="how-it-works">How it works</h2>
 <div class="sourceCode" id="cb1"><pre
 class="sourceCode bash"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">brew</span> trust <span class="at">--tap</span> preston-check/tap</span>
@@ -475,8 +531,8 @@ finding.</p>
 </tr>
 <tr>
 <td>Catalog</td>
-<td>Every check (1,353)</td>
-<td>Every check (1,353)</td>
+<td>Every check (1,387)</td>
+<td>Every check (1,387)</td>
 <td>Every check + custom</td>
 </tr>
 <tr>

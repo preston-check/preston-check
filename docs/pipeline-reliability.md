@@ -651,3 +651,36 @@ state files from outside the workflow and escalates a source with three consecut
 successful fetch for 72 hours; a source whose status says `skipped` (deliberately unconfigured) and the
 tier-3 vendor stub do not page. `abuse_ch` now uses abuse.ch's keyed API and skips with an explanation
 until `ABUSECH_AUTH_KEY` is set.
+
+`last_error` is written to the committed state file, so it is scrubbed first: the value of any
+secret-looking environment variable (in every spelling an exception can echo: raw, stripped, escaped,
+URL-encoded, line by line) and URL query strings are removed centrally in `note_fetch`, and a request that
+cannot be built records only the exception class. The state file for `abuse_ch` was observed live after the
+change (run 48637371391): `status: skipped — ABUSECH_AUTH_KEY not configured`, `consecutive_failures: 0`, and
+the true `last_successful_fetch` of 2026-10-21; the dispatched watchdog (run 48637565063) reported no ingest
+anomaly.
+
+### The shared scan helper, and why the first signal was a CI-only failure
+
+Forty-two (later fifty-one) incident-family checks embed one file-listing helper that runs several greps in
+parallel into a single pipe. On Linux a write larger than PIPE_BUF (4096 bytes) is not atomic, so a batch of
+long paths could be spliced with another batch: corrupt names, duplicates and lost files, all hidden by
+`2>/dev/null`. It never appeared on macOS, where the work was done, and surfaced as two failing assertions on
+the Ubuntu runner. Reproduced in a Debian container (144 corrupt names in 6 of 25 runs; none with
+`grep --line-buffered`), then fixed in every copy together with a second defect (a scan root named `vendor`,
+`build` or `dist` was pruned whole). Mechanisms: `tests/lib/test_scan_helper.sh` (static check that every copy is
+line-buffered and rooted; 12 repeated listings of 1,200 long-named files; six checks giving identical results
+under a root named `vendor`; eight of its assertions fail on the old helper on Linux), and
+`tests/run-tests-linux.sh`, which runs the suite in a Debian container so a Linux-only difference shows up before
+CI. The roughly seventy legacy checks that exclude vendored code with `-not -path "*/vendor/*"` have the same
+blind spot for a scan root whose own path contains that segment; that is recorded as OPEN_ITEMS row 35 and was not
+changed here.
+
+### Workflows no longer install by piping a download into a shell
+
+`security-selfaudit.yml` and `workflow-lint.yml` installed actionlint with `bash <(curl …/download-actionlint.bash)`
+from a tag, with no checksum. Both now download the release tarball and verify a pinned sha256 (identical to the
+value in the release's own checksums file); the quality-gate invariant `inv.no-download-piped-to-shell` fails any
+workflow line that pipes a download into a shell, and is proven against known-bad and known-good samples so a regex
+that cannot match cannot pass. `action.yml` has the same pattern with a `latest` URL and is out of that invariant's
+scope; recorded as OPEN_ITEMS row 33.

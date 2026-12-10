@@ -4,11 +4,11 @@
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
   <title>Preston-Check — Pre-Deployment Security Audit for Fintech</title>
-  <meta name="description" content="1354 automated security checks across 33 frameworks. Apache 2.0. Run locally — your code never leaves your machine. AI-augmented findings and patches."/>
+  <meta name="description" content="1387 automated security checks across 33 frameworks. Apache 2.0. Run locally — your code never leaves your machine. AI-augmented findings and patches."/>
   <link rel="icon" href="assets/logomark.svg" type="image/svg+xml"/>
   <link rel="stylesheet" href="styles.css"/>
   <meta property="og:title" content="Preston-Check — Pre-Deployment Security Audit for Fintech"/>
-  <meta property="og:description" content="1354 checks across 33 frameworks. Open source. Your code never leaves your machine."/>
+  <meta property="og:description" content="1387 checks across 33 frameworks. Open source. Your code never leaves your machine."/>
   <meta property="og:image" content="assets/score-badge.svg"/>
 </head>
 <body>
@@ -22,6 +22,7 @@
     <nav>
       <a href="#features">Features</a>
       <a href="#post-quantum">Post-quantum</a>
+      <a href="#incidents">Incidents</a>
       <a href="#frameworks">Frameworks</a>
       <a href="#pricing">Pricing</a>
       <a href="https://github.com/preston-check/preston-check">GitHub</a>
@@ -36,7 +37,7 @@
     <div>
       <p class="eyebrow">Open-source · Apache 2.0</p>
       <h1>Pre-deployment security audits for fintech that <strong>actually catch the bugs that ship money to attackers</strong>.</h1>
-      <p class="lede">1354 security checks across 33 reputable frameworks — PCI-DSS, MiCA, DORA, NYDFS, OWASP, NIST, CCSS, FATF — hand-curated and auto-evolved from live threat intelligence, with AI-augmented findings and one-click patch suggestions. Runs in seconds. Your code never leaves your machine.</p>
+      <p class="lede">1387 security checks across 33 reputable frameworks — PCI-DSS, MiCA, DORA, NYDFS, OWASP, NIST, CCSS, FATF — hand-curated and auto-evolved from live threat intelligence, with AI-augmented findings and one-click patch suggestions. Runs in seconds. Your code never leaves your machine.</p>
       <div class="ctas">
         <a href="#install" class="btn btn-primary">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 8h18"/><path d="m7 13 2.5 2L7 17"/><path d="M12 17h5"/></svg>
@@ -139,7 +140,7 @@ P-712: Refund / Claim Authorization Missing
     <div class="grid" style="margin-top:48px;">
       <div class="feature">
         <span class="icon-frame"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/><path d="m11 8 3 3-3 3-3-3z"/></svg></span>
-        <div><h3>Catalog of 1354 checks</h3><p>302 hand-curated main + 1032 threat-intel-promoted + 20 deep smart-contract. Each check cites its framework control and the real-world incident it traces back to.</p></div>
+        <div><h3>Catalog of 1387 checks</h3><p>335 hand-curated main + 1032 threat-intel-promoted + 20 deep smart-contract. Each check cites its framework control and the real-world incident it traces back to.</p></div>
       </div>
       <div class="feature">
         <span class="icon-frame"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4a4 4 0 0 1 4.7 4.9l-9.6 9.6a3 3 0 0 1-4.2-4.2L15 4.7"/><path d="M18.5 14.5 20 13l1.5 1.5L20 16Z"/></svg></span>
@@ -207,6 +208,36 @@ P-712: Refund / Claim Authorization Missing
   </div>
 </section>
 
+<!-- ====================================================== INCIDENTS -->
+<section class="pillars" id="incidents">
+  <div class="wrap">
+    <p class="eyebrow">Built from the 2026 incidents</p>
+    <h2>The breaches of 2026 were chains. Check the links you own.</h2>
+    <p class="lede">Thirty-three checks look for the repository-visible preconditions of the year's incidents, from the Binance theft of 29 October (a trojanized developer tool, a fake job assignment, an internal AI tool that reached other engineers' machines, a deployment token, and a signing service that signed what it was asked to) to poisoned CI pipelines, bridge and lending-fork exploits, and fintech and cloud failures. Each check cites the incident behind it, labelled as reported.</p>
+
+    <div class="grid" style="margin-top:48px;">
+      <div class="pillar">
+        <span class="icon-frame"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span>
+        <h3>The custody signing chain.</h3>
+        <p>EIP-7702 delegations from treasury accounts with no policy or revocation path, raw-sign surfaces, signing decisions that trust caller-supplied fields, pre-signed and durable-nonce transactions, and deploy paths or AI agents that hold signing credentials.</p>
+      </div>
+      <div class="pillar">
+        <span class="icon-frame"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h15a3 3 0 0 1 3 3v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 7V6a2 2 0 0 1 2-2h11"/><circle cx="16.5" cy="14" r="1"/></svg></span>
+        <h3>Bridges, lending forks and CI.</h3>
+        <p>A single bridge verifier, mint amounts the signer does not constrain, balance-derived exchange rates, privileged workflows that run pull-request code, install-time scripts, and AI agents in CI that read untrusted text.</p>
+      </div>
+      <div class="pillar">
+        <span class="icon-frame"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h6v6H4z"/><path d="M14 12h6v6h-6z"/><path d="M10 9h2a2 2 0 0 1 2 2v1"/></svg></span>
+        <h3>Fintech, cloud and API.</h3>
+        <p>Cross-account cloud trust, keys stored beside the ciphertext, webhook verification that fails open, third-party scripts on payment pages, non-production bridged to production, and static credentials that can start a payment.</p>
+      </div>
+    </div>
+
+    <div class="install" style="margin:40px auto 0; max-width:640px;">preston-check --tag incident-2026</div>
+    <p class="lede" style="margin-top:20px;">A source scan finds preconditions, not a compromised laptop or a provider-side policy. Run all thirty-three with <code>--tag incident-2026</code>, or the nine tied to the Binance signing chain with <code>--tag binance-2026</code>. The incident guide maps each incident to its checks and says what no scan can tell you.</p>
+  </div>
+</section>
+
 <!-- ====================================================== FRAMEWORKS -->
 <section class="frameworks" id="frameworks">
   <div class="wrap">
@@ -258,7 +289,7 @@ P-712: Refund / Claim Authorization Missing
         <h3>Free</h3>
         <div class="price">$0<small> · no signup, no email</small></div>
         <ul>
-          <li>Full 1354-check catalog</li>
+          <li>Full 1387-check catalog</li>
           <li>All framework filters</li>
           <li>Markdown + local PDF reports</li>
           <li>GitHub Action, Docker, Homebrew</li>
@@ -311,7 +342,7 @@ P-712: Refund / Claim Authorization Missing
       <div class="stats">
         <div class="stat"><div class="n">1.3M+</div><div class="l">Logged traces analyzed</div></div>
         <div class="stat"><div class="n">21,201</div><div class="l">Polling calls observed</div></div>
-        <div class="stat"><div class="n">1354</div><div class="l">Checks in catalog</div></div>
+        <div class="stat"><div class="n">1387</div><div class="l">Checks in catalog</div></div>
         <div class="stat"><div class="n">33</div><div class="l">Frameworks covered</div></div>
       </div>
     </div>

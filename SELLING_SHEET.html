@@ -10,6 +10,7 @@
   body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; color: #1a1a2e; line-height: 1.5; background: white; }
   .page { max-width: 8.5in; margin: 0 auto; padding: 0.5in; }
   .page-break { page-break-before: always; break-before: page; }
+  h2 { page-break-after: avoid; break-after: avoid; }
 
   /* Header */
   .header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 14px; border-bottom: 3px solid #00C896; margin-bottom: 14px; }
@@ -28,7 +29,7 @@
   .hero-stat .label { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; opacity: 0.7; }
 
   /* Sections */
-  h2 { font-size: 16px; font-weight: 700; color: #0a0f2c; margin: 18px 0 10px; padding-bottom: 4px; border-bottom: 2px solid #00C896; display: inline-block; }
+  h2 { font-size: 16px; font-weight: 700; color: #0a0f2c; margin: 18px 0 10px; padding-bottom: 4px; border-bottom: 2px solid #00C896; display: table; }
   h3 { font-size: 13px; font-weight: 600; color: #333; margin: 12px 0 6px; }
   p.lead { font-size: 11.5px; color: #333; margin-bottom: 10px; }
 
@@ -90,9 +91,9 @@
 
   <div class="hero">
     <h1>Security audits for <span>fintech and custody</span> that find what ships money to attackers, and what a quantum computer will break.</h1>
-    <p>1,353 automated checks across 33 reputable frameworks, hand-curated and auto-evolved from live threat intelligence. Every finding cites the control or the real incident it traces back to. Your code never leaves your machine.</p>
+    <p>1,387 automated checks across 33 reputable frameworks, hand-curated and auto-evolved from live threat intelligence. Every finding cites the control or the real incident it traces back to. Your code never leaves your machine.</p>
     <div class="hero-stats">
-      <div class="hero-stat"><div class="num">1,353</div><div class="label">Automated checks</div></div>
+      <div class="hero-stat"><div class="num">1,387</div><div class="label">Automated checks</div></div>
       <div class="hero-stat"><div class="num">33</div><div class="label">Frameworks</div></div>
       <div class="hero-stat"><div class="num">19</div><div class="label">Post-quantum checks</div></div>
       <div class="hero-stat"><div class="num">100%</div><div class="label">Local, airgap-capable</div></div>
@@ -104,7 +105,7 @@
   <div class="features">
     <div class="feature">
       <h4>Curated, not crawled</h4>
-      <p>322 hand-curated checks (302 main catalog and 20 deep smart-contract) each carry a name, a framework citation and the incident that motivated them. A further 1,031 are promoted from a verified threat-intel pipeline.</p>
+      <p>355 hand-curated checks (335 main catalog and 20 deep smart-contract) each carry a name, a framework citation and the incident that motivated them. A further 1,032 are promoted from a verified threat-intel pipeline.</p>
     </div>
     <div class="feature">
       <h4>Open scanner, paid portal</h4>
@@ -135,6 +136,7 @@
     <p><code>preston-check --pqc</code> &nbsp; runs only these checks. Also available as <code>pqc-only: 'true'</code> on the GitHub Action.</p>
   </div>
 
+
   <div class="page-break"></div>
 
   <h2>Post-quantum coverage (P-360 to P-378)</h2>
@@ -159,6 +161,25 @@
   </div>
 
   <div class="page-break"></div>
+  <div class="pq">
+    <span class="badge">New</span>
+    <h3>Built from the 2026 incidents: thirty-three checks, one command</h3>
+    <p>The Binance theft of 29 October was a chain, not a bug: a trojanized developer tool, a fake job assignment, an internal AI tool that reached other engineers' machines, a deployment token, and a signing service that signed what it was asked to. Preston-Check looks for the repository-visible preconditions of that chain and of the other 2026 incidents, and every check cites the incident behind it, labelled as reported.</p>
+    <p><code>preston-check --tag incident-2026</code> &nbsp; runs all thirty-three; <code>--tag binance-2026</code> runs the nine tied to the Binance signing chain.</p>
+  </div>
+
+  <h2>Incident coverage (33 checks)</h2>
+  <p class="lead">Each check flags a condition that an incident, as reported, depended on. A source scan sees the repository, not a compromised laptop or a provider-side policy; the incident guide (docs/incident-coverage.md) says what each check cannot tell you.</p>
+
+  <table>
+    <thead><tr><th>Area</th><th>Checks</th><th>What it finds</th></tr></thead>
+    <tbody>
+      <tr><td class="group">Custody signing chain<br>(Binance)</td><td class="id">P-379 to P-390 · P-395</td><td>EIP-7702 delegations from treasury accounts with no policy or revocation path; raw-sign surfaces and signing decisions that trust caller-supplied fields; pre-signed and durable-nonce transactions; deploy paths and AI agents that hold signing credentials; MPC retried after an abort; quorum keys kept together.</td></tr>
+      <tr><td class="group">Bridges and<br>lending forks</td><td class="id">P-391 · P-392 · P-393 · P-394</td><td>A single verifier or DVN; mint amounts the signer does not constrain; fields concatenated before signing with no framing; exchange rates derived from balances, empty markets, spot-price valuation.</td></tr>
+      <tr><td class="group">CI and<br>supply chain</td><td class="id">P-560 to P-566</td><td>Privileged workflows that run pull-request code; mutable action references and secret exposure; publish pipelines and registry tokens; install-time scripts; agent and IDE configuration; unverified installers; AI agents in CI reading untrusted text.</td></tr>
+      <tr><td class="group">Fintech, cloud<br>and API</td><td class="id">P-580 to P-588</td><td>Cross-account cloud trust; keys beside ciphertext; webhook verification that fails open; third-party scripts on payment pages; non-production bridged to production; static payment credentials; OAuth token hygiene; phishing-resistant MFA; payment data in logs.</td></tr>
+    </tbody>
+  </table>
 
   <h2>Pricing</h2>
   <table>
@@ -181,14 +202,15 @@ brew install preston-check/tap/preston-check
 curl -fsSL https://github.com/preston-check/preston-check/releases/latest/download/install.sh | sh
 
 preston-check --high-and-up --ci --report security-audit.md
-preston-check --pqc            <span class="c"># post-quantum readiness only</span></pre>
+preston-check --pqc            <span class="c"># post-quantum readiness only</span>
+preston-check --tag incident-2026 <span class="c"># the 2026 incident checks</span></pre>
 
   <div class="origin">
     <strong>Named after the attacker.</strong> Preston-Check came out of the aftermath of a sophisticated, multi-vector attack on a live financial platform: 2FA bypass, session manipulation, race conditions on money movement and regulatory-threshold evasion. Every early check traces to a real weakness found in that investigation, and the catalog has grown from real audits and live threat intelligence since.
   </div>
 
   <div class="bottom">
-    <div class="bottom-left">Catalog counts as of 2026-12-09: 302 main, 20 deep smart-contract, 1,031 threat-intel-promoted. Preston-Check is a public-good open-source project under the Apache 2.0 licence.</div>
+    <div class="bottom-left">Catalog counts as of 2026-12-10: 335 main, 20 deep smart-contract, 1,032 threat-intel-promoted. Preston-Check is a public-good open-source project under the Apache 2.0 licence.</div>
     <div class="bottom-right">sales@preston-check.com<br>github.com/preston-check/preston-check<br>preston-check.com</div>
   </div>
 
