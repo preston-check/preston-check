@@ -1,0 +1,12 @@
+name: Reusable
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  noop:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - run: echo ok

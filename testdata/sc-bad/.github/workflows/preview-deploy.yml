@@ -1,0 +1,13 @@
+name: Preview deploy
+on:
+  pull_request:
+    types: [opened, synchronize]
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./scripts/preview.sh

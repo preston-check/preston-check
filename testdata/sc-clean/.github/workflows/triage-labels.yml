@@ -1,0 +1,11 @@
+name: Paginate the cursor and label new issues
+on:
+  issues:
+    types: [opened]
+permissions:
+  issues: write
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "cursor moved to the next page"

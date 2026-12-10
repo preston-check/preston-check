@@ -1,0 +1,21 @@
+name: Build
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aquasecurity/trivy-action@0123456789abcdef0123456789abcdef01234567 # v0.28.0
+      - uses: ./.github/actions/local-setup
+      - uses: docker://alpine:3.20
+      - name: A string that only looks like a reference
+        run: echo "uses: example-org/not-an-action@v1"
+  call:
+    uses: ./.github/workflows/reusable.yml
+    secrets: inherit
