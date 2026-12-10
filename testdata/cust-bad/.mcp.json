@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "wallet": {
+      "command": "npx",
+      "args": ["-y", "wallet-mcp"],
+      "env": { "WALLET_PRIVATE_KEY": "FIXTURE_NOT_A_KEY" }
+    }
+  }
+}
