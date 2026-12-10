@@ -95,7 +95,7 @@ else
       _sc_hits="$_sc_hits$_sc_f:$_sc_ln"$'\n'; continue
     fi
     _sc_dir="$(dirname "$_sc_f")"
-    for _sc_tok in $(printf '%s\n' "$_sc_txt" | grep -oE '[A-Za-z0-9_./-]+\.(js|mjs|cjs|ts|sh|py)' | head -3); do
+    for _sc_tok in $(printf '%s\n' "$_sc_txt" | grep -oE '[A-Za-z0-9_./-]+\.(js|mjs|cjs|ts|sh|py)'); do
       _sc_tok="${_sc_tok#./}"
       case "$_sc_tok" in *..*) continue ;; esac
       [[ -f "$_sc_dir/$_sc_tok" ]] || continue
@@ -115,15 +115,22 @@ fi
 
 # --- 2. Install-time hardening where a JavaScript lockfile exists -----------------------------
 _sc_prune=(); for _sc_a in "${_PQ_XD[@]}"; do _sc_prune+=(-name "${_sc_a#--exclude-dir=}" -prune -o); done
-_sc_locks="$(find "$SRC" "${_sc_prune[@]}" -type f \( -name package-lock.json -o -name yarn.lock -o -name pnpm-lock.yaml -o -name bun.lock -o -name bun.lockb \) -print 2>/dev/null \
+_sc_locks="$(find "$SRC" -mindepth 1 "${_sc_prune[@]}" -type f \( -name package-lock.json -o -name yarn.lock -o -name pnpm-lock.yaml -o -name bun.lock -o -name bun.lockb \) -print 2>/dev/null \
   | PFX="$SRC/" awk '{ r = $0; p = ENVIRON["PFX"]; if (index(r, p) == 1) r = substr(r, length(p) + 1); if (r !~ /(^|\/)(tests?|__tests__|specs?|e2e|mocks?|examples?)\//) print }' \
   | LC_ALL=C sort | head -10)"
 if [[ -z "$_sc_locks" ]]; then
   record "SKIP" "P-563 Install-time hardening" "No JavaScript lockfile found"
 else
-  _sc_guard="$(_pq_files -i 'ignore-scripts|enableScripts:[[:space:]]*false|min-release-age|minimumReleaseAge|npmMinimalAgeGate|onlyBuiltDependencies|only-built-dependencies' \
+  # A guard counts only when it protects: ignore-scripts set true (or passed as a flag that is not
+  # followed by false or 0), yarn's enableScripts false, a non-zero release-age delay, or an
+  # allowlist of packages permitted to run scripts. Commented lines do not count, and the
+  # answer is a file:line location, never the text of the line.
+  _SC_GUARD="ignore-scripts[\"']?[[:space:]]*[=:][[:space:]]*[\"']?(true|yes|1)([^[:alnum:]_]|\$)|--ignore-scripts([[:space:]\"']|\$)|enableScripts[\"']?[[:space:]]*:[[:space:]]*false|(min-release-age|minimumReleaseAge|npmMinimalAgeGate)[\"']?[[:space:]]*[=:][[:space:]]*[\"']?[1-9]|onlyBuiltDependencies|only-built-dependencies"
+  _SC_GUARD_OFF="ignore-scripts[\"']?[[:space:]=:]+(false|no|0)([^[:alnum:]_]|\$)"
+  _sc_guard="$(_pq_scan -i "$_SC_GUARD" \
     --include='.npmrc' --include='.yarnrc' --include='.yarnrc.yml' --include='pnpm-workspace.yaml' --include='bunfig.toml' --include='package.json' \
-    --include='*.yml' --include='*.yaml' --include='Dockerfile' --include='Makefile' --include='*.sh' | head -1)"
+    --include='*.yml' --include='*.yaml' --include='Dockerfile' --include='Makefile' --include='*.sh' \
+    | grep -vE "$_SC_NOCOMMENT" | grep -viE "$_SC_GUARD_OFF" | head -1 | cut -d: -f1,2 || true)"
   if [[ -n "$_sc_guard" ]]; then
     record "PASS" "P-563 Install-time hardening" "An ignore-scripts setting or a release-age delay is configured (${_sc_guard#"$SRC"/})"
   else

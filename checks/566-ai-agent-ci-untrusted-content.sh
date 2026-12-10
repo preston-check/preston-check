@@ -79,13 +79,16 @@ _pq_show() {
 # shows an actor or origin check: author_association, an actor or sender comparison, a label
 # gate, a fork check (head.repo.full_name), a collaborator permission lookup, or an environment.
 # Whether such a gate is correct is not something a source tree can show.
-_SC_WF="$(_pq_files '.' --include='*.yml' --include='*.yaml' | grep -E '/\.github/workflows/' || true)"
+# Enumerated straight from the repository root's .github with no name-based skip or prune: a
+# composite action kept under .github/actions/test/ is still a workflow input, and a scan root
+# named vendor, build or dist must not be pruned away.
+_SC_WF="$(find "$SRC/.github/workflows" -type f \( -name '*.yml' -o -name '*.yaml' \) -print 2>/dev/null | LC_ALL=C sort)"
 
 IFS= read -r -d '' _SC_AWK <<'AWK' || true
 function ind(s,  t) { t = s; sub(/[^ ].*$/, "", t); return length(t) }
 function reset_file() {
   curfile = FILENAME; section = ""; injobs = 0; onind = -1; cur_trig = ""; trig_out = 0
-  wf_write = 0; jind = -1; nj = 0; cur = 0; jcind = -1; in_body = 0; body_ind = 0
+  wf_write = 0; jind = -1; nj = 0; cur = 0; jcind = -1; in_body = 0; body_ind = 0; in_if = 0; if_ind = 0
 }
 function note_trigger(nm) {
   if (nm ~ /^(issue_comment|issues|pull_request_target|pull_request|pull_request_review|pull_request_review_comment|discussion|discussion_comment)$/) trig_out = 1
@@ -99,19 +102,28 @@ function fileflush(  i) {
   }
 }
 BEGIN {
-  AGENT_USES = "uses:[ ]*[^ ]*(anthropics/claude|openai/codex|github/copilot|google-github-actions/run-gemini-cli|google-gemini/|openhands|all-hands-ai/|aider|cursor/|anysphere/)"
+  AGENT_USES = "uses[\"']?:[ ]*[\"']?[^ ]*(anthropics/claude|openai/codex|github/copilot|google-github-actions/run-gemini-cli|google-gemini/|openhands|all-hands-ai/|aider|cursor/|anysphere/)"
   AGENT_RUN = "@anthropic-ai/claude-code|@openai/codex|@google/gemini-cli|@github/copilot|(^|[^a-z0-9_-])(claude[ ]+(-p|--print)|codex[ ]+exec|gemini[ ]+(-p|--prompt)|aider[ ]+--|opencode[ ]+run|cursor-agent|openhands)([^a-z0-9_]|$)"
   SEC = "secrets[.][a-z_]|secrets[[]|tojson[(]secrets[)]|secrets:[ ]*inherit"
   PERMW = "^[ ]+(actions|attestations|checks|contents|deployments|discussions|id-token|issues|models|packages|pages|pull-requests|repository-projects|security-events|statuses):[ ]*write([ #]|$)|^[ ]+permissions:[ ]*write-all"
-  MIT = "author_association|github[.]actor[ ]*(==|!=)|github[.]triggering_actor|sender[.]login[ ]*(==|!=)|labels[.][*][.]name|github[.]event[.]label[.]name|head[.]repo[.]full_name|getcollaboratorpermissionlevel|allowed_(bots|non_write_users)"
+  GATE = "author_association|github[.]actor[ ]*(==|!=)|github[.]triggering_actor|sender[.]login[ ]*(==|!=)|labels[.][*][.]name|github[.]event[.]label[.]name|head[.]repo[.]full_name"
+  PERMCHK = "getcollaboratorpermissionlevel"
+  OPEN = "allowed_(bots|non_write_users)[\"']?:[ ]*[\"']?[^ \"'#]"
 }
 FNR == 1 { if (seen) fileflush(); reset_file(); seen = 1 }
-{ sub(/\r$/, "") }
-/^[ ]*#/ { next }
+{ sub(/\r$/, ""); cmt = 0 }
+/^[ ]*#/ { if (in_body && ind($0) > body_ind) cmt = 1; else { in_body = 0; next } }
 /^[ ]*$/ { next }
 {
   l = tolower($0); n = ind($0)
   if (in_body && n <= body_ind) in_body = 0
+  if (in_if && n <= if_ind) in_if = 0
+  ifline = in_if
+  if (!in_body && !in_if && $0 ~ /^[ ]*(-[ ]+)?["']?if["']?:/) {
+    kc2 = n; t2 = $0
+    if (t2 ~ /^[ ]*-[ ]+/) { sub(/^[ ]*-[ ]+/, "", t2); kc2 = length($0) - length(t2) }
+    in_if = 1; if_ind = kc2; ifline = 1
+  }
   if ($0 ~ /^[A-Za-z"']/) {
     key = l; sub(/:.*/, "", key); gsub(/["' ]/, "", key)
     section = key; injobs = (key == "jobs"); cur = 0; cur_trig = ""
@@ -126,35 +138,45 @@ FNR == 1 { if (seen) fileflush(); reset_file(); seen = 1 }
     if (n == onind) { k = l; sub(/^[ ]+(-[ ]+)?/, "", k); sub(/[^a-z0-9_].*$/, "", k); note_trigger(k) }
   }
   if (section == "permissions" && l ~ /write/) wf_write = 1
-  is_exec = in_body || l ~ /^[ ]*(-[ ]+)?(run|uses):/
+  is_exec = (in_body && !cmt) || l ~ /^[ ]*(-[ ]+)?["']?(run|uses)["']?:/
   if (injobs) {
     if (jind < 0 && n > 0) jind = n
     if (n > 0 && n == jind && $0 ~ /^[ ]+[A-Za-z0-9_"'-]+:/) {
       nj++; cur = nj; jagent[nj] = 0; jsec[nj] = 0; jwrite[nj] = 0; jmit[nj] = 0; jcind = -1
     } else if (cur > 0) {
       if (jcind < 0) jcind = n
-      if (n == jcind && l ~ /^[ ]+environment:/) jmit[cur] = 1
-      if (l ~ MIT) jmit[cur] = 1
+      if (n == jcind && l ~ /^[ ]+["']?environment["']?:/) jmit[cur] = 1
+      if (ifline && l ~ GATE) jmit[cur] = 1
+      if (l ~ PERMCHK) jmit[cur] = 1
+      if (!in_body && l ~ OPEN) jsec[cur] = 1
       if (l ~ PERMW) jwrite[cur] = 1
       t = l; gsub(/secrets[.]github_token/, "", t)
       if (t ~ SEC) jsec[cur] = 1
-      if (is_exec && !jagent[cur] && (l ~ AGENT_USES || (in_body || l ~ /^[ ]*(-[ ]+)?run:/) && l ~ AGENT_RUN)) jagent[cur] = FNR
+      if (is_exec && !cmt && !jagent[cur] && (l ~ AGENT_USES || (in_body || l ~ /^[ ]*(-[ ]+)?["']?run["']?:/) && l ~ AGENT_RUN)) jagent[cur] = FNR
     }
   }
-  if (!in_body && $0 ~ /^[ ]*(-[ ]+)?(run|script):/) {
+  if (!in_body && $0 ~ /^[ ]*(-[ ]+)?["']?(run|script)["']?:/) {
     kc = n; t = $0
     if (t ~ /^[ ]*-[ ]+/) { sub(/^[ ]*-[ ]+/, "", t); kc = length($0) - length(t) }
-    v = tolower(t); sub(/^(run|script):[ ]*/, "", v)
-    if (v == "" || v ~ /^[|>][-+0-9]*[ ]*(#.*)?$/) { in_body = 1; body_ind = kc }
+    in_body = 1; body_ind = kc
   }
 }
 END { if (seen) fileflush() }
 AWK
 
+# A failed parse must never read as a clean result: keep the exit status and report it.
+_sc_rc=0; _sc_out=""
+_sc_wfloc="$(printf '%s\n' "$_SC_WF" | sed 's/$/:1/')"
+if [[ -n "$_SC_WF" ]]; then
+  _sc_raw="$(printf '%s\n' "$_SC_WF" | tr '\n' '\0' | LC_ALL=C xargs -0 awk "$_SC_AWK" 2>/dev/null)" || _sc_rc=$?
+  _sc_out="$(printf '%s\n' "$_sc_raw" | LC_ALL=C sort -u)"
+fi
+
 if [[ -z "$_SC_WF" ]]; then
   record "SKIP" "P-566 AI agent on untrusted triggers" "No GitHub Actions workflows found"
+elif [[ "$_sc_rc" -ne 0 ]]; then
+  record "WARN" "P-566 AI agent on untrusted triggers" "could not parse the GitHub Actions workflows (awk exited $_sc_rc); result unknown, nothing was checked" "$(printf '%s\n' "$_sc_wfloc" | _pq_show)"
 else
-  _sc_out="$(printf '%s\n' "$_SC_WF" | tr '\n' '\0' | xargs -0 awk "$_SC_AWK" 2>/dev/null | LC_ALL=C sort -u)"
   _sc_any="$(printf '%s\n' "$_sc_out" | grep -c ':AGENT_ANY$')"
   _sc_hit="$(printf '%s\n' "$_sc_out" | grep ':AGENT$' || true)"
   if [[ "$_sc_any" -eq 0 ]]; then

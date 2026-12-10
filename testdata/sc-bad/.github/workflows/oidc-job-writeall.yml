@@ -1,0 +1,12 @@
+name: OIDC through job-level write-all
+on:
+  pull_request:
+    types: [opened]
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions: write-all
+    steps:
+      - run: echo deploy

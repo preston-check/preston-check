@@ -76,7 +76,10 @@ _pq_show() {
 # GitHub Actions only (.github/workflows and composite actions under .github/actions). Other CI
 # systems are out of scope. A job is judged by its own text: a secret or write permission in a
 # different job does not count, and a workflow-level write permission counts for every job.
-_SC_WF="$(_pq_files '.' --include='*.yml' --include='*.yaml' | grep -E '/\.github/(workflows|actions)/' || true)"
+# Enumerated straight from the repository root's .github with no name-based skip or prune: a
+# composite action kept under .github/actions/test/ is still a workflow input, and a scan root
+# named vendor, build or dist must not be pruned away.
+_SC_WF="$(find "$SRC/.github/workflows" "$SRC/.github/actions" -type f \( -name '*.yml' -o -name '*.yaml' \) -print 2>/dev/null | LC_ALL=C sort)"
 
 IFS= read -r -d '' _SC_AWK <<'AWK' || true
 function ind(s,  t) { t = s; sub(/[^ ].*$/, "", t); return length(t) }
@@ -106,8 +109,8 @@ BEGIN {
   PERMW = "^[ ]+(actions|attestations|checks|contents|deployments|discussions|id-token|issues|models|packages|pages|pull-requests|repository-projects|security-events|statuses):[ ]*write([ #]|$)|^[ ]+permissions:[ ]*write-all"
 }
 FNR == 1 { if (seen) fileflush(); reset_file(); seen = 1 }
-{ sub(/\r$/, "") }
-/^[ ]*#/ { next }
+{ sub(/\r$/, ""); cmt = 0 }
+/^[ ]*#/ { if (in_body && ind($0) > body_ind) cmt = 1; else { in_body = 0; next } }
 /^[ ]*$/ { next }
 {
   l = tolower($0); n = ind($0)
@@ -131,27 +134,37 @@ FNR == 1 { if (seen) fileflush(); reset_file(); seen = 1 }
       if (l ~ PERMW) jwrite[cur] = 1
       t = l; gsub(/secrets[.]github_token/, "", t)
       if (t ~ SEC) jsec[cur] = 1
-      if (jco[cur] == "" && (l ~ COREF || l ~ COGIT)) jco[cur] = FNR
+      if (jco[cur] == "" && !cmt && (l ~ COREF || l ~ COGIT)) jco[cur] = FNR
     }
   }
   if (in_body) {
     if (l ~ INJ) print curfile ":" FNR ":INJ"
-  } else if ($0 ~ /^[ ]*(-[ ]+)?(run|script):/) {
+  } else if ($0 ~ /^[ ]*(-[ ]+)?["']?(run|script)["']?:/) {
     kc = n; t = $0
     if (t ~ /^[ ]*-[ ]+/) { sub(/^[ ]*-[ ]+/, "", t); kc = length($0) - length(t) }
-    v = tolower(t); sub(/^(run|script):[ ]*/, "", v)
-    if (v == "" || v ~ /^[|>][-+0-9]*[ ]*(#.*)?$/) { in_body = 1; body_ind = kc }
-    else if (v ~ INJ) print curfile ":" FNR ":INJ"
+    v = tolower(t); sub(/^["']?(run|script)["']?:[ ]*/, "", v)
+    in_body = 1; body_ind = kc
+    if (v != "" && v !~ /^[|>][-+0-9]*[ ]*(#.*)?$/ && v ~ INJ) print curfile ":" FNR ":INJ"
   }
 }
 END { if (seen) fileflush() }
 AWK
 
+# A failed parse must never read as a clean result: keep the exit status and report it.
+_sc_rc=0; _sc_out=""
+_sc_wfloc="$(printf '%s\n' "$_SC_WF" | sed 's/$/:1/')"
+if [[ -n "$_SC_WF" ]]; then
+  _sc_raw="$(printf '%s\n' "$_SC_WF" | tr '\n' '\0' | LC_ALL=C xargs -0 awk "$_SC_AWK" 2>/dev/null)" || _sc_rc=$?
+  _sc_out="$(printf '%s\n' "$_sc_raw" | LC_ALL=C sort -u)"
+fi
+
 if [[ -z "$_SC_WF" ]]; then
   record "SKIP" "P-560 Untrusted checkout in privileged workflow" "No GitHub Actions workflows found"
   record "SKIP" "P-560 Untrusted expression in run step" "No GitHub Actions workflows found"
+elif [[ "$_sc_rc" -ne 0 ]]; then
+  record "WARN" "P-560 Untrusted checkout in privileged workflow" "could not parse the GitHub Actions workflows (awk exited $_sc_rc); result unknown, nothing was checked" "$(printf '%s\n' "$_sc_wfloc" | _pq_show)"
+  record "WARN" "P-560 Untrusted expression in run step" "could not parse the GitHub Actions workflows (awk exited $_sc_rc); result unknown, nothing was checked" "$(printf '%s\n' "$_sc_wfloc" | _pq_show)"
 else
-  _sc_out="$(printf '%s\n' "$_SC_WF" | tr '\n' '\0' | xargs -0 awk "$_SC_AWK" 2>/dev/null | LC_ALL=C sort -u)"
   _sc_priv="$(printf '%s\n' "$_sc_out" | grep -c ':PRIV$')"
   _sc_fail="$(printf '%s\n' "$_sc_out" | grep ':FAIL_CO$' || true)"
   _sc_warn="$(printf '%s\n' "$_sc_out" | grep ':WARN_CO$' || true)"

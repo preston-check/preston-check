@@ -76,7 +76,10 @@ _pq_show() {
 # GitHub Actions only. Static reading of triggers, permissions and steps: whether an environment
 # actually has required reviewers, or whether a cache key is really shared, is repository
 # settings and runtime state that a source tree does not show.
-_SC_WF="$(_pq_files '.' --include='*.yml' --include='*.yaml' | grep -E '/\.github/(workflows|actions)/' || true)"
+# Enumerated straight from the repository root's .github with no name-based skip or prune: a
+# composite action kept under .github/actions/test/ is still a workflow input, and a scan root
+# named vendor, build or dist must not be pruned away.
+_SC_WF="$(find "$SRC/.github/workflows" "$SRC/.github/actions" -type f \( -name '*.yml' -o -name '*.yaml' \) -print 2>/dev/null | LC_ALL=C sort)"
 
 IFS= read -r -d '' _SC_AWK <<'AWK' || true
 function ind(s,  t) { t = s; sub(/[^ ].*$/, "", t); return length(t) }
@@ -114,13 +117,13 @@ function fileflush(  i, trig_u, trig_d, brpush, idtline) {
   if (trig_d && cache) print curfile ":" cache ":CACHE_D"
 }
 BEGIN {
-  PUB = "(^|[^a-z0-9_-])(npm|pnpm|bun)[ ]+(run[ ]+)?publish([^a-z0-9_]|$)|yarn[ ]+(npm[ ]+)?publish|twine[ ]+upload|cargo[ ]+publish|(^|[^a-z0-9_-])(vsce|ovsx)[ ]+publish|gem[ ]+push|dotnet[ ]+nuget[ ]+push|uses:[ ]*[^ ]*(gh-action-pypi-publish|chrome-webstore|chrome-extension-upload|publish-vscode-extension|js-devtools/npm-publish|plasmohq/bpp|open-vsx|actions/attest|slsa-framework/slsa-github-generator)|--provenance([ ]|$|=true|=mode)"
+  PUB = "(^|[^a-z0-9_-])(npm|pnpm|bun)[ ]+(run[ ]+)?publish([^a-z0-9_]|$)|yarn[ ]+(npm[ ]+)?publish|twine[ ]+upload|cargo[ ]+publish|(^|[^a-z0-9_-])(vsce|ovsx)[ ]+publish|gem[ ]+push|dotnet[ ]+nuget[ ]+push|uses[\"']?:[ ]*[\"']?[^ ]*(gh-action-pypi-publish|chrome-webstore|chrome-extension-upload|publish-vscode-extension|js-devtools/npm-publish|plasmohq/bpp|open-vsx|actions/attest|slsa-framework/slsa-github-generator)|--provenance([ ]|$|=true|=mode)"
   TOK = "secrets[.](npm_token|npm_auth_token|node_auth_token|npm_[a-z_]*token|pypi_[a-z_]*|twine_[a-z_]*|cargo_registry_[a-z_]*|cargo_[a-z_]*token|crates_[a-z_]*|rubygems_[a-z_]*|nuget_[a-z_]*|vsce_[a-z_]*|ovsx_[a-z_]*|open_vsx_[a-z_]*|openvsx_[a-z_]*|chrome_[a-z_]*|cws_[a-z_]*|webstore_[a-z_]*)"
   CACHE = "^[ ]*(-[ ]+)?uses:[ ]*[^ ]*(actions/cache|rust-cache)|^[ ]+(bundler-)?cache:[ ]*[\"']?(npm|yarn|pnpm|pip|pipenv|poetry|gradle|maven|sbt|true)"
 }
 FNR == 1 { if (seen) fileflush(); reset_file(); seen = 1 }
-{ sub(/\r$/, "") }
-/^[ ]*#/ { next }
+{ sub(/\r$/, ""); cmt = 0 }
+/^[ ]*#/ { if (in_body && ind($0) > body_ind) cmt = 1; else { in_body = 0; next } }
 /^[ ]*$/ { next }
 {
   l = tolower($0); n = ind($0)
@@ -139,37 +142,47 @@ FNR == 1 { if (seen) fileflush(); reset_file(); seen = 1 }
     if (n == onind) { k = l; sub(/^[ ]+(-[ ]+)?/, "", k); sub(/[^a-z0-9_].*$/, "", k); note_trigger(k) }
     if (cur_trig == "push") { if (l ~ /tags:/) ptags = 1; if (l ~ /branches/) pbranch = 1 }
   }
-  if (section == "permissions" && l ~ /id-token:[ ]*write/) wf_idt = FNR
+  if (section == "permissions" && (l ~ /id-token:[ ]*write/ || l ~ /write-all/)) wf_idt = FNR
   if (l ~ TOK) print curfile ":" FNR ":TOKEN"
   if (!cache && l ~ CACHE) cache = FNR
-  is_exec = in_body || l ~ /^[ ]*(-[ ]+)?(run|uses):/
+  is_exec = (in_body && !cmt) || l ~ /^[ ]*(-[ ]+)?["']?(run|uses)["']?:/
   if (injobs) {
     if (jind < 0 && n > 0) jind = n
     if (n > 0 && n == jind && $0 ~ /^[ ]+[A-Za-z0-9_"'-]+:/) {
       nj++; cur = nj; jidt[nj] = 0; jpub[nj] = 0; jenv[nj] = 0; jcind = -1
     } else if (cur > 0) {
       if (jcind < 0) jcind = n
-      if (l ~ /^[ ]+id-token:[ ]*write/) jidt[cur] = FNR
+      if (!in_body && (l ~ /id-token:[ ]*write/ || l ~ /^[ ]+permissions:[ ]*write-all/)) jidt[cur] = FNR
       if (n == jcind && l ~ /^[ ]+environment:/) jenv[cur] = 1
       if (is_exec && !jpub[cur] && l ~ PUB) jpub[cur] = FNR
     }
   }
-  if (!in_body && $0 ~ /^[ ]*(-[ ]+)?(run|script):/) {
+  if (!in_body && $0 ~ /^[ ]*(-[ ]+)?["']?(run|script)["']?:/) {
     kc = n; t = $0
     if (t ~ /^[ ]*-[ ]+/) { sub(/^[ ]*-[ ]+/, "", t); kc = length($0) - length(t) }
-    v = tolower(t); sub(/^(run|script):[ ]*/, "", v)
-    if (v == "" || v ~ /^[|>][-+0-9]*[ ]*(#.*)?$/) { in_body = 1; body_ind = kc }
+    in_body = 1; body_ind = kc
   }
 }
 END { if (seen) fileflush() }
 AWK
 
+# A failed parse must never read as a clean result: keep the exit status and report it.
+_sc_rc=0; _sc_out=""
+_sc_wfloc="$(printf '%s\n' "$_SC_WF" | sed 's/$/:1/')"
+if [[ -n "$_SC_WF" ]]; then
+  _sc_raw="$(printf '%s\n' "$_SC_WF" | tr '\n' '\0' | LC_ALL=C xargs -0 awk "$_SC_AWK" 2>/dev/null)" || _sc_rc=$?
+  _sc_out="$(printf '%s\n' "$_sc_raw" | LC_ALL=C sort -u)"
+fi
+
 if [[ -z "$_SC_WF" ]]; then
   record "SKIP" "P-562 OIDC token reachable from untrusted code" "No GitHub Actions workflows found"
   record "SKIP" "P-562 Publish on branch push" "No GitHub Actions workflows found"
   record "SKIP" "P-562 Long-lived registry tokens" "No GitHub Actions workflows found"
+elif [[ "$_sc_rc" -ne 0 ]]; then
+  record "WARN" "P-562 OIDC token reachable from untrusted code" "could not parse the GitHub Actions workflows (awk exited $_sc_rc); result unknown, nothing was checked" "$(printf '%s\n' "$_sc_wfloc" | _pq_show)"
+  record "WARN" "P-562 Publish on branch push" "could not parse the GitHub Actions workflows (awk exited $_sc_rc); result unknown, nothing was checked" "$(printf '%s\n' "$_sc_wfloc" | _pq_show)"
+  record "WARN" "P-562 Long-lived registry tokens" "could not parse the GitHub Actions workflows (awk exited $_sc_rc); result unknown, nothing was checked" "$(printf '%s\n' "$_sc_wfloc" | _pq_show)"
 else
-  _sc_out="$(printf '%s\n' "$_SC_WF" | tr '\n' '\0' | xargs -0 awk "$_SC_AWK" 2>/dev/null | LC_ALL=C sort -u)"
   _sc_idt="$(printf '%s\n' "$_sc_out" | grep -c ':IDT$')"
   _sc_idtu="$(printf '%s\n' "$_sc_out" | grep ':IDT_U$' || true)"
   _sc_wcache="$(printf '%s\n' "$_sc_out" | grep -c ':CACHE_D$')"

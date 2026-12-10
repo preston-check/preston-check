@@ -1,0 +1,15 @@
+name: Claude with the association only in env
+on:
+  issue_comment:
+    types: [created]
+permissions:
+  contents: read
+jobs:
+  respond:
+    runs-on: ubuntu-latest
+    env:
+      ASSOCIATION: ${{ github.event.comment.author_association }}
+    steps:
+      - uses: anthropics/claude-code-action@0123456789abcdef0123456789abcdef01234567
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}

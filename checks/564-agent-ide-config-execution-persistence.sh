@@ -115,7 +115,7 @@ else
 fi
 
 # --- 3. Dev container lifecycle commands that pipe a download into a shell ---------------------
-_sc_dc="$(_pq_files '.' --include='devcontainer.json' --include='.devcontainer.json' | head -20)"
+_sc_dc="$(_pq_files '.' --include='devcontainer.json' --include='.devcontainer.json')"
 if [[ -z "$_sc_dc" ]]; then
   record "SKIP" "P-564 Dev container lifecycle commands" "No devcontainer.json found"
 else
@@ -149,11 +149,11 @@ _sc_zwnj="$(printf '\xe2\x80\x8c')"; _sc_zwj="$(printf '\xe2\x80\x8d')"
 _sc_hid_re="$_sc_hid_re|(^|[[:print:][:space:]])($_sc_zwnj|$_sc_zwj)|($_sc_zwnj|$_sc_zwj)($_sc_zwnj|$_sc_zwj)"
 _sc_bom="$(printf '\xef\xbb\xbf')"
 _sc_prune=(); for _sc_a in "${_PQ_XD[@]}"; do _sc_prune+=(-name "${_sc_a#--exclude-dir=}" -prune -o); done
-_sc_rules="$(find "$SRC" "${_sc_prune[@]}" -type f \( -name .cursorrules -o -name .windsurfrules -o -name .clinerules -o -name CLAUDE.md -o -name AGENTS.md -o -name GEMINI.md \
+_sc_rules="$(find "$SRC" -mindepth 1 "${_sc_prune[@]}" -type f \( -name .cursorrules -o -name .windsurfrules -o -name .clinerules -o -name CLAUDE.md -o -name AGENTS.md -o -name GEMINI.md \
   -o -name copilot-instructions.md -o -name '*.mdc' -o -path '*/.cursor/rules/*' -o -path '*/.clinerules/*' -o -path '*/.github/instructions/*' \
   -o -path '*/.claude/commands/*' -o -path '*/.claude/agents/*' -o -path '*/.claude/skills/*' \) -print 2>/dev/null \
   | PFX="$SRC/" awk '{ r = $0; p = ENVIRON["PFX"]; if (index(r, p) == 1) r = substr(r, length(p) + 1); if (r !~ /(^|\/)(tests?|__tests__|specs?|e2e|mocks?|examples?)\//) print }' \
-  | LC_ALL=C sort | head -200)"
+  | LC_ALL=C sort)"
 if [[ -z "$_sc_rules" ]]; then
   record "SKIP" "P-564 Hidden Unicode in agent rules" "No agent rules or instruction file found"
 else
