@@ -926,5 +926,110 @@ time. Live probe of the auth Worker with the simulator address returned
 <code>{"sent":false,"via":"ses-error"}</code> before the key is rotated.
 Twelve new unit tests (endpoint probes, issue channel) fail on the old
 code and pass on the new.</p>
+<h2
+id="addendum-2026-12-10-the-mail-provider-was-a-single-point-of-failure-twice-over">Addendum
+2026-12-10 — the mail provider was a single point of failure, twice
+over</h2>
+<p>The AWS account behind SES, the inbound S3 dropbox and the IAM user
+went inactive. Three things had quietly depended on it, and none of them
+reported it.</p>
+<p><strong>Provider selection let a dead provider block a working
+one.</strong> The auth Worker chose “SES if its credentials are set,
+otherwise Resend”. With SES configured but dead, Resend, which the
+Worker already supported, was never tried, and every sign-in code
+failed. Every configured provider is now tried in order (Resend, then
+SES) until one delivers; a provider that throws counts as a failure, not
+a 500, and when all fail the response says <code>sent:false</code> so
+the page can tell the customer. The Python mailer used by the watchdog,
+promotion and self-audit mail has the same order and reports every
+provider’s failure. Gate scenarios reproduce production’s state (SES
+configured and dead beside a working Resend) and were shown failing
+against the old rule; <code>RESEND_API_BASE</code>, the test seam, is
+forbidden in deployed config by
+<code>inv.no-stripe-api-base-in-deployed-config</code>.</p>
+<p><strong>Inbound mail was lost with no signal.</strong> The MX record
+still pointed at AWS, so mail to <code>support@</code>,
+<code>sales@</code>, <code>security@</code> (the
+vulnerability-disclosure address) and four others was undeliverable, and
+the sign-in error message told customers to write to
+<code>support@</code>. Cloudflare Email Routing replaces it; the steps
+are in <code>docs/OPEN_ITEMS.md</code> and the runbook.</p>
+<p><strong>An ingest source went silently empty.</strong> The newsletter
+fetcher read an S3 dropbox, caught the error, printed it to stderr and
+returned nothing, and the run was green. See OPEN_ITEMS row 31.</p>
+<p>The runbook still described AWS as the live setup, including Route 53
+as authoritative DNS (it has been Cloudflare) and D1 backups in S3 (they
+are in R2). It now says what is true.</p>
+<p><strong>Ingest sources went dead without any signal.</strong> The
+hourly ingest tallies sources as <code>N/N succeeded</code> and treats a
+per-source failure as non-fatal by design, but the HTTP helpers returned
+<code>None</code> on failure and fetchers returned no records, so a
+source that could not reach anything was recorded as a source that found
+nothing new. ThreatFox’s export URL returned <code>HTTP 410 Gone</code>
+from 2026-10-21 and the log said <code>1/1 sources succeeded</code>
+every hour for 50 days; the newsletter source read an S3 bucket in the
+inactive AWS account, caught the error, printed it to stderr, and
+refreshed its own <code>last_successful_fetch</code>. The helpers now
+count every request. A source that made requests, saw every one fail and
+produced nothing is a failed source: the run exits non-zero,
+<code>last_successful_fetch</code> is never advanced, and
+<code>consecutive_failures</code> and <code>last_error</code> are
+recorded in the committed state file. A single dead feed among many
+(<code>rss_feeds</code> polls dozens) is not a failure of the source.
+The watchdog reads those state files from outside the workflow and
+escalates a source with three consecutive failures or no successful
+fetch for 72 hours; a source whose status says <code>skipped</code>
+(deliberately unconfigured) and the tier-3 vendor stub do not page.
+<code>abuse_ch</code> now uses abuse.ch’s keyed API and skips with an
+explanation until <code>ABUSECH_AUTH_KEY</code> is set.</p>
+<p><code>last_error</code> is written to the committed state file, so it
+is scrubbed first: the value of any secret-looking environment variable
+(in every spelling an exception can echo: raw, stripped, escaped,
+URL-encoded, line by line) and URL query strings are removed centrally
+in <code>note_fetch</code>, and a request that cannot be built records
+only the exception class. The state file for <code>abuse_ch</code> was
+observed live after the change (run 48637371391):
+<code>status: skipped — ABUSECH_AUTH_KEY not configured</code>,
+<code>consecutive_failures: 0</code>, and the true
+<code>last_successful_fetch</code> of 2026-10-21; the dispatched
+watchdog (run 48637565063) reported no ingest anomaly.</p>
+<h3
+id="the-shared-scan-helper-and-why-the-first-signal-was-a-ci-only-failure">The
+shared scan helper, and why the first signal was a CI-only failure</h3>
+<p>Forty-two (later fifty-one) incident-family checks embed one
+file-listing helper that runs several greps in parallel into a single
+pipe. On Linux a write larger than PIPE_BUF (4096 bytes) is not atomic,
+so a batch of long paths could be spliced with another batch: corrupt
+names, duplicates and lost files, all hidden by
+<code>2&gt;/dev/null</code>. It never appeared on macOS, where the work
+was done, and surfaced as two failing assertions on the Ubuntu runner.
+Reproduced in a Debian container (144 corrupt names in 6 of 25 runs;
+none with <code>grep --line-buffered</code>), then fixed in every copy
+together with a second defect (a scan root named <code>vendor</code>,
+<code>build</code> or <code>dist</code> was pruned whole). Mechanisms:
+<code>tests/lib/test_scan_helper.sh</code> (static check that every copy
+is line-buffered and rooted; 12 repeated listings of 1,200 long-named
+files; six checks giving identical results under a root named
+<code>vendor</code>; eight of its assertions fail on the old helper on
+Linux), and <code>tests/run-tests-linux.sh</code>, which runs the suite
+in a Debian container so a Linux-only difference shows up before CI. The
+roughly seventy legacy checks that exclude vendored code with
+<code>-not -path "*/vendor/*"</code> have the same blind spot for a scan
+root whose own path contains that segment; that is recorded as
+OPEN_ITEMS row 35 and was not changed here.</p>
+<h3
+id="workflows-no-longer-install-by-piping-a-download-into-a-shell">Workflows
+no longer install by piping a download into a shell</h3>
+<p><code>security-selfaudit.yml</code> and
+<code>workflow-lint.yml</code> installed actionlint with
+<code>bash &lt;(curl …/download-actionlint.bash)</code> from a tag, with
+no checksum. Both now download the release tarball and verify a pinned
+sha256 (identical to the value in the release’s own checksums file); the
+quality-gate invariant <code>inv.no-download-piped-to-shell</code> fails
+any workflow line that pipes a download into a shell, and is proven
+against known-bad and known-good samples so a regex that cannot match
+cannot pass. <code>action.yml</code> has the same pattern with a
+<code>latest</code> URL and is out of that invariant’s scope; recorded
+as OPEN_ITEMS row 33.</p>
 </body>
 </html>

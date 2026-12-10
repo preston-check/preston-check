@@ -257,9 +257,15 @@ flag a condition that the incident, as reported, depended on. All of the
 checks in this family report <code>file:line</code> locations only and
 never quote scanned text, so a finding cannot leak a credential that
 happens to sit on the matched line.</p>
-<p>The checks carry the tag <code>incident-2026</code>, so the whole
-family runs with <code>preston-check --tag incident-2026</code>, and the
-Binance-specific subset with <code>--tag binance-2026</code>.</p>
+<p>The thirty-three checks in this family carry the tag
+<code>incident-2026</code>, so they run together with
+<code>preston-check --tag incident-2026</code>. The nine tied to the
+Binance signing chain also carry <code>binance-2026</code>, and the
+thirteen custody signing-chain checks carry
+<code>custody-signing</code>. By family: custody signing chain P-379 to
+P-390 and P-395 (thirteen), bridges and lending forks P-391 to P-394
+(four), CI and supply chain P-560 to P-566 (seven), fintech, cloud and
+API P-580 to P-588 (nine).</p>
 <h2 id="the-binance-breach-29-october-2026">The Binance breach, 29
 October 2026</h2>
 <h3 id="what-is-established">What is established</h3>
@@ -276,24 +282,23 @@ report as relayed by The Register and the Wikipedia article that cites
 it, and from TRM Labs for the on-chain mechanism.</p>
 <p>Binance’s report describes a multi-stage intrusion, not a single
 vulnerability. In June, a wallet DevOps engineer, called Engineer A in
-the report, installed a tampered copy of Homebrew while looking for an
-AI coding tool; Binance’s security team detected it and removed it
-quickly, but by then the attacker had learned who A worked with. In
-September, a second engineer, Engineer B, was approached on a
-job-hunting platform by someone posing as a recruiter and then as the
-chief executive of a fictitious company, and was asked to download a
-code repository onto a company-issued computer as a technical
-assessment. According to Binance’s report the code replaced a legitimate
-development tool component, the <code>pyenv</code> executable under
-Homebrew, with a malicious copy that contacted an attacker server and
-removed its traces, and the endpoint security product did not detect it.
-On 20 October the attacker used B’s machine and an internal AI tool to
-reach the computers of Engineer A and of another wallet software
-developer, collecting credentials and a container deployment token. On
-29 October the attacker used a third engineer’s computer, Engineer C’s,
-together with the credentials taken from A, to deploy a container.
-Binance’s own summary is that it “was not a single isolated breach or a
-simple phishing incident.”</p>
+the report, installed a malicious copy of Homebrew; Binance’s security
+team detected it and removed it quickly, but by then the attacker had
+learned who A worked with. In September, a second engineer, Engineer B,
+was approached on a job-hunting platform by someone posing as a
+recruiter and then as the chief executive of a fictitious company, and
+was asked to download a code repository onto a company-issued computer
+as a technical assessment. According to Binance’s report the code
+replaced a legitimate development tool component, the <code>pyenv</code>
+executable under Homebrew, with a malicious copy that contacted an
+attacker server and removed its traces, and the endpoint security
+product did not detect it. On 20 October the attacker used B’s machine
+and an internal AI tool to reach the computers of Engineer A and of
+another wallet software developer, collecting credentials and a
+container deployment token. On 29 October the attacker used a third
+engineer’s computer, Engineer C’s, together with the credentials taken
+from A, to deploy a container. Binance’s own summary is that it “was not
+a single isolated breach or a simple phishing incident.”</p>
 <p>On chain, TRM Labs describes a deliberate rehearsal. The operator
 funded a wallet with three small Tornado Cash withdrawals on 28 October,
 tested attack code on two wallets early on the 29th and rehearsed the

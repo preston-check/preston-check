@@ -8,14 +8,14 @@ geometry: margin=0.75in
 
 # Preston-Check
 
-**322 hand-curated security checks across 33 reputable frameworks, plus 1,031
+**355 hand-curated security checks across 33 reputable frameworks, plus 1,032
 more promoted from a verified threat-intel pipeline. Open source. Your code
 never leaves your machine.**
 
 Pre-deployment security tools have a quality problem: scanners that try
 to cover every domain end up covering none of them well. Preston-Check
-is fintech-narrow on purpose — the hand-curated catalog is 322 checks
-(302 main and 20 deep smart-contract) built from real production audits, not
+is fintech-narrow on purpose — the hand-curated catalog is 355 checks
+(335 main and 20 deep smart-contract) built from real production audits, not
 50,000 generic patterns crawled from public repos. Lower noise. Higher signal. Faster scans. Cleaner reports your
 auditor will actually read.
 
@@ -41,7 +41,7 @@ is the post-mortem turned into automated regression tests.
 
 ## What makes it different
 
-**Curated, not crawled.** 322 hand-curated checks where each has a name,
+**Curated, not crawled.** 355 hand-curated checks where each has a name,
 a story, and a citation. Not 50,000 patterns scraped from public
 repos.
 
@@ -79,6 +79,27 @@ Mapped to NIST FIPS 203, 204 and 205, SP 800-208, NSA CNSA 2.0 and PCI DSS
 4.0 requirement 12.3.3. Run only these checks with `preston-check --pqc`, or
 set `pqc-only: 'true'` on the GitHub Action.
 
+## Built from the 2026 incidents
+
+When Binance lost about 6.3 billion dollars on 29 October, the intrusion was not
+one bug: a trojanized developer tool, a fake job assignment, an internal AI tool
+that reached other engineers' machines, a deployment token, and a signing
+service that signed what it was asked to. Thirty-three checks look for the
+repository-visible preconditions of that chain and of the other 2026 incidents,
+and each one cites the incident that motivated it, labelled as reported.
+
+| Area | What it finds |
+|---|---|
+| Custody signing chain (Binance, 13 checks) | EIP-7702 delegations from treasury accounts with no policy or revocation path; raw-sign surfaces and signing decisions that trust caller-supplied fields; pre-signed and durable-nonce transactions; deploy paths and AI agents that hold signing credentials; MPC retried after an abort; quorum keys kept together |
+| Bridges and lending forks (4 checks) | A single verifier or DVN; mint amounts the signer does not constrain; fields concatenated before signing with no framing; exchange rates derived from balances, empty markets, spot-price valuation |
+| CI and supply chain (7 checks) | Privileged workflows that run pull-request code; mutable action references and secret exposure; publish pipelines and registry tokens; install-time scripts; agent and IDE configuration; unverified installers; AI agents in CI reading untrusted text |
+| Fintech, cloud and API (9 checks) | Cross-account cloud trust; keys beside ciphertext; webhook verification that fails open; third-party scripts on payment pages; non-production bridged to production; static payment credentials; OAuth token hygiene; phishing-resistant MFA; payment data in logs |
+
+A source scan finds preconditions. It does not see a compromised laptop, an
+employee persuaded to run a coding test, or a provider-side policy, and the
+incident guide says so for each incident. Run these with `preston-check --tag
+incident-2026`, or only the Binance chain with `--tag binance-2026`.
+
 ## How it works
 
 ```bash
@@ -98,7 +119,7 @@ critical finding.
 | | Free | Pro | Enterprise |
 |---|---|---|---|
 | Price | $0, no signup | $999/repo/yr or $4,999/yr unlimited | $29,999+/yr |
-| Catalog | Every check (1,353) | Every check (1,353) | Every check + custom |
+| Catalog | Every check (1,387) | Every check (1,387) | Every check + custom |
 | AI augmentation | Bring your own API key | Bring your own API key | Bring your own API key |
 | Markdown + local PDF reports | ✅ | ✅ | ✅ |
 | Branded PDF reports | — | ✅ | ✅ |

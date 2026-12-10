@@ -4,7 +4,43 @@ All notable changes to Preston-Check are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] — 2026-12-09 — Post-quantum readiness, and a pipeline review
+## [Unreleased] — 2026-12-10 — Incident-driven checks, post-quantum readiness, and a pipeline review
+
+### Added — Thirty-three incident-driven checks (tag `incident-2026`)
+
+Written from the 2026 breaches, each citing the incident in its `origin` metadata, labelled as reported
+and not independently reproduced. Custody signing chain, P-379..P-390 and P-395 (thirteen; nine also tagged
+`binance-2026`): EIP-7702 delegation policy and revocation readiness, raw-sign surfaces, signing decisions
+that trust caller-asserted fields, blast radius, deploy paths and AI agents that reach signing
+environments, pre-signed and durable-nonce transactions, weak entropy, MPC retried after an abort,
+co-located quorum keys, developer-endpoint isolation. Bridges and lending forks, P-391..P-394: verifier
+quorum, mint-amount trust, ambiguous message construction, lending-fork valuation. CI and supply chain,
+P-560..P-566: poisoned pipeline execution, mutable action references and secret exposure, publish
+pipelines, install-time code execution, agent and IDE configuration, unverified installers, AI agents in
+CI. Fintech, cloud and API, P-580..P-588: cross-account trust, keys beside ciphertext, webhook
+verification that fails open, payment-page scripts and CSP, non-production bridged to production, static
+payment credentials, OAuth token hygiene, phishing-resistant MFA, payment data in logs. Run with
+`preston-check --tag incident-2026`. Findings are `file:line` only; vocabulary-based checks report WARN.
+Incident narrative, incident-to-check matrix and what no source scan can see: `docs/incident-coverage.md`.
+The catalog is now 1,387 checks (335 main, 20 deep, 1,032 promoted).
+
+### Fixed — Shared file-listing helper: spliced output on Linux, pruned scan root
+
+The helper embedded in every incident-family check ran `xargs -P` greps into one pipe; on Linux a write
+over PIPE_BUF is not atomic, so batches of long paths were spliced together, silently losing files
+(reproduced in a Debian container: 144 corrupt names in 6 of 25 runs; none with `--line-buffered`).
+`find` with a prune list also pruned a scan root named `vendor`, `build` or `dist`. Fixed in all 51 copies;
+`tests/lib/test_scan_helper.sh` guards both, and `tests/run-tests-linux.sh` runs the suite in a Debian
+container so Linux-only behaviour shows up before CI.
+
+### Fixed — Silent ingest failures; unverified installers in our own workflows
+
+`abuse_ch` was dead for 50 days behind "1/1 sources succeeded" (ThreatFox export URL returns 410): HTTP
+failures are now counted, a source whose every request failed is a failed source, the state file records
+`consecutive_failures` and a scrubbed `last_error`, and the watchdog escalates a dead source. The
+`abuse_ch` source uses the keyed API and records `skipped` with a reason until `ABUSECH_AUTH_KEY` exists.
+Both actionlint installs now download a release asset and verify a pinned sha256; the gate invariant
+`inv.no-download-piped-to-shell` fails any workflow that pipes a download into a shell.
 
 ### Added — Post-quantum readiness family (P-361..P-378) and `--pqc`
 

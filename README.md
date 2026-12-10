@@ -4,7 +4,7 @@
 [![Release](https://github.com/preston-check/preston-check/actions/workflows/release.yml/badge.svg)](https://github.com/preston-check/preston-check/releases/latest)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-Apache 2.0 open-source, community-grown, fintech-focused. **1,353 automated security checks** spanning **33 reputable frameworks** run locally against your source code (302 main catalog + 20 deep smart-contract audit + 1,031 promoted from the threat-intel pipeline), including 19 post-quantum readiness checks. Your code never leaves your machine unless you opt in. AI-augmented finding analysis and patch suggestions are available via `--ai-augment` / `--ai-fix`.
+Apache 2.0 open-source, community-grown, fintech-focused. **1,387 automated security checks** spanning **33 reputable frameworks** run locally against your source code (335 main catalog + 20 deep smart-contract audit + 1,032 promoted from the threat-intel pipeline), including 19 post-quantum readiness checks and 33 built from the 2026 incidents. Your code never leaves your machine unless you opt in. AI-augmented finding analysis and patch suggestions are available via `--ai-augment` / `--ai-fix`.
 
 Named after Preston X, a real hacker who created multiple fake accounts, bypassed 2FA, ran 21,201 automated session polling calls, and probed for race conditions and information leakage on a production fintech platform. This tool codifies the lessons learned from that attack — and from the broader fintech security catalog — into automated checks you can run before every deployment.
 
@@ -170,6 +170,18 @@ preston-check --pqc --ci               # fail the build on any post-quantum FAIL
 ```
 
 In GitHub Actions, set `pqc-only: 'true'`. Coverage, design decisions and remediation order are in [`docs/pqc-coverage.md`](docs/pqc-coverage.md).
+
+## Incident-driven checks (2026)
+
+Thirty-three checks were written from the 2026 breaches, each carrying the incident that motivated it in its `origin` metadata, labelled as reported and not independently reproduced. They cover the custody signing chain behind the Binance theft of 29 October (EIP-7702 delegation sweeps, raw-sign surfaces, pre-signed and durable-nonce transactions, deploy paths and AI agents that reach signing environments), bridge verifier quorums, mint-amount trust and lending-fork valuation, poisoned CI pipelines and install-time code execution, and fintech and cloud failures (cross-account trust, webhook verification that fails open, payment-page scripts, non-production bridged to production, static payment credentials, OAuth token hygiene, phishing-resistant MFA, payment data in logs).
+
+```bash
+preston-check --tag incident-2026     # all thirty-three
+preston-check --tag binance-2026      # the nine tied to the Binance signing chain
+preston-check --tag custody-signing   # the thirteen custody signing-chain checks
+```
+
+A source scan sees the repository-visible preconditions of an incident, not an attack in progress and not a compromised laptop. [`docs/incident-coverage.md`](docs/incident-coverage.md) maps each incident to its checks, separates what the victim stated from what researchers and claimants said, and lists what no source scan can tell you.
 
 ## Existing check catalog
 
