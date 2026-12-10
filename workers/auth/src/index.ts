@@ -18,13 +18,13 @@
  *  POST /logout                                  → 200 { ok }
  *    Deletes the session row and clears the cookie.
  *
- * Email delivery (in priority order):
- *  1. AWS SES via SigV4 — when SES_AWS_ACCESS_KEY_ID is set. Anonymous-
- *     friendly: domain identity preston-check.com is verified separately
- *     from any operator-personal identities, IAM user is scoped to
- *     ses:SendEmail on that one identity only.
- *  2. Resend — when RESEND_API_KEY is set. Used as fallback during the
- *     transition; safe to remove once SES is fully validated.
+ * Email delivery: every configured provider is tried in order until one
+ * delivers; a provider that fails or throws falls through to the next.
+ *  1. Resend — when RESEND_API_KEY is set. Primary since the AWS account
+ *     behind SES went inactive (December 2026).
+ *  2. AWS SES via SigV4 — when SES_AWS_ACCESS_KEY_ID is set. Kept for a
+ *     future AWS account; with dead credentials it fails and is skipped
+ *     past instead of blocking Resend.
  *  3. Manual log — when neither is set, codes are written to console for
  *     operator-side delivery (visible via `wrangler tail`). Keeps dev
  *     unblocked when no email service is configured.
@@ -48,6 +48,9 @@ interface Env {
   // the real SES host, so the signature under test is byte-identical to the
   // one production sends; only the destination changes. See sendCodeEmailViaSES.
   SES_API_BASE?: string;
+
+  // Test-only override for the Resend endpoint, unset in production.
+  RESEND_API_BASE?: string;
 }
 
 function corsHeaders(origin: string): HeadersInit {
@@ -226,11 +229,12 @@ async function sendCodeEmailViaSES(env: Env, email: string, code: string): Promi
 }
 
 async function sendCodeEmailViaResend(env: Env, email: string, code: string): Promise<{ delivered: boolean; via: string }> {
-  const r = await fetch('https://api.resend.com/emails', {
+  const r = await fetch(`${env.RESEND_API_BASE || 'https://api.resend.com'}/emails`, {
     method: 'POST',
     headers: {
       'Authorization': `Bearer ${env.RESEND_API_KEY}`,
       'Content-Type': 'application/json',
+      'User-Agent': 'preston-check-auth/1.0',
     },
     body: JSON.stringify({
       from: `${env.FROM_NAME} <${env.FROM_EMAIL}>`,
@@ -249,15 +253,35 @@ async function sendCodeEmailViaResend(env: Env, email: string, code: string): Pr
 }
 
 async function sendCodeEmail(env: Env, email: string, code: string): Promise<{ delivered: boolean; via: string }> {
-  // Priority: SES (preferred — anonymous-friendly, scoped IAM) → Resend → manual log
-  if (env.SES_AWS_ACCESS_KEY_ID && env.SES_AWS_SECRET_ACCESS_KEY) {
-    return sendCodeEmailViaSES(env, email, code);
-  }
+  // Every configured provider is tried in order until one delivers: Resend, then SES.
+  // The AWS account behind SES went inactive in December 2026 while its credentials
+  // were still configured, and the old "SES if set, else Resend" rule meant a dead SES
+  // blocked a working Resend forever. A provider that throws (network error) counts as
+  // a failure, not a 500. When none is configured the code is only logged.
+  const providers: Array<{ name: string; send: () => Promise<{ delivered: boolean; via: string }> }> = [];
   if (env.RESEND_API_KEY) {
-    return sendCodeEmailViaResend(env, email, code);
+    providers.push({ name: 'resend', send: () => sendCodeEmailViaResend(env, email, code) });
   }
-  console.log(`[manual-delivery] code=${code} email=${email}`);
-  return { delivered: false, via: 'manual' };
+  if (env.SES_AWS_ACCESS_KEY_ID && env.SES_AWS_SECRET_ACCESS_KEY) {
+    providers.push({ name: 'ses', send: () => sendCodeEmailViaSES(env, email, code) });
+  }
+  if (providers.length === 0) {
+    console.log(`[manual-delivery] code=${code} email=${email}`);
+    return { delivered: false, via: 'manual' };
+  }
+
+  let last: { delivered: boolean; via: string } = { delivered: false, via: 'manual' };
+  for (const provider of providers) {
+    try {
+      const result = await provider.send();
+      if (result.delivered) return result;
+      last = result;
+    } catch (err) {
+      console.log(`[${provider.name}-error] ${String(err)}`);
+      last = { delivered: false, via: `${provider.name}-error` };
+    }
+  }
+  return last;
 }
 
 // ---------------- Endpoints ----------------

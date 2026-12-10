@@ -24,6 +24,7 @@ import { Worker } from './lib/worker.mjs';
 import { startStripeMock, WEBHOOK_SECRET } from './lib/stripe.mjs';
 import { makeLicenceKeypair } from './lib/licence.mjs';
 import { startSesMock, SES_KEY_ID, SES_SECRET, SES_REGION } from './lib/ses.mjs';
+import { startResendMock, RESEND_KEY } from './lib/resend.mjs';
 import { checkDrift } from './drift-check.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -37,6 +38,10 @@ const wants = (name) => !only || only.split(',').includes(name);
 const STRIPE_MOCK_PORT = 8899;
 const SES_MOCK_PORT = 8898;
 const SES_DOWN_MOCK_PORT = 8897;
+const SES_ALLDOWN_MOCK_PORT = 8894;
+const SES_DEAD_PRIMARY_MOCK_PORT = 8893;
+const RESEND_DOWN_MOCK_PORT = 8895;
+const RESEND_OK_MOCK_PORT = 8896;
 
 /** Every id the inventory says must be covered. */
 function expectedIds() {
@@ -59,6 +64,7 @@ async function main() {
   let stripeMock = null;
   let sesMock = null;
   let sesDownMock = null;
+  const extraMocks = [];
 
   // The `finally` below never runs when the process dies on an uncaught error
   // or an unhandled rejection, which leaves wrangler/workerd listening. Stop
@@ -130,8 +136,41 @@ async function main() {
         SES_AWS_REGION: SES_REGION,
       });
       started.push(w);
-      const { run } = await import('./suites/email.mjs');
+      const { run, runResend } = await import('./suites/email.mjs');
       await run(results, w, sesMock);
+
+      // Resend as primary and the fallback order, on dedicated Workers so the SES
+      // suite above keeps testing SES in isolation.
+      const resendOk = await startResendMock(RESEND_OK_MOCK_PORT);
+      const resendDown = await startResendMock(RESEND_DOWN_MOCK_PORT, { status: 401 });
+      const sesAllDown = await startSesMock(SES_ALLDOWN_MOCK_PORT, { status: 403 });
+      const sesDeadWithResend = await startSesMock(SES_DEAD_PRIMARY_MOCK_PORT, { status: 403 });
+      extraMocks.push(resendOk, resendDown, sesAllDown, sesDeadWithResend);
+      const sesCreds = { SES_AWS_ACCESS_KEY_ID: SES_KEY_ID, SES_AWS_SECRET_ACCESS_KEY: SES_SECRET, SES_AWS_REGION: SES_REGION };
+
+      const mk = async (name, portOffset, vars) => {
+        const sp = { ...SURFACE.workers.auth, port: SURFACE.workers.auth.port + portOffset };
+        const wk = new Worker(ROOT, sp, name);
+        wk.seed();
+        await wk.start({ SESSION_SECRET: 'qg-session-secret', ...vars });
+        started.push(wk);
+        return wk;
+      };
+      // SES is configured AND dead here, which is production's state in December 2026:
+      // the primary scenario must deliver through Resend regardless.
+      const wOk = await mk('auth-resend', 10, {
+        RESEND_API_KEY: RESEND_KEY, RESEND_API_BASE: resendOk.base,
+        SES_API_BASE: sesDeadWithResend.base, ...sesCreds,
+      });
+      const wFallback = await mk('auth-resend-fallback', 20, {
+        RESEND_API_KEY: RESEND_KEY, RESEND_API_BASE: resendDown.base,
+        SES_API_BASE: sesMock.base, ...sesCreds,
+      });
+      const wAllDown = await mk('auth-all-down', 30, {
+        RESEND_API_KEY: RESEND_KEY, RESEND_API_BASE: resendDown.base,
+        SES_API_BASE: sesAllDown.base, ...sesCreds,
+      });
+      await runResend(results, wOk, resendOk, sesDeadWithResend, wFallback, resendDown, sesMock, wAllDown);
     }
 
     if (wants('telemetry')) {
@@ -236,6 +275,7 @@ async function main() {
     if (stripeMock) await stripeMock.close();
     if (sesMock) await sesMock.close();
     if (sesDownMock) await sesDownMock.close();
+    for (const m of extraMocks) await m.close();
   }
 
   // ---------- Coverage reconciliation ----------

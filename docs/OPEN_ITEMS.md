@@ -39,8 +39,12 @@ the exact condition that would unblock them.
 | 26 | 2026-12-10 | Question: "Did you implement post-quantum checks?" | ANSWERED 2026-12-10 — yes: P-361..P-378 (18 new, beside P-360), `--pqc`, shipped in v1.8.564 (rows 15 and 19). |
 | 27 | 2026-12-10 | "There have been a flood of new hacks, can you do a full review and make sure all are included." — research the recent exploits and incidents (DeFi and smart-contract, custody/exchange and wallet compromises, software supply chain, AI/LLM agents, fintech/API and payments), map each to the catalog, add checks for every gap, and reconcile docs, selling sheet and site. | IN PROGRESS |
 
-| 28 | 2026-12-10 | "The AWS account is no longer active." (Diego, mid-task) — supersedes the key-rotation plan in row 22. Blast radius measured the same hour: outbound SES (customer sign-in codes, watchdog and promotion alert mail, self-audit mail, contract checks), **inbound SES** (the MX record for preston-check.com is `inbound-smtp.us-east-1.amazonaws.com`, so mail to support@, sales@, legal@ and press@ is not being received, and the sign-in failure message and refund page tell customers to write to support@), the `mailing_list` ingest source (reads an S3 dropbox with `NEWSLETTER_AWS_*`), and SPF (`include:amazonses.com`). NOT affected: DNS (Cloudflare) and D1 backups (R2). | IN PROGRESS — migrate off AWS: outbound provider (the auth Worker already has a Resend code path), inbound via Cloudflare Email Routing, and a replacement or an honest retirement of the S3-backed ingest source. Provider choice and account creation are Diego's; see Blocked. |
+| 28 | 2026-12-10 | "The AWS account is no longer active." (Diego, mid-task) — supersedes the key-rotation plan in row 22. Blast radius measured the same hour: outbound SES (customer sign-in codes, watchdog and promotion alert mail, self-audit mail, contract checks), **inbound SES** (the MX record for preston-check.com is `inbound-smtp.us-east-1.amazonaws.com`, so mail to support@, sales@, legal@ and press@ is not being received, and the sign-in failure message and refund page tell customers to write to support@), the `mailing_list` ingest source (reads an S3 dropbox with `NEWSLETTER_AWS_*`), and SPF (`include:amazonses.com`). NOT affected: DNS (Cloudflare) and D1 backups (R2). | IN PROGRESS — provider code, tests and workflows are in PR `fix/mail-provider-resend` (Worker and Python mailer try Resend then SES; gate scenarios cover resend-ok with a dead SES beside it, resend-down falling through to SES, and all-down reported as not sent; the watchdog probe now uses `delivered@resend.dev`). Sign-in recovers when Diego completes the two steps in Blocked; inbound mail recovers with Cloudflare Email Routing. The newsletter ingest source is row 31.
 | 29 | 2026-12-10 | "Pay special attention to the Binance hack." (Diego, mid-task) — the 2026-10-29 Binance exploit (about $6.3B, attributed to TraderTraitor; EIP-7702 delegation used to sweep MPC-controlled hot wallets; engineer socially engineered via a fake recruitment task, then an internal AI tool) is the priority case study inside row 27: read primary sources, map every step of the chain to the catalog, add dedicated checks for each gap. | IN PROGRESS |
+
+| 30 | 2026-12-10 | "JUST IN: Nestlé confirms it has been hacked, with hackers demanding $80,000,000 ransom in crypto." (Diego, mid-task) — verify from sources (the claim arrived as a headline), establish the attack vector and what is known, add it to the incident corpus of row 27, and map it to the catalog like every other incident. | IN PROGRESS |
+
+| 31 | 2026-12-10 | (found in #14) Silent ingest failures. `abuse_ch` last success 2026-10-21 (50 days stale). `newsletter` catches its S3 error, prints to stderr and returns nothing, and the run is green; with the AWS account gone it has been empty since. Most sources record zero stats, so a source that returns nothing is indistinguishable from one that is broken. | OPEN — make failures loud: honest `last_successful_fetch`, per-source freshness probe in the watchdog, rebuild or retire `newsletter` (R2 is S3-compatible). |
 
 ## Item 10 — the three defects behind Releases #486–#490
 
@@ -123,36 +127,32 @@ against a fixture tap for all-present, one-missing and none-present.
 |---|------|---------------|
 | 2 | ~~Promotion stalled 2026-09-06 → 2026-09-08~~ | **DONE 2026-09-08.** Fix on master `d6ed898d`: the orchestrate job approves its own branch's pending runs before waiting. Proven live on PR #883's own cycle — `Approve the promotion PR's pending checks: success`, log `approved 4 pending run(s)`. Backlog fully drained: #879–#883 all merged (`a33ce3fa`, `398af421`, `3d42e66c`, `d81556df`, `36f58795`). No open promotion PRs. |
 | 3 | ~~Watchdog alerts from the pre-fix Release failures~~ | **DONE 2026-09-08.** Original cause aged out; the stuck-promotion alert cleared once the backlog drained. The watchdog correctly detected the regression while it existed. |
-| 22 | SES key rotation (IAM user `preston-check-ses`, account 356697059290) | Diego creates a new access key and sets repo secrets `SES_AWS_ACCESS_KEY_ID` and `SES_AWS_SECRET_ACCESS_KEY` (exact commands: section "Unblock steps for Diego" below; procedure also in `docs/operator-runbook.md`). Then I run `gh workflow run auth-deploy.yml`, probe `/request-code` with `success@simulator.amazonses.com` expecting `sent:true`, and dispatch the watchdog expecting `alert e-mail: sent`. Also worth a CloudTrail look at what disabled the key between 2026-11-30 08:38Z and 2026-12-01 02:30Z. |
+| 28 | Resend account and Cloudflare Email Routing (replaces the dead AWS account; supersedes the SES key rotation of row 22) | Diego completes the two steps in "Unblock steps for Diego" below: Email Routing enabled with a catch-all to his mailbox, and a Resend API key set as repo secret `RESEND_API_KEY`. Then I run `gh workflow run auth-deploy.yml`, probe sign-in with `delivered@resend.dev` expecting `sent:true`, send a test mail to `security@preston-check.com`, and dispatch the watchdog expecting `alert e-mail: sent`. RE-RAISE until done. |
 | 23 | Cloudflare zone access for CI, and the stale `get` CNAME (→ `preston-check.github.io`); `www` CNAME should target `preston-check.github.io` rather than the apex | Two Diego steps. (1) The `CLOUDFLARE_API_TOKEN` secret has no access to the `preston-check.com` zone: the first `get-deploy.yml` run (48448390324) failed with `No access to the specified resource` on `/zones/6353ab7a…/workers/routes`. Add Zone permissions for preston-check.com: Workers Routes: Edit, DNS: Edit, Zone: Read. (2) Delete the `get` CNAME record. Then I re-run `get-deploy.yml`; it binds the custom domain and verifies `https://get.preston-check.com/install.sh` serves a script over valid TLS. Dashboard-only alternative needing no token change: attach `get.preston-check.com` to the `preston-check-get` Worker under Workers & Pages, Settings, Domains & Routes (it offers to replace the existing record), after which I remove `routes` from `workers/get/wrangler.toml` so CI stops managing it. |
 
 ## Unblock steps for Diego (exact commands)
 
-SUPERSEDED by row 28 (AWS account inactive): the commands below can no longer work. Kept for the record.
+The AWS account is inactive (row 28), so customer sign-in, alert mail and all inbound mail
+(`support@`, `sales@`, `security@`, `hello@`, `privacy@`, `legal@`, `press@`) depend on two
+replacements only you can create. The code side is done and waiting.
 
-Sign-in (row 22). Run these in your own terminal so the secret never enters a chat or a log. The key
-in GitHub dates from 2026-05-05 and `InvalidClientTokenId` means AWS no longer recognises it (deleted
-or deactivated); nothing changed on the GitHub side.
+1. Inbound mail, free. Cloudflare dashboard, preston-check.com, Email, Email Routing: enable it, add
+   your own mailbox as a destination and click the verification link, then set the **catch-all** rule
+   to forward to it. Accept the offer to replace the old AWS MX record and the SPF record.
+2. Outbound mail. Create a Resend account, then Domains, Add `preston-check.com`, use "auto configure"
+   for Cloudflare (or paste the DNS records it shows) and wait for Verified. Then API Keys, create a key
+   with sending access, copy it, and run:
 
 ```bash
-# 0. Does the IAM user still exist, and how many keys does it have (limit 2)?
-AWS_PROFILE=dev aws iam list-access-keys --user-name preston-check-ses
-
-# 1. Create a new key and put it straight into the repo secrets. Nothing is printed.
-AWS_PROFILE=dev aws iam create-access-key --user-name preston-check-ses --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text | { read -r AKID SECRET; printf '%s' "$AKID" | gh secret set SES_AWS_ACCESS_KEY_ID -R preston-check/preston-check; printf '%s' "$SECRET" | gh secret set SES_AWS_SECRET_ACCESS_KEY -R preston-check/preston-check; }
-
-# 2. Push the new key into the auth Worker.
+pbpaste | tr -d '\n' | gh secret set RESEND_API_KEY -R preston-check/preston-check
 gh workflow run auth-deploy.yml -R preston-check/preston-check --ref master
-
-# 3. Probe. The simulator address sends nothing to a real person. Expect "sent":true.
-curl -sS -X POST https://preston-check-auth.preston-check-edge.workers.dev/request-code -H 'Content-Type: application/json' -d '{"email":"success@simulator.amazonses.com"}'
 ```
 
-If step 0 says `NoSuchEntity`, the user was deleted: recreate it with the inline policy
-`PrestonCheckSESSendOnly` (`ses:SendEmail` and `ses:SendRawEmail` on
-`arn:aws:ses:us-east-1:356697059290:identity/preston-check.com`) before step 1. If step 1 says
-`LimitExceeded`, delete the dead key first. To learn what disabled the key, search CloudTrail for
-`UpdateAccessKey` and `DeleteAccessKey` on this user between 2026-11-30 08:38Z and 2026-12-01 02:30Z.
+3. Check it. Resend's test recipient runs the full send path and reaches nobody. Expect `"sent":true,"via":"resend"`:
+
+```bash
+curl -sS -X POST https://preston-check-auth.preston-check-edge.workers.dev/request-code -H 'Content-Type: application/json' -d '{"email":"delivered@resend.dev"}'
+```
 
 Install host (row 23). In the Cloudflare dashboard, zone preston-check.com:
 

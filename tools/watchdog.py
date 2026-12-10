@@ -29,7 +29,7 @@ Duties, in order:
      (label watchdog-alert), which notifies through GitHub rather than SES.
 
 Stdlib only. Credentials: GITHUB_TOKEN (API), PRESTON_NOTIFY_EMAIL +
-SES_AWS_* (alerts, optional — skipped silently when unset, same contract
+RESEND_API_KEY and/or SES_AWS_* (alerts, optional — skipped silently when unset, same contract
 as tools/notify_promotion.py).
 
 Usage:
@@ -278,8 +278,9 @@ def _expect_signin_sent(status: int, body: bytes) -> str | None:
 # What a customer or a CI job touches. Run outcomes cannot see these: the
 # install host served the wrong certificate for months and sign-in sent no
 # mail for eight days while every workflow stayed green. The sign-in probe
-# addresses SES's mailbox simulator, which exercises the real send path without
-# delivering anything; it writes a short-lived code, so --dry-run skips it.
+# addresses Resend's test recipient (delivered@resend.dev), which exercises the
+# real send path without reaching a person; it writes a short-lived code, so
+# --dry-run skips it.
 SIGNIN_URL = "https://preston-check-auth.preston-check-edge.workers.dev/request-code"
 ENDPOINTS = [
     # (label, url, request kwargs, validator, mutating)
@@ -289,7 +290,7 @@ ENDPOINTS = [
     ("admin portal", "https://admin.preston-check.com/", {}, _expect_reachable, False),
     ("sign-in e-mail", SIGNIN_URL, {
         "method": "POST",
-        "body": b'{"email":"success@simulator.amazonses.com"}',
+        "body": b'{"email":"delivered@resend.dev"}',
         "headers": {"Content-Type": "application/json", "Origin": "https://app.preston-check.com"},
     }, _expect_signin_sent, True),
 ]
