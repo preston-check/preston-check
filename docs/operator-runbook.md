@@ -57,18 +57,19 @@ hardware-bound machine.
 
 ## DNS records
 
-In Route 53 hosted zone `preston-check.com.` (zone ID `Z05163633TTJD7W45GALS`).
-The domain itself is registered at Route 53, separate from the hosted zone.
+DNS for `preston-check.com` is served by **Cloudflare** (the NS records are `*.ns.cloudflare.com`); the Route 53 hosted zone this section used to describe is no longer authoritative.
+
+**Status 2026-12-10: the AWS account (356697059290) is inactive.** The MX, SPF and DKIM rows below that point at SES describe the old setup and no longer work: inbound mail is not being received until the MX records are moved (see "E-mail since December 2026" below).
 
 | Record | Type | Value | TTL | Purpose |
 |---|---|---|---|---|
 | `preston-check.com.` | A (×4) | `185.199.108–111.153` | default | GitHub Pages apex |
 | `admin.preston-check.com.` | CNAME | `preston-check-admin.pages.dev` | 300 | Admin portal |
 | `app.preston-check.com.` | CNAME | `preston-check-customer.pages.dev` | 300 | Customer portal |
-| `preston-check.com.` | MX | `10 inbound-smtp.us-east-1.amazonaws.com.` | 300 | Inbound mail to SES |
-| `preston-check.com.` | TXT | `v=spf1 include:amazonses.com -all` | 300 | SPF (SES outbound + inbound) |
+| `preston-check.com.` | MX | `10 inbound-smtp.us-east-1.amazonaws.com.` | 300 | **Dead since the AWS account went inactive.** Replace with Cloudflare Email Routing |
+| `preston-check.com.` | TXT | `v=spf1 include:amazonses.com -all` | 300 | SPF for SES. Replace with the record Cloudflare Email Routing gives (only one SPF record is allowed per name) |
 | `_dmarc.preston-check.com.` | TXT | `v=DMARC1; p=none; rua=mailto:postmaster@preston-check.com` | 300 | DMARC reporting |
-| `*._domainkey.preston-check.com.` | CNAME (×3) | (DKIM tokens issued by SES) | 300 | DKIM signing for outbound |
+| `*._domainkey.preston-check.com.` | CNAME (×3) | (DKIM tokens issued by SES) | 300 | SES DKIM. Dead. Resend adds its own `resend._domainkey` record when the domain is verified |
 
 ## GitHub repository
 
@@ -91,7 +92,8 @@ Set under repo Settings → Secrets and variables → Actions. Never logged, nev
 |---|---|---|
 | `CLOUDFLARE_API_TOKEN` | all CF deploy workflows | Scoped to Cloudflare Pages + Workers + KV + D1 + R2; rotate via dashboard → My Profile → API Tokens → Roll |
 | `CLOUDFLARE_ACCOUNT_ID` | all CF deploy workflows | Not a credential — Cloudflare account identifier |
-| `SES_AWS_ACCESS_KEY_ID` | auth-deploy.yml | Pushed into auth Worker as runtime secret; IAM user `preston-check-ses` scoped to `ses:SendEmail` on `preston-check.com` only |
+| `RESEND_API_KEY` | auth-deploy.yml, pipeline-watchdog, threat-intel-orchestrate, security-selfaudit, notify-self-test, contract-checks | Primary e-mail provider. Pushed into the auth Worker as a runtime secret and used by `tools/notify_promotion.py` for alerts. Create in the Resend dashboard (sending access); set with `pbpaste \| tr -d '\n' \| gh secret set RESEND_API_KEY -R preston-check/preston-check` |
+| `SES_AWS_ACCESS_KEY_ID` | auth-deploy.yml | **Legacy.** The AWS account is inactive, so this key is dead. Harmless: a failing provider falls through to the next. Delete once nothing references it |
 | `SES_AWS_SECRET_ACCESS_KEY` | auth-deploy.yml | Companion to above |
 | `HOMEBREW_TAP_TOKEN` | release.yml (homebrew job) | Optional — if absent, formula is bumped manually. PAT with write access to `preston-check/homebrew-tap` |
 
@@ -102,7 +104,7 @@ These live inside Cloudflare and never appear in the repo or in GH Actions logs.
 | Worker | Secret | Purpose |
 |---|---|---|
 | `preston-check-auth` | `SES_AWS_ACCESS_KEY_ID`, `SES_AWS_SECRET_ACCESS_KEY` | SES SigV4 sending. Synced from GH secrets on each auth deploy. |
-| `preston-check-auth` | `RESEND_API_KEY` (optional) | Fallback when SES is misconfigured. |
+| `preston-check-auth` | `RESEND_API_KEY` | Primary e-mail provider. Providers are tried in order (Resend, then SES) until one delivers. |
 | `preston-check-auth` | `SESSION_SECRET` (optional) | Salt for `ip_hash` column. Defaults to empty if unset. |
 | `preston-check-billing` | `STRIPE_SECRET_KEY` | `sk_live_...` — billing API. |
 | `preston-check-billing` | `STRIPE_WEBHOOK_SECRET` | `whsec_...` — verifies webhook signature. |
@@ -116,7 +118,7 @@ These live inside Cloudflare and never appear in the repo or in GH Actions logs.
 | `pages.yml` | Push to master touching `web/landing/**` | Deploys public landing (incl. legal pages) to GitHub Pages |
 | `admin-pages.yml` | Push touching `web/admin/**` or shared assets | Deploys admin portal to Cloudflare Pages |
 | `customer-pages.yml` | Push touching `web/customer/**` or shared assets | Deploys customer portal to Cloudflare Pages |
-| `auth-deploy.yml` | Push touching `workers/auth/**` | Syncs SES secrets into Worker, then deploys Worker |
+| `auth-deploy.yml` | Push touching `workers/auth/**` | Syncs e-mail provider secrets into the Worker, then deploys it |
 | `billing-deploy.yml` | Push touching `workers/billing/**` | Deploys billing Worker |
 | `telemetry-deploy.yml` | Push touching `workers/telemetry/**` | Deploys telemetry Worker |
 | `d1-backup.yml` | Daily 03:00 UTC + manual dispatch | Exports auth + billing D1 to R2 bucket `preston-check-d1-backups` |
@@ -148,10 +150,11 @@ Expected codes: `200 200 200 200 200 302` (admin → 302 because Access redirect
 End-to-end Worker probe (no payment needed):
 
 ```bash
-# Auth Worker — request a code (will actually email you, so use a throwaway)
+# Auth Worker — request a code. delivered@resend.dev is Resend's test recipient:
+# the full send path runs and nothing reaches a person.
 curl -sS -X POST https://preston-check-auth.preston-check-edge.workers.dev/request-code \
   -H 'Content-Type: application/json' \
-  -d '{"email":"smoke@preston-check.com"}'    # expect: {"sent":true,"via":"ses"}
+  -d '{"email":"delivered@resend.dev"}'    # expect: {"sent":true,"via":"resend"}
 
 # Billing Worker — checkout returns a Stripe URL
 curl -sS -X POST https://preston-check-billing.preston-check-edge.workers.dev/checkout \
@@ -159,28 +162,37 @@ curl -sS -X POST https://preston-check-billing.preston-check-edge.workers.dev/ch
   -d '{"plan":"pro_per_repo","email":"smoke@preston-check.com","org_name":"Smoke"}'
   # expect: {"url":"https://checkout.stripe.com/c/pay/cs_live_...","id":"cs_live_..."}
 
-# Inbound mail probe — sends to support@ and verifies S3 delivery
-AWS_PROFILE=dev AWS_REGION=us-east-1 aws sesv2 send-email \
-  --from-email-address 'Preston-Check <preston@preston-check.com>' \
-  --destination 'ToAddresses=support@preston-check.com' \
-  --content 'Simple={Subject={Data=Probe,Charset=UTF-8},Body={Text={Data=ping,Charset=UTF-8}}}'
-sleep 8
-AWS_PROFILE=dev AWS_REGION=us-east-1 aws s3 ls s3://preston-check-inbound-mail/incoming/ | tail -1
+# Inbound mail probe: send from any outside mailbox to support@preston-check.com and
+# confirm it arrives at the destination configured in Cloudflare Email Routing.
 ```
 
-## AWS resources (account 356697059290, region us-east-1)
+## E-mail since December 2026
 
-The AWS account is managed under the operator's existing dev profile (`AWS_PROFILE=dev`). Resources are scoped to preston-check.com so they can be migrated to a Preston-Check-only account later without unwinding personal email or other domains.
+The AWS account (356697059290) that hosted SES, the inbound S3 dropbox and the IAM user went inactive. Nothing in AWS is usable, and no procedure that starts with `aws ...` applies any more. The replacements:
+
+| Need | Provider | Notes |
+|---|---|---|
+| Outbound (sign-in codes, watchdog and promotion alerts, self-audit mail) | **Resend** | Domain `preston-check.com` verified in Resend (add its DNS records in Cloudflare). Key in repo secret `RESEND_API_KEY`. The auth Worker and `tools/notify_promotion.py` try Resend first and fall back to SES only if SES credentials are configured. |
+| Inbound (`support@`, `sales@`, `security@`, `hello@`, `privacy@`, `legal@`, `press@`) | **Cloudflare Email Routing** | Free. A catch-all rule forwards every address to the operator's mailbox. Enabling it replaces the old MX record. |
+| Threat-intel newsletter dropbox (`NEWSLETTER_AWS_*`) | none yet | The S3 bucket is gone; the `newsletter` ingest source returns nothing until it is rebuilt on Cloudflare (R2 is S3-compatible) or retired. |
+
+Rotating the Resend key: create a new key in the Resend dashboard, `pbpaste | tr -d '\n' | gh secret set RESEND_API_KEY -R preston-check/preston-check`, run `gh workflow run auth-deploy.yml -R preston-check/preston-check --ref master`, probe with the `delivered@resend.dev` command in the smoke tests above, then revoke the old key in the dashboard.
+
+The sections below this one that mention SES, Route 53 or S3 are kept for the record of how the system was built.
+
+### Historical: AWS resources (account 356697059290, region us-east-1)
+
+The AWS account was managed under the operator's existing dev profile (`AWS_PROFILE=dev`). Resources were scoped to preston-check.com.
 
 | Resource | Identifier | Purpose |
 |---|---|---|
 | SES domain identity | `preston-check.com` | Outbound + inbound. DKIM_SUCCESS, ProductionAccess enabled (85,500/day quota) |
-| IAM user | `preston-check-ses` | Worker-side SES sending. Inline policy `PrestonCheckSESSendOnly` allows `ses:SendEmail`/`ses:SendRawEmail` on the preston-check.com identity ARN only |
-| S3 bucket | `preston-check-inbound-mail` | Inbound mail dropbox. Public access blocked. Bucket policy allows `s3:PutObject` only from `ses.amazonaws.com` with `AWS:SourceAccount` 356697059290 |
-| SES rule set | `INBOUND_MAIL` (active) | Existing rule set; we added rule `support-to-s3` matching recipients `["preston-check.com"]` with action `S3Action(BucketName=preston-check-inbound-mail, ObjectKeyPrefix=incoming/)` |
-| Route 53 hosted zone | `Z05163633TTJD7W45GALS` for `preston-check.com.` | All DNS for the domain |
+| IAM user | `preston-check-ses` | Worker-side SES sending. Inline policy `PrestonCheckSESSendOnly` |
+| S3 bucket | `preston-check-inbound-mail` | Inbound mail dropbox |
+| SES rule set | `INBOUND_MAIL` | Rule `support-to-s3` |
+| Route 53 hosted zone | `Z05163633TTJD7W45GALS` | Previously all DNS; DNS is now Cloudflare |
 
-Inbound mail flow: `support@preston-check.com` → MX → SES → receipt rule → S3 `incoming/` prefix. Polling vs push is currently polling (operator runs `aws s3 ls` periodically); a Lambda forwarder is the next iteration if volume warrants.
+Inbound mail flow was: `support@preston-check.com` → MX → SES → receipt rule → S3 `incoming/` prefix.
 
 ## Stripe live mode
 
@@ -277,23 +289,7 @@ If either is compromised:
 
 ### Compromised SES IAM key
 
-The IAM user `preston-check-ses` keys are stored both as GH Actions secrets (`SES_AWS_ACCESS_KEY_ID`, `SES_AWS_SECRET_ACCESS_KEY`) and as Worker secrets on the auth Worker. Rotation order matters — never delete-before-replace:
-
-```bash
-# 1. Create new key
-AWS_PROFILE=dev aws iam create-access-key --user-name preston-check-ses
-# 2. Update GH secrets (printf, not echo)
-printf '%s' "$NEW_AKID"   | gh secret set SES_AWS_ACCESS_KEY_ID -R preston-check/preston-check
-printf '%s' "$NEW_SECRET" | gh secret set SES_AWS_SECRET_ACCESS_KEY -R preston-check/preston-check
-# 3. Trigger auth-deploy to push new keys into the Worker
-gh workflow run auth-deploy.yml -R preston-check/preston-check --ref master
-# 4. Smoke test
-curl -sS -X POST https://preston-check-auth.preston-check-edge.workers.dev/request-code \
-  -H 'Content-Type: application/json' -d '{"email":"smoke@preston-check.com"}'
-# 5. Only after smoke test passes — deactivate, then delete old key
-AWS_PROFILE=dev aws iam update-access-key --user-name preston-check-ses --access-key-id $OLD_AKID --status Inactive
-AWS_PROFILE=dev aws iam delete-access-key --user-name preston-check-ses --access-key-id $OLD_AKID
-```
+Obsolete: the AWS account is inactive. For a compromised or lost e-mail credential, rotate the Resend key as described under "E-mail since December 2026".
 
 ### Customer portal compromised / data leak
 
@@ -327,8 +323,8 @@ What's currently in place:
 * **Cloudflare Pages dashboard** — deploy history, function logs, custom domain status. Per-project at `dash.cloudflare.com/<account>/pages/view/<project>`.
 * **GitHub Actions tab** — every workflow run, with logs. `https://github.com/preston-check/preston-check/actions`
 * **D1 query interface** — `wrangler d1 execute preston-check-{auth,billing,telemetry} --remote --command "..."` for ad-hoc queries.
-* **D1 nightly backups** — `.sql` dumps in `s3://preston-check-d1-backups/{auth,billing}/YYYYMMDDTHHMMSSZ.sql`. Restore via `wrangler d1 execute --remote --file <dump>` after creating an empty target DB.
-* **SES sending stats** — `aws ses get-send-statistics` for delivery / bounce / complaint counters.
+* **D1 nightly backups** — `.sql` dumps in the Cloudflare R2 bucket `preston-check-d1-backups` at `{auth,billing}/YYYYMMDDTHHMMSSZ.sql` (see `d1-backup.yml`). Restore via `wrangler d1 execute --remote --file <dump>` after creating an empty target DB.
+* **E-mail sending stats** — the Resend dashboard (delivery, bounce and complaint counters). The watchdog also probes the sign-in path every six hours.
 * **Cloudflare Web Analytics** — not yet enabled; the bound projects' "Web analytics" tab in the Pages dashboard activates it.
 
 What's not in place yet:
@@ -336,7 +332,7 @@ What's not in place yet:
 * Sentry / Honeycomb / Datadog — Cloudflare Workers Logs is sufficient at current volume; revisit when 500s/day exceeds what's manageable in the Live Logs view
 * Public status page at `https://status.preston-check.com/`
 * Daily KPI digest email
-* S3-to-email forwarder for the support inbox (currently polled manually via `aws s3 ls`)
+* A shared support inbox or ticketing tool (support mail now forwards to the operator's mailbox via Cloudflare Email Routing)
 
 ## Anonymity / pseudonymity notes
 

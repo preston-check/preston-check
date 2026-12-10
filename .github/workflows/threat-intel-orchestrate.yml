@@ -326,6 +326,8 @@ jobs:
         if: env.PRESTON_AUTOMERGE_ENABLED == 'true'
         env:
           PR_URL: ${{ steps.open_pr.outputs.pr_url }}
+          # Scoped to this step, and a separate sending-only key when one exists.
+          RESEND_API_KEY: ${{ secrets.RESEND_CI_API_KEY || secrets.RESEND_API_KEY }}
         run: |
           if [ -z "$PR_URL" ]; then
             echo "No PR opened this cycle — skipping notification"

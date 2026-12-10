@@ -610,3 +610,29 @@ run 48433176893 reported `InvalidClientTokenId` for the first time. Live probe o
 auth Worker with the simulator address returned `{"sent":false,"via":"ses-error"}` before
 the key is rotated. Twelve new unit tests (endpoint probes, issue channel) fail on the
 old code and pass on the new.
+
+## Addendum 2026-12-10 — the mail provider was a single point of failure, twice over
+
+The AWS account behind SES, the inbound S3 dropbox and the IAM user went inactive. Three things
+had quietly depended on it, and none of them reported it.
+
+**Provider selection let a dead provider block a working one.** The auth Worker chose "SES if its
+credentials are set, otherwise Resend". With SES configured but dead, Resend, which the Worker already
+supported, was never tried, and every sign-in code failed. Every configured provider is now tried in
+order (Resend, then SES) until one delivers; a provider that throws counts as a failure, not a 500, and
+when all fail the response says `sent:false` so the page can tell the customer. The Python mailer used
+by the watchdog, promotion and self-audit mail has the same order and reports every provider's failure.
+Gate scenarios reproduce production's state (SES configured and dead beside a working Resend) and were
+shown failing against the old rule; `RESEND_API_BASE`, the test seam, is forbidden in deployed config by
+`inv.no-stripe-api-base-in-deployed-config`.
+
+**Inbound mail was lost with no signal.** The MX record still pointed at AWS, so mail to `support@`,
+`sales@`, `security@` (the vulnerability-disclosure address) and four others was undeliverable, and the
+sign-in error message told customers to write to `support@`. Cloudflare Email Routing replaces it; the
+steps are in `docs/OPEN_ITEMS.md` and the runbook.
+
+**An ingest source went silently empty.** The newsletter fetcher read an S3 dropbox, caught the error,
+printed it to stderr and returned nothing, and the run was green. See OPEN_ITEMS row 31.
+
+The runbook still described AWS as the live setup, including Route 53 as authoritative DNS (it has been
+Cloudflare) and D1 backups in S3 (they are in R2). It now says what is true.

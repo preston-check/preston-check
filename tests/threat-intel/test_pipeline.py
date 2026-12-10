@@ -1269,7 +1269,8 @@ class NotifyPromotionTests(unittest.TestCase):
         thread.start()
         try:
             endpoint = f"http://127.0.0.1:{server.server_address[1]}/"
-            env = {"SES_AWS_ACCESS_KEY_ID": "AKIDTEST", "SES_AWS_SECRET_ACCESS_KEY": "secret"}
+            env = {"SES_AWS_ACCESS_KEY_ID": "AKIDTEST", "SES_AWS_SECRET_ACCESS_KEY": "secret",
+                   "RESEND_API_KEY": ""}
             with patch.object(notify_promotion, "SES_ENDPOINT", endpoint), \
                     patch.dict(os.environ, env):
                 return notify_promotion.send_email("ops@example.com", "subject", "body")
@@ -1299,6 +1300,138 @@ class NotifyPromotionTests(unittest.TestCase):
         self.assertIn("HTTP Error 403", msg)
         self.assertIn("no AWS error code in response", msg)
         self.assertNotIn("internal-detail-do-not-leak", msg)
+
+
+class MailProviderTests(unittest.TestCase):
+    """The AWS account behind SES went inactive in December 2026 while its credentials
+    were still configured. Resend becomes primary, SES the fallback, and a configured
+    but dead provider must never stop a working one from being used."""
+
+    @staticmethod
+    def _server(status: int, body: bytes):
+        import http.server
+        import threading
+
+        seen: list[dict] = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802 — http.server API
+                length = int(self.headers.get("Content-Length", 0))
+                seen.append({
+                    "path": self.path,
+                    "authorization": self.headers.get("Authorization", ""),
+                    "user_agent": self.headers.get("User-Agent", ""),
+                    "body": self.rfile.read(length),
+                })
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server, seen, f"http://127.0.0.1:{server.server_address[1]}"
+
+    def _send(self, env: dict, resend=None, ses=None):
+        import notify_promotion  # type: ignore[import-not-found]
+
+        servers = []
+        patches = []
+        base_env = {"RESEND_API_KEY": "", "SES_AWS_ACCESS_KEY_ID": "", "SES_AWS_SECRET_ACCESS_KEY": ""}
+        if resend:
+            srv, seen, url = self._server(*resend)
+            servers.append(srv)
+            patches.append(patch.object(notify_promotion, "RESEND_ENDPOINT", url + "/emails"))
+            resend_seen = seen
+        else:
+            resend_seen = []
+        if ses:
+            srv, seen, url = self._server(*ses)
+            servers.append(srv)
+            patches.append(patch.object(notify_promotion, "SES_ENDPOINT", url + "/"))
+            ses_seen = seen
+        else:
+            ses_seen = []
+        try:
+            for pt in patches:
+                pt.start()
+            with patch.dict(os.environ, {**base_env, **env}):
+                result = notify_promotion.send_email("ops@example.com", "subj", "body text", "<p>body</p>")
+        finally:
+            for pt in patches:
+                pt.stop()
+            for srv in servers:
+                srv.shutdown()
+                srv.server_close()
+        return result, resend_seen, ses_seen
+
+    def test_resend_alone_delivers_with_the_right_request(self) -> None:
+        (ok, msg), resend_seen, _ = self._send(
+            {"RESEND_API_KEY": "re_test"}, resend=(200, b'{"id":"abc"}'))
+        self.assertTrue(ok, msg)
+        self.assertIn("Resend", msg)
+        self.assertEqual(len(resend_seen), 1)
+        call = resend_seen[0]
+        self.assertEqual(call["authorization"], "Bearer re_test")
+        self.assertNotIn("Python-urllib", call["user_agent"])
+        self.assertTrue(call["user_agent"])
+        payload = json.loads(call["body"])
+        self.assertEqual(payload["to"], ["ops@example.com"])
+        self.assertEqual(payload["subject"], "subj")
+        self.assertEqual(payload["text"], "body text")
+        self.assertEqual(payload["html"], "<p>body</p>")
+        self.assertIn("preston@preston-check.com", payload["from"])
+
+    def test_a_dead_ses_does_not_block_a_working_resend(self) -> None:
+        """The regression: SES configured but dead used to be the only provider tried."""
+        (ok, msg), resend_seen, ses_seen = self._send(
+            {"RESEND_API_KEY": "re_test", "SES_AWS_ACCESS_KEY_ID": "AKIDTEST",
+             "SES_AWS_SECRET_ACCESS_KEY": "secret"},
+            resend=(200, b'{"id":"abc"}'),
+            ses=(403, b"<Error><Code>InvalidClientTokenId</Code><Message>dead</Message></Error>"))
+        self.assertTrue(ok, msg)
+        self.assertEqual(len(resend_seen), 1)
+        self.assertEqual(ses_seen, [], "SES must not be attempted when Resend delivered")
+
+    def test_resend_failure_falls_through_to_ses(self) -> None:
+        (ok, msg), resend_seen, ses_seen = self._send(
+            {"RESEND_API_KEY": "re_bad", "SES_AWS_ACCESS_KEY_ID": "AKIDTEST",
+             "SES_AWS_SECRET_ACCESS_KEY": "secret"},
+            resend=(401, b'{"name":"invalid_api_key","message":"API key is invalid"}'),
+            ses=(200, b"<SendEmailResponse/>"))
+        self.assertTrue(ok, msg)
+        self.assertEqual(len(resend_seen), 1)
+        self.assertEqual(len(ses_seen), 1)
+
+    def test_all_providers_failing_reports_every_cause(self) -> None:
+        (ok, msg), _, _ = self._send(
+            {"RESEND_API_KEY": "re_bad", "SES_AWS_ACCESS_KEY_ID": "AKIDTEST",
+             "SES_AWS_SECRET_ACCESS_KEY": "secret"},
+            resend=(401, b'{"name":"invalid_api_key","message":"API key is invalid"}'),
+            ses=(403, b"<Error><Code>InvalidClientTokenId</Code><Message>dead</Message></Error>"))
+        self.assertFalse(ok)
+        self.assertIn("invalid_api_key", msg)
+        self.assertIn("API key is invalid", msg)
+        self.assertIn("InvalidClientTokenId", msg)
+
+    def test_resend_error_reports_only_name_and_message(self) -> None:
+        (ok, msg), _, _ = self._send(
+            {"RESEND_API_KEY": "re_bad"},
+            resend=(403, b'{"name":"validation_error","message":"The domain is not verified",'
+                         b'"internal":"do-not-leak"}'))
+        self.assertFalse(ok)
+        self.assertIn("validation_error", msg)
+        self.assertIn("The domain is not verified", msg)
+        self.assertNotIn("do-not-leak", msg)
+
+    def test_no_provider_configured_says_so(self) -> None:
+        (ok, msg), _, _ = self._send({})
+        self.assertFalse(ok)
+        self.assertIn("no e-mail provider configured", msg)
+        self.assertIn("RESEND_API_KEY", msg)
 
 
 class RunnerIntegrationTests(unittest.TestCase):

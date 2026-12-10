@@ -21,10 +21,14 @@ import { createHash, createHmac } from 'node:crypto';
 import { Results, banner, warn, info } from '../quality-gate/lib/harness.mjs';
 
 const STRIPE_KEY = process.env.STRIPE_TEST_SECRET_KEY || '';
+const RESEND_KEY = process.env.RESEND_API_KEY || '';
 const SES_KEY_ID = process.env.SES_AWS_ACCESS_KEY_ID || '';
 const SES_SECRET = process.env.SES_AWS_SECRET_ACCESS_KEY || '';
 const SES_REGION = process.env.SES_AWS_REGION || 'us-east-1';
 const FROM_EMAIL = process.env.FROM_EMAIL || 'preston@preston-check.com';
+
+// Resend's test recipient: accepted as a real send, never delivered to a person.
+const RESEND_TEST_RECIPIENT = 'delivered@resend.dev';
 
 // AWS's mailbox simulator: accepted and scored as a real send, never delivered.
 const SES_SIMULATOR = 'success@simulator.amazonses.com';
@@ -199,12 +203,47 @@ async function checkSes(r) {
     Boolean(JSON.parse(text || '{}').MessageId), text.slice(0, 200));
 }
 
+// ---- Resend, the primary provider since the AWS account behind SES went inactive ----
+async function checkResend(r) {
+  r.suite('Resend API contract (test recipient)');
+
+  if (!RESEND_KEY) {
+    r.unreachable('contract.resend', 'Resend accepts our send', 'RESEND_API_KEY is not set');
+    return;
+  }
+
+  const resp = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${RESEND_KEY}`,
+      'Content-Type': 'application/json',
+      'User-Agent': 'preston-check-contract/1.0',
+    },
+    body: JSON.stringify({
+      from: `Preston-Check <${FROM_EMAIL}>`,
+      to: [RESEND_TEST_RECIPIENT],
+      subject: 'Preston-Check contract check',
+      text: 'Automated contract check. No action needed.',
+    }),
+  });
+  const text = await resp.text();
+
+  r.equal('contract.resend', 'Resend accepts our send from the verified sender', resp.status, 200);
+  if (resp.status !== 200) {
+    r.record('contract.resend', 'Resend returned no error', false, `${resp.status}: ${text.slice(0, 300)}`);
+    return;
+  }
+  r.truthy('contract.resend', 'Resend returns a message id',
+    Boolean(JSON.parse(text || '{}').id), text.slice(0, 200));
+}
+
 async function main() {
-  banner('  PRESTON-CHECK CONTRACT CHECKS\n  Real Stripe + SES — scheduled, never gating a deploy');
+  banner('  PRESTON-CHECK CONTRACT CHECKS\n  Real Stripe + Resend + SES — scheduled, never gating a deploy');
   const r = new Results();
   try {
     await checkStripe(r);
     checkWebhookScheme(r);
+    await checkResend(r);
     await checkSes(r);
   } catch (err) {
     r.suite('Harness');

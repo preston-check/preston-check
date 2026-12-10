@@ -44,11 +44,11 @@ export async function run(r, root) {
   r.suite('Deployment invariants');
 
   // --- 1. Test-only API seams must never appear in deployed config ---
-  // STRIPE_API_BASE redirects payment traffic; SES_API_BASE redirects sign-in
-  // e-mails. Both default to the real endpoint and exist only so the gate can
+  // STRIPE_API_BASE redirects payment traffic; SES_API_BASE and RESEND_API_BASE
+  // redirect sign-in e-mails. Both default to the real endpoint and exist only so the gate can
   // exercise paths that need live credentials. Either one set in a deployed
   // config would silently divert production traffic to somewhere else.
-  const SEAMS = ['STRIPE_API_BASE', 'SES_API_BASE'];
+  const SEAMS = ['STRIPE_API_BASE', 'SES_API_BASE', 'RESEND_API_BASE'];
   const leaks = [];
   const configs = [
     'workers/billing/wrangler.toml', 'workers/auth/wrangler.toml',

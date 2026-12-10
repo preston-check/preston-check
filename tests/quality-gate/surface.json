@@ -125,6 +125,27 @@
           "path": "/request-code",
           "expect": 200,
           "why": "SES SigV4 delivery \u2014 signature independently re-derived by the mock"
+        },
+        {
+          "id": "auth.email.resend",
+          "method": "POST",
+          "path": "/request-code",
+          "expect": 200,
+          "why": "Resend is the primary provider since the AWS account behind SES went inactive; the request shape (path, bearer key, User-Agent, JSON body) is asserted against a mock"
+        },
+        {
+          "id": "auth.email.fallback",
+          "method": "POST",
+          "path": "/request-code",
+          "expect": 200,
+          "why": "with Resend failing, the Worker falls through to SES and still delivers; the old 'SES if set, else Resend' rule let a dead SES block a working Resend"
+        },
+        {
+          "id": "auth.email.all-down",
+          "method": "POST",
+          "path": "/request-code",
+          "expect": 200,
+          "why": "when every provider fails the response must say sent:false so the page tells the customer, never success"
         }
       ]
     },

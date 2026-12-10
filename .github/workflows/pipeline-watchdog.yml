@@ -35,6 +35,7 @@ jobs:
       PRESTON_NOTIFY_EMAIL: ${{ secrets.PRESTON_NOTIFY_EMAIL }}
       SES_AWS_ACCESS_KEY_ID: ${{ secrets.SES_AWS_ACCESS_KEY_ID }}
       SES_AWS_SECRET_ACCESS_KEY: ${{ secrets.SES_AWS_SECRET_ACCESS_KEY }}
+      RESEND_API_KEY: ${{ secrets.RESEND_CI_API_KEY || secrets.RESEND_API_KEY }}
     steps:
       - uses: actions/checkout@v5
         with:

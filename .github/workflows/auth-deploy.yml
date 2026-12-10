@@ -2,9 +2,9 @@ name: Deploy auth Worker to Cloudflare
 
 # Publishes workers/auth/ as 'preston-check-auth' on every master push
 # touching the source. Skips when Cloudflare credentials are absent.
-# RESEND_API_KEY (for magic-link email) is set out-of-band via
-# 'wrangler secret put' against the deployed Worker — never appears in
-# this workflow or in repo secrets.
+# The e-mail provider secrets (RESEND_API_KEY, and the legacy SES pair) are
+# synced from repo secrets into the Worker by the "Sync e-mail provider
+# secrets" step below, piped through stdin so values never reach a log.
 #
 # This workflow consumes no untrusted input. Only repository secrets
 # and static paths are referenced inside run: blocks.
@@ -52,26 +52,38 @@ jobs:
         with:
           node-version: '20'
 
-      # Push SES sending credentials into the Worker as secrets BEFORE
-      # deploy. We pipe via stdin so the values never appear in process
-      # listings or logs. If SES_AWS_ACCESS_KEY_ID is empty, the Worker
-      # falls back to Resend (or manual log) — see sendCodeEmail() in
-      # workers/auth/src/index.ts.
-      - name: Sync SES secrets to Worker
+      # Push e-mail provider credentials into the Worker as secrets BEFORE
+      # deploy. Values are piped via stdin so they never appear in process
+      # listings or logs. The Worker tries every configured provider in order
+      # (Resend, then SES) — see sendCodeEmail() in workers/auth/src/index.ts —
+      # so a provider with no secret here is simply not tried.
+      #
+      # The SES pair is only ever PUT when set. A previously deployed SES secret
+      # is not removed by leaving the repo secret empty; with a dead AWS account
+      # that is harmless, because a failing provider falls through to the next.
+      - name: Sync e-mail provider secrets to Worker
         if: steps.check.outputs.configured == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          RESEND_KEY: ${{ secrets.RESEND_API_KEY }}
           SES_KEY: ${{ secrets.SES_AWS_ACCESS_KEY_ID }}
           SES_SECRET: ${{ secrets.SES_AWS_SECRET_ACCESS_KEY }}
         working-directory: workers/auth
         run: |
-          if [[ -z "$SES_KEY" || -z "$SES_SECRET" ]]; then
-            echo "::notice::SES secrets not configured -- Worker will fall back to Resend or manual-log."
-            exit 0
+          configured=0
+          if [[ -n "$RESEND_KEY" ]]; then
+            printf '%s' "$RESEND_KEY" | npx -y wrangler@4 secret put RESEND_API_KEY
+            configured=1
           fi
-          printf '%s' "$SES_KEY"    | npx -y wrangler@4 secret put SES_AWS_ACCESS_KEY_ID
-          printf '%s' "$SES_SECRET" | npx -y wrangler@4 secret put SES_AWS_SECRET_ACCESS_KEY
+          if [[ -n "$SES_KEY" && -n "$SES_SECRET" ]]; then
+            printf '%s' "$SES_KEY"    | npx -y wrangler@4 secret put SES_AWS_ACCESS_KEY_ID
+            printf '%s' "$SES_SECRET" | npx -y wrangler@4 secret put SES_AWS_SECRET_ACCESS_KEY
+            configured=1
+          fi
+          if [[ "$configured" -eq 0 ]]; then
+            echo "::warning::No e-mail provider secret configured (RESEND_API_KEY, SES_AWS_*). Sign-in codes will only be logged, never delivered."
+          fi
 
       - name: Deploy Worker
         if: steps.check.outputs.configured == 'true'

@@ -36,6 +36,14 @@ and the GitHub Action installs from the release asset directly. The watchdog pro
 endpoints, reports the AWS error behind an SES failure, and mirrors its report into a GitHub issue
 when e-mail does not get through. Detail: `docs/pipeline-reliability.md`, addendum 2026-12-09.
 
+### Changed — E-mail: Resend first, SES as fallback; the AWS account is gone
+
+The auth Worker and `tools/notify_promotion.py` try every configured provider in order (Resend, then
+SES) until one delivers, so a configured-but-dead provider no longer blocks a working one. The watchdog's
+sign-in probe uses Resend's test recipient. New gate scenarios cover Resend delivery beside a dead SES,
+Resend failing over to SES, and all providers failing (reported as not sent). Operator runbook rewritten
+for the post-AWS setup (Resend outbound, Cloudflare Email Routing inbound).
+
 ## [1.8.6] — 2026-07-13 — Security & reliability overhaul
 
 The verification wall, self-monitoring, and promotion policy were audited and

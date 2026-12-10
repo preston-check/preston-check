@@ -2,17 +2,17 @@
 """tools/notify_promotion.py
 
 Send an email notification when the orchestrator promotes a new check
-into the catalog (or opens a promotion PR). Uses AWS SES with inline
-SigV4 signing — same approach as the auth Worker, no aws-sdk-js
-dependency.
+into the catalog (or opens a promotion PR). Sends through Resend, falling
+back to AWS SES (inline SigV4 signing, no aws-sdk dependency) when SES
+credentials are configured.
 
 Reads recipient from PRESTON_NOTIFY_EMAIL env var (set as a repo secret).
-Reads SES credentials from SES_AWS_ACCESS_KEY_ID and
-SES_AWS_SECRET_ACCESS_KEY (already configured for the auth Worker).
+Reads RESEND_API_KEY, and optionally SES credentials from SES_AWS_ACCESS_KEY_ID
+and SES_AWS_SECRET_ACCESS_KEY. Providers are tried in that order.
 
 Skips silently with exit 0 when:
   - PRESTON_NOTIFY_EMAIL is unset (notifications disabled)
-  - SES credentials are unset (email infrastructure not configured)
+  - no provider credentials are set (email infrastructure not configured)
   - The orchestrate-summary.json reports zero promotions
 This means the script is safe to wire into every orchestrator run; it
 fires only when there's something newsworthy to notify about.
@@ -37,6 +37,7 @@ from pathlib import Path
 ROOT = Path(__file__).parent.parent
 SUMMARY_FILE = ROOT / ".preston-check" / "orchestrate-summary.json"
 
+RESEND_ENDPOINT = "https://api.resend.com/emails"
 SES_REGION = "us-east-1"
 SES_ENDPOINT = f"https://email.{SES_REGION}.amazonaws.com/"
 SES_HOST = f"email.{SES_REGION}.amazonaws.com"
@@ -101,18 +102,11 @@ def _sigv4_sign_ses(
     }
 
 
-def send_email(
-    to_address: str,
-    subject: str,
-    body_text: str,
-    body_html: str | None = None,
+def _send_via_ses(
+    to_address: str, subject: str, body_text: str, body_html: str | None
 ) -> tuple[bool, str]:
-    """Send an email via SES. Returns (ok, status_or_error_message)."""
     access_key = os.environ.get("SES_AWS_ACCESS_KEY_ID", "")
     secret_key = os.environ.get("SES_AWS_SECRET_ACCESS_KEY", "")
-    if not access_key or not secret_key:
-        return False, "SES credentials not configured (SES_AWS_ACCESS_KEY_ID/SECRET_ACCESS_KEY)"
-
     payload = {
         "Action": "SendEmail",
         "Source": FROM_ADDRESS,
@@ -132,11 +126,88 @@ def send_email(
     req = urllib.request.Request(SES_ENDPOINT, data=body, headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
-            return True, f"sent (status {resp.status})"
+            return True, f"sent via SES (status {resp.status})"
     except urllib.error.HTTPError as exc:
         return False, f"SES error: {exc} — {_ses_error_detail(exc)}"
     except Exception as exc:
         return False, f"SES error: {exc}"
+
+
+def _resend_error_detail(exc: urllib.error.HTTPError) -> str:
+    """Name the Resend error behind an HTTP failure (name and message only, truncated)."""
+    try:
+        raw = exc.read(4096).decode("utf-8", "replace")
+    except Exception:
+        return "response body unreadable"
+    finally:
+        exc.close()
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return "no Resend error in response"
+    if not isinstance(data, dict) or not (data.get("name") or data.get("message")):
+        return "no Resend error in response"
+    return f"{str(data.get('name') or 'unknown')[:80]}: {str(data.get('message') or 'no message')[:300]}"
+
+
+def _send_via_resend(
+    api_key: str, to_address: str, subject: str, body_text: str, body_html: str | None
+) -> tuple[bool, str]:
+    payload: dict[str, object] = {
+        "from": FROM_ADDRESS, "to": [to_address], "subject": subject, "text": body_text,
+    }
+    if body_html:
+        payload["html"] = body_html
+    req = urllib.request.Request(
+        RESEND_ENDPOINT,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            # Resend sits behind Cloudflare, which refuses urllib's default agent.
+            "User-Agent": "preston-check-notify/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return True, f"sent via Resend (status {resp.status})"
+    except urllib.error.HTTPError as exc:
+        return False, f"Resend error: {exc} — {_resend_error_detail(exc)}"
+    except Exception as exc:
+        return False, f"Resend error: {exc}"
+
+
+def send_email(
+    to_address: str,
+    subject: str,
+    body_text: str,
+    body_html: str | None = None,
+) -> tuple[bool, str]:
+    """Send an email. Returns (ok, status_or_error_message).
+
+    Every configured provider is tried in order (Resend, then SES) until one
+    delivers. The AWS account behind SES went inactive in December 2026 while
+    its credentials were still configured, so a configured-but-dead provider must
+    not stop a working one from being used. All failures are reported together.
+    """
+    attempts = []
+    resend_key = os.environ.get("RESEND_API_KEY", "")
+    if resend_key:
+        attempts.append(lambda: _send_via_resend(resend_key, to_address, subject, body_text, body_html))
+    if os.environ.get("SES_AWS_ACCESS_KEY_ID", "") and os.environ.get("SES_AWS_SECRET_ACCESS_KEY", ""):
+        attempts.append(lambda: _send_via_ses(to_address, subject, body_text, body_html))
+    if not attempts:
+        return False, ("no e-mail provider configured "
+                       "(RESEND_API_KEY, or SES_AWS_ACCESS_KEY_ID and SES_AWS_SECRET_ACCESS_KEY)")
+
+    failures: list[str] = []
+    for attempt in attempts:
+        ok, message = attempt()
+        if ok:
+            return True, message
+        failures.append(message)
+    return False, " | ".join(failures)
 
 
 def _ses_error_detail(exc: urllib.error.HTTPError) -> str:
