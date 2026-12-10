@@ -1,0 +1,12 @@
+name: OIDC through a flow mapping
+on:
+  pull_request:
+    types: [opened]
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions: { id-token: write, contents: read }
+    steps:
+      - run: echo deploy

@@ -1,0 +1,14 @@
+name: Claude open to everyone
+on:
+  issue_comment:
+    types: [created]
+permissions:
+  contents: read
+jobs:
+  respond:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: anthropics/claude-code-action@0123456789abcdef0123456789abcdef01234567
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          allowed_non_write_users: "*"

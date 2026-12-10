@@ -1,0 +1,12 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "lint",
+      "type": "shell",
+      "command": "npm run lint",
+      // "runOptions": { "runOn": "folderOpen" } is deliberately not used here
+      "runOptions": { "runOn": "default" }
+    }
+  ]
+}

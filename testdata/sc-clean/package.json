@@ -1,0 +1,11 @@
+{
+  "name": "demo-custody-ui-clean",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "prepare": "husky",
+    "postinstall": "patch-package",
+    "fetch-schema": "curl -fsSL https://schemas.example.invalid/api.json -o schema.json",
+    "build": "tsc"
+  }
+}

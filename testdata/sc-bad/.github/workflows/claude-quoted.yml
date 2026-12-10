@@ -1,0 +1,11 @@
+name: Claude via a quoted run key
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: write
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    steps:
+      - "run": claude -p "triage this issue"

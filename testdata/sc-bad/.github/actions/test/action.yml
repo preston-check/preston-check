@@ -1,0 +1,7 @@
+name: Test helper
+description: Composite action kept under a directory named test
+runs:
+  using: composite
+  steps:
+    - run: echo "${{ github.event.issue.title }}"
+      shell: bash

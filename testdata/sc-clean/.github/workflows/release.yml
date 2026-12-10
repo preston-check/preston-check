@@ -1,0 +1,22 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: npm-release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*
+      - run: npm publish --provenance
+        env:
+          NPM_REGISTRY: ${{ secrets.NPM_REGISTRY_URL }}
