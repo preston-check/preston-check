@@ -9,7 +9,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** Every workflow that can put artefacts or code in front of a user. */
@@ -20,6 +20,7 @@ export const DEPLOY_WORKFLOWS = [
   'auth-deploy.yml',
   'billing-deploy.yml',
   'telemetry-deploy.yml',
+  'get-deploy.yml',
   'release.yml',
 ];
 
@@ -373,4 +374,36 @@ print(json.dumps([
   r.record('inv.orchestrate-sweeps-superseded-prs',
     'the orchestrate cycle closes promotion PRs superseded by its own',
     sweepProblems.length === 0, sweepProblems.join(' | ') || null);
+
+  // --- 9. Every Worker in the repo has a gated workflow that deploys it ---
+  // workers/get was committed in May with a wrangler.toml claiming the custom
+  // domain get.preston-check.com, and nothing ever deployed it. The hostname
+  // kept pointing at GitHub Pages, which answers with a *.github.io certificate,
+  // so the install one-liner in the README and the GitHub Action's install step
+  // failed TLS verification for every user. A Worker that no workflow deploys
+  // is source code, not a service; the gate's own `get` suite passed against a
+  // local copy throughout.
+  const deployProblems = [];
+  try {
+    const workersDir = join(root, 'workers');
+    const workers = readdirSync(workersDir, { withFileTypes: true })
+      .filter(d => d.isDirectory() && existsSync(join(workersDir, d.name, 'wrangler.toml')))
+      .map(d => d.name);
+    if (workers.length === 0) deployProblems.push('no Workers found under workers/');
+    for (const name of workers) {
+      const deployers = DEPLOY_WORKFLOWS.filter(f => {
+        const p = join(root, '.github/workflows', f);
+        return existsSync(p) &&
+          new RegExp(`workingDirectory:\\s*workers/${name}\\s*$`, 'm').test(readFileSync(p, 'utf8'));
+      });
+      if (deployers.length === 0) {
+        deployProblems.push(`workers/${name} is deployed by no gated workflow`);
+      }
+    }
+  } catch (e) {
+    deployProblems.push(`could not scan Workers: ${e.message.split('\n')[0]}`);
+  }
+  r.record('inv.every-worker-has-a-deploy-workflow',
+    'every Worker under workers/ is deployed by a workflow in the gated deploy set',
+    deployProblems.length === 0, deployProblems.join(' | ') || null);
 }
