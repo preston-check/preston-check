@@ -1,0 +1,3 @@
+signer:
+  chains: [ethereum, bitcoin, tron, solana, xrp, arbitrum]
+  key_id: kms-key-shared

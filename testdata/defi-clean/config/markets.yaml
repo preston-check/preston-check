@@ -1,0 +1,8 @@
+# Fixture for the P-394 test: a retired market sits directly above an active one; only the retired one has a zero factor.
+markets:
+  - symbol: fOLD
+    collateralFactor: 0
+    deprecated: true
+  - symbol: fNEW
+    collateralFactor: 0.5
+    supplyCap: 500000

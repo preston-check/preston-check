@@ -1,0 +1,8 @@
+# Fixture for the P-394 test: a zero-cap table with a zero factor, next to a healthy table.
+[markets.OLD]
+collateral_factor = 0
+supply_cap = 0
+
+[markets.NEW]
+collateral_factor = 0.5
+supply_cap = 100

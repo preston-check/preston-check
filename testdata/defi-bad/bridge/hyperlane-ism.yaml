@@ -1,0 +1,6 @@
+# Fixture for the P-391 test: a Hyperlane multisig ISM that one validator can satisfy.
+messageIdMultisigIsm:
+  chainA:
+    validators:
+      - FIXTURE_VALIDATOR_ONE
+    threshold: 1
