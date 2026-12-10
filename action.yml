@@ -72,7 +72,11 @@ runs:
       run: |
         set -euo pipefail
         if [[ ! -d /opt/preston-check ]]; then
-          curl -fsSL https://get.preston-check.com/install.sh | sh -s -- --prefix /opt/preston-check --no-symlink
+          # The same script get.preston-check.com proxies, fetched straight from
+          # the release so a CI job does not depend on a custom domain, a Worker
+          # and DNS all being healthy (that host failed TLS for every user until
+          # 2026-12-09).
+          curl -fsSL https://github.com/preston-check/preston-check/releases/latest/download/install.sh | sh -s -- --prefix /opt/preston-check --no-symlink
         fi
         echo "PRESTON_HOME=/opt/preston-check" >> "$GITHUB_ENV"
         echo "/opt/preston-check" >> "$GITHUB_PATH"
