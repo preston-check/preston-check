@@ -1434,6 +1434,247 @@ class MailProviderTests(unittest.TestCase):
         self.assertIn("RESEND_API_KEY", msg)
 
 
+class IngestSourceHealthTests(unittest.TestCase):
+    """ThreatFox's export URL returned HTTP 410 for 50 days under "1/1 sources succeeded"
+    every hour, and the newsletter source read a dead S3 bucket and refreshed its own
+    last_successful_fetch. A source that cannot reach anything must say so."""
+
+    def setUp(self) -> None:
+        import ingest_common  # type: ignore[import-not-found]
+        import ingest_runner  # type: ignore[import-not-found]
+
+        self.ic = ingest_common
+        self.runner = ingest_runner
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.patches = [
+            patch.object(ingest_common, "STATE_DIR", self.tmp / "state"),
+            patch.object(ingest_common, "QUEUE_DIR", self.tmp / "queue"),
+            patch.object(ingest_common, "BUDGET_FILE", self.tmp / "budget.json"),
+        ]
+        for pt in self.patches:
+            pt.start()
+            self.addCleanup(pt.stop)
+
+    def _run(self, fetch) -> dict:
+        cfg = {"fetch": fetch, "poll_seconds": 60, "budget_usd_daily": None, "proactive": False,
+               "description": "test"}
+        with patch.dict(self.runner.SOURCES, {"fake": cfg}):
+            return self.runner.run_source("fake")
+
+    def _state(self) -> dict:
+        return json.loads((self.tmp / "state" / "fake.json").read_text())
+
+    def _dead(self, state: dict):
+        self.ic.http_get_json("http://127.0.0.1:1/nothing", retries=0, timeout=1)
+        return [], state
+
+    def test_every_request_failing_is_a_failed_source(self) -> None:
+        result = self._run(self._dead)
+        self.assertFalse(result["ok"])
+        self.assertIn("every request failed", result["reason"])
+
+    def test_failure_never_advances_last_successful_fetch_and_counts_up(self) -> None:
+        self.ic.save_state("fake", {"source_id": "fake", "last_successful_fetch": "2026-10-21T15:09:09+00:00",
+                                    "processed_ids": [], "stats": {}})
+        self._run(self._dead)
+        self.assertEqual(self._state()["last_successful_fetch"], "2026-10-21T15:09:09+00:00")
+        self.assertEqual(self._state()["consecutive_failures"], 1)
+        self.assertEqual(self._state()["status"], "error")
+        self.assertIn("127.0.0.1", self._state()["last_error"])
+        self._run(self._dead)
+        self.assertEqual(self._state()["consecutive_failures"], 2)
+
+    def test_recovery_resets_the_failure_count_and_clears_the_error(self) -> None:
+        self._run(self._dead)
+        self._run(self._dead)
+
+        def ok(state: dict):
+            self.ic.note_fetch(True)
+            return [], {**state, "last_successful_fetch": self.ic.now_iso()}
+
+        result = self._run(ok)
+        self.assertTrue(result["ok"])
+        st = self._state()
+        self.assertEqual(st["consecutive_failures"], 0)
+        self.assertNotIn("last_error", st)
+        self.assertNotIn("status", st)
+
+    def test_nothing_new_without_errors_is_still_success(self) -> None:
+        """A quiet feed is not a broken one."""
+        def quiet(state: dict):
+            self.ic.note_fetch(True)
+            return [], state
+
+        self.assertTrue(self._run(quiet)["ok"])
+
+    def test_one_dead_feed_among_many_does_not_fail_the_source(self) -> None:
+        """rss_feeds polls dozens of feeds; some are always down."""
+        def mixed(state: dict):
+            self.ic.note_fetch(True)
+            self.ic.note_fetch(False, "http://dead.example/feed: HTTP Error 404")
+            return [], state
+
+        result = self._run(mixed)
+        self.assertTrue(result["ok"])
+        self.assertIn("404", self._state()["last_partial_error"])
+
+    def test_http_helpers_count_their_own_requests(self) -> None:
+        self.ic.reset_fetch_log()
+        self.ic.http_get_json("http://127.0.0.1:1/x", retries=0, timeout=1)
+        self.ic.http_get_text("http://127.0.0.1:1/y", timeout=1)
+        log = self.ic.fetch_log()
+        self.assertEqual((log["attempts"], log["failures"]), (2, 2))
+
+    # --- abuse_ch -----------------------------------------------------------------
+    @staticmethod
+    def _api(status: int, body: bytes):
+        import http.server
+        import threading
+
+        seen: list[dict] = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802 — http.server API
+                seen.append({"auth": self.headers.get("Auth-Key", ""),
+                             "body": self.rfile.read(int(self.headers.get("Content-Length", 0)))})
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server, seen, f"http://127.0.0.1:{server.server_address[1]}/api/v1/"
+
+    def _abuse(self, key: str, status: int = 200, body: bytes = b"{}"):
+        import ingest_sources  # type: ignore[import-not-found]
+
+        server, seen, url = self._api(status, body)
+        try:
+            with patch.object(ingest_sources, "THREATFOX_API", url), \
+                    patch.dict(os.environ, {"ABUSECH_AUTH_KEY": key}):
+                with patch.dict(self.runner.SOURCES, {"abuse_ch": {**self.runner.SOURCES["abuse_ch"]}}):
+                    result = self.runner.run_source("abuse_ch")
+        finally:
+            server.shutdown()
+            server.server_close()
+        return result, seen
+
+    def test_abuse_ch_without_a_key_skips_and_says_why_without_calling_anything(self) -> None:
+        result, seen = self._abuse("")
+        self.assertTrue(result["ok"])
+        self.assertEqual(seen, [], "no request may be made without a key")
+        st = json.loads((self.tmp / "state" / "abuse_ch.json").read_text())
+        self.assertTrue(st["status"].startswith("skipped"))
+        self.assertIn("ABUSECH_AUTH_KEY", st["status"])
+        self.assertIn("410", st["status"])
+
+    def test_abuse_ch_with_a_key_uses_the_api_and_maps_iocs(self) -> None:
+        body = json.dumps({"query_status": "ok", "data": [
+            {"id": "1", "ioc": "evil.example", "threat_type": "botnet_cc",
+             "malware_printable": "Fakebot", "reference": "https://ref.example/1"}]}).encode()
+        result, seen = self._abuse("k-test", body=body)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["records_count"], 1)
+        self.assertEqual(seen[0]["auth"], "k-test")
+        self.assertEqual(json.loads(seen[0]["body"])["query"], "get_iocs")
+
+    def test_abuse_ch_refused_query_is_a_failure_not_an_empty_success(self) -> None:
+        result, _ = self._abuse("k-bad", body=b'{"query_status":"unauthorized"}')
+        self.assertFalse(result["ok"])
+        self.assertIn("unauthorized", result["reason"])
+
+    def test_abuse_ch_http_error_is_a_failure(self) -> None:
+        result, _ = self._abuse("k-test", status=410, body=b"Gone")
+        self.assertFalse(result["ok"])
+        self.assertIn("410", result["reason"])
+
+    def test_newsletter_unreachable_bucket_is_a_failure_not_an_empty_inbox(self) -> None:
+        import ingest_sources  # type: ignore[import-not-found]
+
+        class DeadS3:
+            def get_paginator(self, _name: str):
+                raise RuntimeError("InvalidAccessKeyId: the AWS Access Key Id does not exist")
+
+        fake_boto3 = type("B", (), {"client": staticmethod(lambda *a, **k: DeadS3())})
+        env = {"NEWSLETTER_AWS_KEY_ID": "AKIDTEST", "NEWSLETTER_AWS_SECRET": "x", "ANTHROPIC_API_KEY": ""}
+        with patch.dict(sys.modules, {"boto3": fake_boto3}), patch.dict(os.environ, env):
+            result = self.runner.run_source("newsletter")
+        self.assertFalse(result["ok"])
+        self.assertIn("InvalidAccessKeyId", result["reason"])
+        st = json.loads((self.tmp / "state" / "newsletter.json").read_text())
+        self.assertIsNone(st.get("last_successful_fetch"))
+        self.assertEqual(st["consecutive_failures"], 1)
+
+
+class WatchdogIngestHealthTests(unittest.TestCase):
+    def _health(self, states: dict[str, dict], hours_old: float = 0.0) -> list[str]:
+        import datetime
+        import watchdog  # type: ignore[import-not-found]
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            for name, st in states.items():
+                (d / f"{name}.json").write_text(json.dumps(st))
+            escalations: list[str] = []
+            now = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=hours_old)
+            watchdog.check_ingest_health(escalations, now=now, state_dir=d)
+        return escalations
+
+    @staticmethod
+    def _ago(hours: float) -> str:
+        import datetime
+
+        return (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours)).isoformat()
+
+    def test_healthy_sources_raise_nothing(self) -> None:
+        self.assertEqual(self._health({"kev": {"last_successful_fetch": self._ago(1), "consecutive_failures": 0}}), [])
+
+    def test_repeated_failures_escalate_with_the_last_error(self) -> None:
+        out = self._health({"abuse_ch": {"consecutive_failures": 5, "last_error": "https://x: HTTP Error 410: Gone",
+                                         "last_successful_fetch": self._ago(1)}})
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("abuse_ch", out[0])
+        self.assertIn("5 consecutive failures", out[0])
+        self.assertIn("410", out[0])
+
+    def test_two_failures_are_not_yet_an_escalation(self) -> None:
+        self.assertEqual(self._health({"x": {"consecutive_failures": 2, "last_error": "e"}}), [])
+
+    def test_a_source_that_has_not_fetched_for_days_escalates(self) -> None:
+        out = self._health({"ghsa": {"last_successful_fetch": self._ago(100)}})
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("no successful fetch for 100h", out[0])
+
+    def test_naive_and_z_timestamps_are_both_understood(self) -> None:
+        naive = self._ago(100).split("+")[0]
+        z = self._ago(100).replace("+00:00", "Z")
+        self.assertEqual(len(self._health({"a": {"last_successful_fetch": naive}})), 1)
+        self.assertEqual(len(self._health({"b": {"last_successful_fetch": z}})), 1)
+
+    def test_a_deliberately_unconfigured_source_does_not_page(self) -> None:
+        out = self._health({"abuse_ch": {"status": "skipped — ABUSECH_AUTH_KEY not configured",
+                                         "last_successful_fetch": self._ago(1200)}})
+        self.assertEqual(out, [])
+
+    def test_the_commercial_feed_stub_is_ignored(self) -> None:
+        self.assertEqual(self._health({"partner_feed": {"last_successful_fetch": self._ago(3000)}}), [])
+
+    def test_a_corrupt_state_file_is_reported_not_crashed_on(self) -> None:
+        import watchdog  # type: ignore[import-not-found]
+
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "broken.json").write_text("{not json")
+            out: list[str] = []
+            watchdog.check_ingest_health(out, state_dir=Path(td))
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("unreadable", out[0])
+
+
 class RunnerIntegrationTests(unittest.TestCase):
     _FIXTURE = ROOT / "checks" / "community" / "proposed" / "700-cve-2026-9999-strict.sh"
     _created_fixture: bool = False
@@ -1478,7 +1719,7 @@ class RunnerIntegrationTests(unittest.TestCase):
             capture_output=True,
             text=True,
             cwd=ROOT,
-            timeout=30,
+            timeout=300,  # hang guard, not a speed assertion: startup took 25-48s on a loaded machine (OPEN_ITEMS row 24)
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("P-700", result.stdout)

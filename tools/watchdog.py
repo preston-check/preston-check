@@ -23,6 +23,8 @@ Duties, in order:
   5. Probe the public endpoints users touch (site, install host, customer
      and admin portals, the sign-in e-mail path) from outside, with
      certificate verification on. Run outcomes cannot see these.
+  5b. Read each ingest source's recorded health (.preston-check/state) and escalate a
+     source that keeps failing or has not fetched for days.
   6. Alert: e-mail a report through the promotion SES path when anything
      was healed or needs a human. Quiet windows send nothing. When the
      e-mail does not get through, mirror the report into one GitHub issue
@@ -311,6 +313,58 @@ def check_public_endpoints(escalations: list[str], include_mutating: bool = True
             escalations.append(f"{label} unhealthy — {url}: {problem}")
 
 
+# Ingest sources record their own health in .preston-check/state/<source>.json (the runner
+# counts failed requests; see tools/ingest_runner.py). A per-source failure is non-fatal by
+# design, which is also how ThreatFox's retired export URL (HTTP 410) went unnoticed for 50
+# days under "1/1 sources succeeded". Reading that state from outside the workflow is the
+# only place a dead source can reach a human.
+INGEST_STATE_DIR = ROOT / ".preston-check" / "state"
+INGEST_FAILURE_THRESHOLD = 3
+INGEST_STALE_HOURS = 72
+# Tier-3 commercial feed stub: no vendor is configured, so it never succeeds by design.
+INGEST_HEALTH_IGNORE = {"partner_feed"}
+
+
+def _parse_ts(value: object) -> datetime.datetime | None:
+    """An ISO timestamp as an aware datetime, or None. State files mix naive and Z forms."""
+    if not value:
+        return None
+    try:
+        ts = datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return ts if ts.tzinfo else ts.replace(tzinfo=datetime.timezone.utc)
+
+
+def check_ingest_health(escalations: list[str], now: datetime.datetime | None = None,
+                        state_dir: Path = INGEST_STATE_DIR) -> None:
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    if not state_dir.is_dir():
+        return
+    for path in sorted(state_dir.glob("*.json")):
+        name = path.stem
+        if name in INGEST_HEALTH_IGNORE:
+            continue
+        try:
+            state = json.loads(path.read_text())
+        except (OSError, ValueError):
+            escalations.append(f"ingest source {name}: its state file is unreadable ({path.name})")
+            continue
+        if str(state.get("status", "")).startswith("skipped"):
+            continue  # deliberately unconfigured, and says so in its own status
+        reasons: list[str] = []
+        failures = int(state.get("consecutive_failures") or 0)
+        if failures >= INGEST_FAILURE_THRESHOLD:
+            reasons.append(f"{failures} consecutive failures, last error: {str(state.get('last_error', 'unknown'))[:160]}")
+        last_ok = _parse_ts(state.get("last_successful_fetch"))
+        if last_ok and not reasons:
+            age = (now - last_ok).total_seconds() / 3600
+            if age > INGEST_STALE_HOURS:
+                reasons.append(f"no successful fetch for {age:.0f}h")
+        if reasons:
+            escalations.append(f"ingest source {name} is not delivering: " + "; ".join(reasons))
+
+
 ALERT_LABEL = "watchdog-alert"
 ALERT_TITLE = "Pipeline watchdog: needs attention, and the alert e-mail did not arrive"
 
@@ -441,6 +495,9 @@ def main() -> int:
 
     # 5b — the public surfaces users touch, probed from outside.
     check_public_endpoints(escalations, include_mutating=not args.dry_run)
+
+    # 5c — ingest sources record their own health; read it from outside the workflow.
+    check_ingest_health(escalations)
 
     # 6 — report.
     lines = ["Pipeline watchdog report", f"repo: {REPO}", ""]
