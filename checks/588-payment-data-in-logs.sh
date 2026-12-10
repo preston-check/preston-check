@@ -73,6 +73,27 @@ _pq_show() {
 }
 # --- scan-common:end
 
+# --- fin-parse:begin (byte-identical in P-580..P-588; the family test enforces it)
+# A parser that fails (awk error, unreadable file) must never read as "nothing found": the failure is
+# remembered, no PASS or SKIP is recorded for the site that failed, and the check ends in a WARN that
+# names the files the parser was given. Output is collected into the variable named by $1, and the
+# parser's status never depends on a reader that exits early.
+_FIN_PARSE_BAD=""
+_FIN_SITE_OK=1
+_fin_note_fail() { _FIN_SITE_OK=0; _FIN_PARSE_BAD="$_FIN_PARSE_BAD$1"$'\n'; }
+_fin_awk() {
+  local _o _rc
+  _o="$(set -o pipefail; printf '%s\n' "$2" | tr '\n' '\0' | PFX="$SRC/" LC_ALL=C xargs -0 awk "$3" 2>/dev/null)"; _rc=$?
+  _FIN_SITE_OK=1
+  [[ "$_rc" -eq 0 ]] || _fin_note_fail "$2"
+  printf -v "$1" '%s' "$_o"
+}
+_fin_parse_report() {
+  [[ -n "$_FIN_PARSE_BAD" ]] || return 0
+  record "WARN" "$1 Parser coverage" "A file could not be parsed (awk failed); findings above may be incomplete" "$(printf '%s\n' "$_FIN_PARSE_BAD" | sed '/^$/d;s/$/:1/' | _pq_show)"
+}
+# --- fin-parse:end
+
 # A logging call, the sensitive names it may carry, and what counts as already protected.
 LOGC='(^|[^A-Za-z0-9_])(log|logger|logging|console|print|println|printf|puts|slog|winston|pino|bunyan|syslog|nslog)[A-Za-z_.]*[[:space:]]*\('
 SENS='card[_ -]?(number|no|num)|cardnumber|(^|[^a-z0-9])(pan|cvv2?|cvc2?|cvn|ssn|pin)([^a-z0-9]|$)|security[_ -]?code|social[_ -]?security|(national|tax)[_ -]?id|id[_ -]?(document|doc)|document[_ -]?(path|image|scan)|passport|track[_ -]?[12]|magstripe|pin[_ -]?block'
@@ -141,12 +162,14 @@ else
   if [[ -z "$cfg_files" ]]; then
     record "SKIP" "P-588 Debug logging in production" "No log-level configuration found"
   else
-    dbg_hits="$(printf '%s\n' "$cfg_files" | tr '\n' '\0' | PFX="$SRC/" xargs -0 awk "$AWK_DBG" 2>/dev/null)"
+    _fin_awk dbg_hits "$cfg_files" "$AWK_DBG"
     if [[ -n "$dbg_hits" ]]; then
       cnt=$(printf '%s\n' "$dbg_hits" | wc -l | tr -d ' ')
       record "WARN" "P-588 Debug logging in production" "$cnt production configuration line(s) set a debug, trace or all log level, which writes request and payment detail to the log store" "$(printf '%s\n' "$dbg_hits" | _pq_show)"
-    else
+    elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
       record "PASS" "P-588 Debug logging in production" "No production configuration sets a debug or trace log level"
     fi
   fi
 fi
+
+_fin_parse_report "P-588"

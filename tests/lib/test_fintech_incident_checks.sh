@@ -295,3 +295,143 @@ assert "every check names at least one file:line location on the bad tree" "$fi_
 # Fixtures hold no real secret shapes.
 fi_shapes=$(grep -rIlE 'AKIA[0-9A-Z]{16}|sk_live_|whsec_|-----BEGIN [A-Z ]*PRIVATE KEY-----|ghp_[A-Za-z0-9]{20}|xox[bp]-' "$FI_BAD" "$FI_CLEAN" "$FI_EMPTY" 2>/dev/null || true)
 assert "fixture trees contain no real credential shapes" "$fi_shapes" ""
+
+# ---------------------------------------------------------------------------
+# Parser failures and pipeline status. Two review findings, one category each:
+#
+# 1. A parser (awk) that fails must never read as "nothing found". The sites are
+#    wrapped by _fin_awk, which keeps the status; the failed site records no PASS
+#    or SKIP, and the check ends in a WARN naming the files it was given.
+# 2. A status must never come from a pipeline whose reader exits early. Under
+#    pipefail, `printf "$big" | grep -q x` takes SIGPIPE once the output outgrows
+#    the pipe buffer, `! pipeline` is then true, and a check that has findings
+#    reports SKIP. The readers are here-strings now.
+# ---------------------------------------------------------------------------
+FI_PARSE_REF=$(sed -n '/# --- fin-parse:begin/,/# --- fin-parse:end/p' "$(fin 580)" | cksum)
+assert_true "the parser-coverage block in P-580 is non-empty" \
+  "$([[ -n "$(sed -n '/# --- fin-parse:begin/,/# --- fin-parse:end/p' "$(fin 580)")" ]] && echo true || echo false)"
+for n in $FI_IDS; do
+  f="$(fin $n)"
+  assert "P-$n parser-coverage block is identical to P-580's" \
+    "$(sed -n '/# --- fin-parse:begin/,/# --- fin-parse:end/p' "$f" | cksum)" "$FI_PARSE_REF"
+  assert "P-$n carries the fin-parse begin and end markers exactly once" \
+    "$(grep -cE '^# --- fin-parse:(begin|end)' "$f")" "2"
+  assert "P-$n runs every awk parser through _fin_awk (one xargs awk call, in the helper)" \
+    "$(grep -c 'xargs -0 awk' "$f" | tr -d ' ')" "1"
+  assert "P-$n has no pipe into grep -q (an early-exiting reader under pipefail)" \
+    "$(grep -cE '\|[[:space:]]*(grep|egrep)[[:space:]]+-[a-zA-Z]*q' "$f" | tr -d ' ')" "0"
+  assert "P-$n ends by reporting parser coverage" \
+    "$(tail -n 1 "$f")" "_fin_parse_report \"P-$n\""
+done
+
+# A parser that fails like a broken or unsupported awk: every multi-line awk program (the checks'
+# parsers) exits 2; one-line filters, which the shared helper block also uses, still work.
+fi_shim=$(mktemp -d)
+fi_real_awk="$(command -v awk)"
+cat > "$fi_shim/awk" <<SHIM
+#!/bin/bash
+for a in "\$@"; do
+  case "\$a" in *\$'\n'*) echo "awk: parser error" >&2; exit 2 ;; esac
+done
+exec "$fi_real_awk" "\$@"
+SHIM
+chmod +x "$fi_shim/awk"
+
+# assert_fin_absent <description> <check_file> <fixture_dir> <status> <label>
+assert_fin_absent() {
+  local desc="$1" check_file="$2" fixture="$3" status="$4" label="$5" out hit
+  out=$(run_check_output "$check_file" "$fixture")
+  hit=$(printf '%s\n' "$out" | grep -F "RESULT:$status:" | grep -F "$label" || true)
+  if [[ -z "$hit" ]]; then
+    PASS=$((PASS+1)); echo "  PASS: $desc"
+  else
+    FAIL=$((FAIL+1)); FAIL_NAMES+=("$desc"); echo "  FAIL: $desc"
+    printf '%s\n' "$hit" | sed 's/^/      /'
+  fi
+}
+
+fi_awk_labels() {
+  case "$1" in
+    580) echo "Cross-account role trust|Entra ID credentials and permissions|GCP owner and editor bindings" ;;
+    581) echo "Keys stored beside ciphertext|Key file beside encrypted data|Secrets in function environments" ;;
+    582) echo "Signature check skipped without header|Algorithm fallback accepts|Payload trusted without re-fetch" ;;
+    583) echo "Third-party scripts without SRI|Permissive CSP" ;;
+    584) echo "Non-prod bridged to prod|Non-prod uses prod endpoints|Non-prod exposed to the internet" ;;
+    585) echo "Payment initiation auth" ;;
+    586) echo "Refresh tokens without expiry|Retired integration credentials" ;;
+    587) echo "Phishing-resistant MFA|MFA off in IdP policy|Weak factors sufficient|Phishing-resistant authenticator" ;;
+    588) echo "Debug logging in production" ;;
+  esac
+}
+
+fi_saved_path="$PATH"
+export PATH="$fi_shim:$PATH"
+for n in $FI_IDS; do
+  assert_warns "P-$n warns that a file could not be parsed when awk fails (bad tree)"   "$(fin $n)" "$FI_BAD"   "Parser coverage"
+  assert_warns "P-$n warns that a file could not be parsed when awk fails (clean tree)" "$(fin $n)" "$FI_CLEAN" "Parser coverage"
+  while IFS= read -r label; do
+    assert_fin_absent "P-$n records no PASS for '$label' when its parser failed" "$(fin $n)" "$FI_BAD" "PASS" "$label"
+    assert_fin_absent "P-$n records no SKIP for '$label' when its parser failed" "$(fin $n)" "$FI_BAD" "SKIP" "$label"
+  done <<< "$(fi_awk_labels "$n" | tr '|' '\n')"
+done
+export PATH="$fi_saved_path"
+
+# The report fires only on a real failure: with a working awk none of the trees produces it, and an
+# empty tree (nothing handed to a parser) does not either, even under the failing awk.
+for n in $FI_IDS; do
+  for tree in "$FI_BAD" "$FI_CLEAN" "$FI_EMPTY"; do
+    assert_fin_absent "P-$n reports no parser failure with a working awk ($(basename "$tree"))" "$(fin $n)" "$tree" "WARN" "Parser coverage"
+  done
+  # P-581's key-beside-dump parser always runs, over the output of its own find, so it is the one
+  # parser that is exercised (and can fail) on a tree with nothing to scan.
+  [[ "$n" != "581" ]] || continue
+  export PATH="$fi_shim:$PATH"
+  assert_fin_absent "P-$n reports no parser failure on the empty tree even with a failing awk" "$(fin $n)" "$FI_EMPTY" "WARN" "Parser coverage"
+  export PATH="$fi_saved_path"
+done
+export PATH="$fi_shim:$PATH"
+assert_warns "P-581 reports a failed parser even on the empty tree: its key-file parser always runs" "$(fin 581)" "$FI_EMPTY" "Parser coverage"
+export PATH="$fi_saved_path"
+rm -rf "$fi_shim"
+
+# fin_run_strict <check_file> <fixture_dir>: as the real runner executes a check, under pipefail.
+fin_run_strict() {
+  _HARNESS_FIXTURE="$2" _HARNESS_CHECK="$1" bash --noprofile --norc <<'FINSTRICT' 2>/dev/null
+unset -f grep 2>/dev/null || true
+set -uo pipefail
+record() { printf 'RESULT:%s:%s\n' "$1" "$2"; }
+SOURCE_DIR="$_HARNESS_FIXTURE"
+source "$_HARNESS_CHECK"
+FINSTRICT
+}
+
+# A tree whose parser output is far larger than the 64 KB pipe buffer: a thousand non-production
+# environment files (P-584 prints one S line each, with its long path) and a thousand identity-provider
+# policy files (P-587 prints one H line each), plus the bad tree's real findings and a passkey policy
+# that sorts first so the W line is among the earliest output.
+fi_big=$(mktemp -d)
+mkdir -p "$fi_big/infra"
+cp "$FI_BAD/infra/network.tf" "$FI_BAD/infra/idp.tf" "$fi_big/infra/"
+fi_pad="$(printf '%0120d' 0)"
+printf 'resource "okta_policy_mfa" "passkeys" {\n  name = "passkeys"\n  webauthn = true\n}\n' > "$fi_big/infra/aaa-passkeys.tf"
+fi_i=0
+while [[ $fi_i -lt 1000 ]]; do
+  printf 'resource "aws_s3_bucket" "b" {\n  bucket = "x"\n}\n' > "$fi_big/infra/staging-$fi_i-$fi_pad.tf"
+  printf 'resource "okta_policy_rule_signon" "p" {\n  name = "x"\n}\n' > "$fi_big/infra/idp-$fi_i-$fi_pad.tf"
+  fi_i=$((fi_i + 1))
+done
+
+fi_out584="$(fin_run_strict "$(fin 584)" "$fi_big")"
+assert "P-584 under pipefail reports the bridge when its parser output exceeds the pipe buffer" \
+  "$(printf '%s\n' "$fi_out584" | grep -c '^RESULT:WARN:P-584 Non-prod bridged to prod')" "1"
+assert "P-584 under pipefail does not SKIP when its parser output exceeds the pipe buffer" \
+  "$(printf '%s\n' "$fi_out584" | grep -c '^RESULT:SKIP:P-584')" "0"
+
+fi_out587="$(fin_run_strict "$(fin 587)" "$fi_big")"
+assert "P-587 under pipefail reports MFA off when its parser output exceeds the pipe buffer" \
+  "$(printf '%s\n' "$fi_out587" | grep -c '^RESULT:WARN:P-587 MFA off in IdP policy')" "1"
+assert "P-587 under pipefail does not SKIP when its parser output exceeds the pipe buffer" \
+  "$(printf '%s\n' "$fi_out587" | grep -c '^RESULT:SKIP:P-587')" "0"
+assert "P-587 under pipefail sees the passkey policy when its parser output exceeds the pipe buffer" \
+  "$(printf '%s\n' "$fi_out587" | grep -c '^RESULT:PASS:P-587 Phishing-resistant authenticator')" "1"
+rm -rf "$fi_big"

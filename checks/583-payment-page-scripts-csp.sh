@@ -73,6 +73,27 @@ _pq_show() {
 }
 # --- scan-common:end
 
+# --- fin-parse:begin (byte-identical in P-580..P-588; the family test enforces it)
+# A parser that fails (awk error, unreadable file) must never read as "nothing found": the failure is
+# remembered, no PASS or SKIP is recorded for the site that failed, and the check ends in a WARN that
+# names the files the parser was given. Output is collected into the variable named by $1, and the
+# parser's status never depends on a reader that exits early.
+_FIN_PARSE_BAD=""
+_FIN_SITE_OK=1
+_fin_note_fail() { _FIN_SITE_OK=0; _FIN_PARSE_BAD="$_FIN_PARSE_BAD$1"$'\n'; }
+_fin_awk() {
+  local _o _rc
+  _o="$(set -o pipefail; printf '%s\n' "$2" | tr '\n' '\0' | PFX="$SRC/" LC_ALL=C xargs -0 awk "$3" 2>/dev/null)"; _rc=$?
+  _FIN_SITE_OK=1
+  [[ "$_rc" -eq 0 ]] || _fin_note_fail "$2"
+  printf -v "$1" '%s' "$_o"
+}
+_fin_parse_report() {
+  [[ -n "$_FIN_PARSE_BAD" ]] || return 0
+  record "WARN" "$1 Parser coverage" "A file could not be parsed (awk failed); findings above may be incomplete" "$(printf '%s\n' "$_FIN_PARSE_BAD" | sed '/^$/d;s/$/:1/' | _pq_show)"
+}
+# --- fin-parse:end
+
 # Markup and template files that can carry a script tag or a CSP meta tag.
 _P583_MARKUP=(--include='*.html' --include='*.htm' --include='*.ejs' --include='*.hbs' --include='*.handlebars' --include='*.erb' --include='*.twig' --include='*.jinja' --include='*.jinja2' --include='*.j2' --include='*.njk' --include='*.liquid' --include='*.mustache' --include='*.vue' --include='*.svelte' --include='*.cshtml' --include='*.razor' --include='*.jsx' --include='*.tsx' --include='*.php')
 # What makes a file a payment page: its path, or card-entry markup and payment SDK calls in it.
@@ -145,11 +166,11 @@ sri_files="$(printf '%s\n%s\n' "$page_files" "$route_files" | sed '/^$/d' | LC_A
 if [[ -z "$sri_files" ]]; then
   record "SKIP" "P-583 Third-party scripts without SRI" "No checkout, payment or card pages found"
 else
-  sri_hits="$(printf '%s\n' "$sri_files" | tr '\n' '\0' | xargs -0 awk "$AWK_SRI" 2>/dev/null)"
+  _fin_awk sri_hits "$sri_files" "$AWK_SRI"
   if [[ -n "$sri_hits" ]]; then
     cnt=$(printf '%s\n' "$sri_hits" | wc -l | tr -d ' ')
     record "WARN" "P-583 Third-party scripts without SRI" "$cnt externally hosted script(s) on a payment page carry no integrity attribute: a change at the third party runs in the cardholder's browser" "$(printf '%s\n' "$sri_hits" | _pq_show)"
-  else
+  elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
     record "PASS" "P-583 Third-party scripts without SRI" "Every externally hosted script on a payment page carries an integrity attribute"
   fi
 fi
@@ -158,11 +179,11 @@ csp_files="$(_pq_files -i "$CSP_RE" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" "${_P583_M
 if [[ -z "$csp_files" ]]; then
   record "SKIP" "P-583 Permissive CSP" "No Content-Security-Policy configuration found"
 else
-  csp_hits="$(printf '%s\n' "$csp_files" | tr '\n' '\0' | xargs -0 awk "$AWK_CSP" 2>/dev/null)"
+  _fin_awk csp_hits "$csp_files" "$AWK_CSP"
   if [[ -n "$csp_hits" ]]; then
     cnt=$(printf '%s\n' "$csp_hits" | wc -l | tr -d ' ')
     record "WARN" "P-583 Permissive CSP" "$cnt Content-Security-Policy line(s) allow unsafe-inline or unsafe-eval in script-src or default-src, or a wildcard script-src or connect-src" "$(printf '%s\n' "$csp_hits" | _pq_show)"
-  else
+  elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
     record "PASS" "P-583 Permissive CSP" "No Content-Security-Policy allows unsafe-inline, unsafe-eval or a wildcard script or connect source"
   fi
 fi
@@ -174,3 +195,5 @@ elif [[ -n "$csp_files" ]]; then
 else
   record "WARN" "P-583 CSP on payment pages" "Payment pages exist but no Content-Security-Policy is defined anywhere in the repository, so nothing limits or reports a tampered script" "$(printf '%s\n' "$page_files" | head -10 | sed 's/$/:1/' | _pq_show)"
 fi
+
+_fin_parse_report "P-583"

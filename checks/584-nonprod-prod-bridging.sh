@@ -73,6 +73,27 @@ _pq_show() {
 }
 # --- scan-common:end
 
+# --- fin-parse:begin (byte-identical in P-580..P-588; the family test enforces it)
+# A parser that fails (awk error, unreadable file) must never read as "nothing found": the failure is
+# remembered, no PASS or SKIP is recorded for the site that failed, and the check ends in a WARN that
+# names the files the parser was given. Output is collected into the variable named by $1, and the
+# parser's status never depends on a reader that exits early.
+_FIN_PARSE_BAD=""
+_FIN_SITE_OK=1
+_fin_note_fail() { _FIN_SITE_OK=0; _FIN_PARSE_BAD="$_FIN_PARSE_BAD$1"$'\n'; }
+_fin_awk() {
+  local _o _rc
+  _o="$(set -o pipefail; printf '%s\n' "$2" | tr '\n' '\0' | PFX="$SRC/" LC_ALL=C xargs -0 awk "$3" 2>/dev/null)"; _rc=$?
+  _FIN_SITE_OK=1
+  [[ "$_rc" -eq 0 ]] || _fin_note_fail "$2"
+  printf -v "$1" '%s' "$_o"
+}
+_fin_parse_report() {
+  [[ -n "$_FIN_PARSE_BAD" ]] || return 0
+  record "WARN" "$1 Parser coverage" "A file could not be parsed (awk failed); findings above may be incomplete" "$(printf '%s\n' "$_FIN_PARSE_BAD" | sed '/^$/d;s/$/:1/' | _pq_show)"
+}
+# --- fin-parse:end
+
 # One pass per file. Output lines are tagged: B (non-production bridged to production), X (a
 # non-production configuration file that points at production), O (non-production ingress from
 # anywhere), S (the file belongs to a non-production environment, so the check applies).
@@ -155,9 +176,11 @@ np_files="$( { _pq_files '.' "${_P584_INC[@]}" | PFX="$SRC/" awk '{ r = $0; p = 
 if [[ -z "$np_files" ]]; then
   record "SKIP" "P-584 Non-prod bridged to prod" "No non-production environment definitions found"
 else
-  np_out="$(printf '%s\n' "$np_files" | tr '\n' '\0' | PFX="$SRC/" xargs -0 awk "$AWK_NP" 2>/dev/null)"
-  if ! printf '%s\n' "$np_out" | grep -q '^S '; then
-    record "SKIP" "P-584 Non-prod bridged to prod" "No non-production environment definitions found"
+  np_out=""; _fin_awk np_out "$np_files" "$AWK_NP"
+  if ! grep -q '^S ' <<< "$np_out"; then
+    if [[ "$_FIN_SITE_OK" -eq 1 ]]; then
+      record "SKIP" "P-584 Non-prod bridged to prod" "No non-production environment definitions found"
+    fi
   else
     bridge_hits="$(printf '%s\n' "$np_out" | sed -n 's/^B //p')"
     cfg_hits="$(printf '%s\n' "$np_out" | sed -n 's/^X //p')"
@@ -166,20 +189,22 @@ else
     if [[ -n "$bridge_hits" ]]; then
       cnt=$(printf '%s\n' "$bridge_hits" | wc -l | tr -d ' ')
       record "WARN" "P-584 Non-prod bridged to prod" "$cnt peering link(s) or non-production resource(s) reach production: a network link, VPC, subnet, module, variable or secret of production is referenced from a non-production environment" "$(printf '%s\n' "$bridge_hits" | _pq_show)"
-    else
+    elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
       record "PASS" "P-584 Non-prod bridged to prod" "No non-production resource peers with or references production"
     fi
     if [[ -n "$cfg_hits" ]]; then
       cnt=$(printf '%s\n' "$cfg_hits" | wc -l | tr -d ' ')
       record "WARN" "P-584 Non-prod uses prod endpoints" "$cnt line(s) in non-production configuration point at a production host, database, bucket, queue or secret" "$(printf '%s\n' "$cfg_hits" | _pq_show)"
-    else
+    elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
       record "PASS" "P-584 Non-prod uses prod endpoints" "No non-production configuration points at production endpoints or secrets"
     fi
     if [[ -n "$open_hits" ]]; then
       cnt=$(printf '%s\n' "$open_hits" | wc -l | tr -d ' ')
       record "WARN" "P-584 Non-prod exposed to the internet" "$cnt non-production ingress rule(s) accept traffic from 0.0.0.0/0 or ::/0" "$(printf '%s\n' "$open_hits" | _pq_show)"
-    else
+    elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
       record "PASS" "P-584 Non-prod exposed to the internet" "No non-production ingress rule accepts traffic from anywhere"
     fi
   fi
 fi
+
+_fin_parse_report "P-584"

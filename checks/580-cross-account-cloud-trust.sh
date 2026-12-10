@@ -73,6 +73,27 @@ _pq_show() {
 }
 # --- scan-common:end
 
+# --- fin-parse:begin (byte-identical in P-580..P-588; the family test enforces it)
+# A parser that fails (awk error, unreadable file) must never read as "nothing found": the failure is
+# remembered, no PASS or SKIP is recorded for the site that failed, and the check ends in a WARN that
+# names the files the parser was given. Output is collected into the variable named by $1, and the
+# parser's status never depends on a reader that exits early.
+_FIN_PARSE_BAD=""
+_FIN_SITE_OK=1
+_fin_note_fail() { _FIN_SITE_OK=0; _FIN_PARSE_BAD="$_FIN_PARSE_BAD$1"$'\n'; }
+_fin_awk() {
+  local _o _rc
+  _o="$(set -o pipefail; printf '%s\n' "$2" | tr '\n' '\0' | PFX="$SRC/" LC_ALL=C xargs -0 awk "$3" 2>/dev/null)"; _rc=$?
+  _FIN_SITE_OK=1
+  [[ "$_rc" -eq 0 ]] || _fin_note_fail "$2"
+  printf -v "$1" '%s' "$_o"
+}
+_fin_parse_report() {
+  [[ -n "$_FIN_PARSE_BAD" ]] || return 0
+  record "WARN" "$1 Parser coverage" "A file could not be parsed (awk failed); findings above may be incomplete" "$(printf '%s\n' "$_FIN_PARSE_BAD" | sed '/^$/d;s/$/:1/' | _pq_show)"
+}
+# --- fin-parse:end
+
 # --- AWS: sts:AssumeRole trust that names another account's root or a wildcard, with no Condition ---
 # The statement is found by indentation: from the nearest enclosing statement opener up to the next
 # line that is not indented deeper. If no opener is found within 40 lines the whole file is the unit.
@@ -193,11 +214,11 @@ aws_files="$(_pq_files 'AssumeRole' "${_PQ_CONF[@]}")"
 if [[ -z "$aws_files" ]]; then
   record "SKIP" "P-580 Cross-account role trust" "No IAM role trust policy found"
 else
-  aws_hits="$(printf '%s\n' "$aws_files" | tr '\n' '\0' | xargs -0 awk "$AWK_AWS" 2>/dev/null)"
+  _fin_awk aws_hits "$aws_files" "$AWK_AWS"
   if [[ -n "$aws_hits" ]]; then
     cnt=$(printf '%s\n' "$aws_hits" | wc -l | tr -d ' ')
     record "WARN" "P-580 Cross-account role trust" "$cnt AssumeRole trust statement(s) name another account's root or a wildcard principal with no Condition (sts:ExternalId, aws:SourceIp, aws:PrincipalOrgID, aws:SourceArn)" "$(printf '%s\n' "$aws_hits" | _pq_show)"
-  else
+  elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
     record "PASS" "P-580 Cross-account role trust" "Every AssumeRole trust statement is scoped to a named principal or carries a Condition"
   fi
 fi
@@ -206,13 +227,13 @@ entra_files="$(_pq_files "$ENTRA_CTX" "${_PQ_CONF[@]}" --include='*.bicep')"
 if [[ -z "$entra_files" ]]; then
   record "SKIP" "P-580 Entra ID credentials and permissions" "No Entra ID application or service-principal definitions found"
 else
-  pw_hits="$(printf '%s\n' "$entra_files" | tr '\n' '\0' | xargs -0 awk "$AWK_AZ" 2>/dev/null)"
+  pw_hits=""; _fin_awk pw_hits "$entra_files" "$AWK_AZ"
   perm_hits="$(_pq_scan "$PERM_RE" "${_PQ_CONF[@]}" --include='*.bicep' | awk -F: '{ t = $0; sub(/^[^:]*:[^:]*:/, "", t); if (t !~ /oauth2|[Dd]elegated|[Ss]cope/) print }' | ENTRA="$entra_files" awk -F: 'BEGIN { c = split(ENVIRON["ENTRA"], a, "\n"); for (q = 1; q <= c; q++) ok[a[q]] = 1 } ($1 in ok)')"
   entra_hits="$(printf '%s\n%s\n' "$pw_hits" "$perm_hits" | sed '/^$/d')"
   if [[ -n "$entra_hits" ]]; then
     cnt=$(printf '%s\n' "$entra_hits" | wc -l | tr -d ' ')
     record "WARN" "P-580 Entra ID credentials and permissions" "$cnt Entra ID finding(s): a password with no end date or a lifetime over one year, or a standing application permission (Directory.ReadWrite.All, Mail.ReadWrite, User.Read.All and similar)" "$(printf '%s\n' "$entra_hits" | _pq_show)"
-  else
+  elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
     record "PASS" "P-580 Entra ID credentials and permissions" "Entra ID passwords carry an end date within a year and no tenant-wide application permission is requested"
   fi
 fi
@@ -221,11 +242,13 @@ gcp_files="$(_pq_files "$GCP_CTX" "${_PQ_CONF[@]}")"
 if [[ -z "$gcp_files" ]]; then
   record "SKIP" "P-580 GCP owner and editor bindings" "No GCP IAM bindings found"
 else
-  gcp_hits="$(printf '%s\n' "$gcp_files" | tr '\n' '\0' | xargs -0 awk "$AWK_GCP" 2>/dev/null)"
+  _fin_awk gcp_hits "$gcp_files" "$AWK_GCP"
   if [[ -n "$gcp_hits" ]]; then
     cnt=$(printf '%s\n' "$gcp_hits" | wc -l | tr -d ' ')
     record "WARN" "P-580 GCP owner and editor bindings" "$cnt binding(s) give roles/owner or roles/editor to allUsers or to a service account of another project" "$(printf '%s\n' "$gcp_hits" | _pq_show)"
-  else
+  elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
     record "PASS" "P-580 GCP owner and editor bindings" "No roles/owner or roles/editor binding to allUsers or an external service account"
   fi
 fi
+
+_fin_parse_report "P-580"

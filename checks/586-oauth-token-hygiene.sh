@@ -73,6 +73,27 @@ _pq_show() {
 }
 # --- scan-common:end
 
+# --- fin-parse:begin (byte-identical in P-580..P-588; the family test enforces it)
+# A parser that fails (awk error, unreadable file) must never read as "nothing found": the failure is
+# remembered, no PASS or SKIP is recorded for the site that failed, and the check ends in a WARN that
+# names the files the parser was given. Output is collected into the variable named by $1, and the
+# parser's status never depends on a reader that exits early.
+_FIN_PARSE_BAD=""
+_FIN_SITE_OK=1
+_fin_note_fail() { _FIN_SITE_OK=0; _FIN_PARSE_BAD="$_FIN_PARSE_BAD$1"$'\n'; }
+_fin_awk() {
+  local _o _rc
+  _o="$(set -o pipefail; printf '%s\n' "$2" | tr '\n' '\0' | PFX="$SRC/" LC_ALL=C xargs -0 awk "$3" 2>/dev/null)"; _rc=$?
+  _FIN_SITE_OK=1
+  [[ "$_rc" -eq 0 ]] || _fin_note_fail "$2"
+  printf -v "$1" '%s' "$_o"
+}
+_fin_parse_report() {
+  [[ -n "$_FIN_PARSE_BAD" ]] || return 0
+  record "WARN" "$1 Parser coverage" "A file could not be parsed (awk failed); findings above may be incomplete" "$(printf '%s\n' "$_FIN_PARSE_BAD" | sed '/^$/d;s/$/:1/' | _pq_show)"
+}
+# --- fin-parse:end
+
 # A refresh-token column or field with no expiry, rotation or revocation anywhere in the same file.
 # A definition is a name followed by a type or a column constructor, so reading a token does not count.
 AWK_RT='
@@ -137,13 +158,14 @@ else
   # 2. Persisted refresh tokens with no expiry or rotation.
   rt_files="$(_pq_files -i 'refresh_?token' "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" --include='*.prisma')"
   rt_hits=""
+  _FIN_SITE_OK=1
   if [[ -n "$rt_files" ]]; then
-    rt_hits="$(printf '%s\n' "$rt_files" | tr '\n' '\0' | xargs -0 awk "$AWK_RT" 2>/dev/null)"
+    _fin_awk rt_hits "$rt_files" "$AWK_RT"
   fi
   if [[ -n "$rt_hits" ]]; then
     cnt=$(printf '%s\n' "$rt_hits" | wc -l | tr -d ' ')
     record "WARN" "P-586 Refresh tokens without expiry" "$cnt file(s) persist a refresh token with no expiry, rotation, revocation or lifetime anywhere in the same file" "$(printf '%s\n' "$rt_hits" | _pq_show)"
-  else
+  elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
     record "PASS" "P-586 Refresh tokens without expiry" "No persisted refresh token is defined without an expiry or rotation marker"
   fi
 
@@ -162,13 +184,16 @@ else
   # Only files that hold both a retirement note and a literal credential are read line by line.
   ret_files="$( { _pq_files -i 'retired|decommission|deprecated|no longer|unused|obsolete|sunset|legacy integration|old integration|integration (is )?(disabled|removed)' "${_PQ_CODE[@]}" "${_PQ_CONF[@]}"; _pq_files -i "(client_?secret|refresh_?token|access_?token|api_?key|service_?account|private_?key|webhook_?secret|secret_?key)[^=:]*[:=][[:space:]]*[\"'][^\"' \$]" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}"; } | LC_ALL=C sort | uniq -d )"
   ret_hits=""
+  _FIN_SITE_OK=1
   if [[ -n "$ret_files" ]]; then
-    ret_hits="$(printf '%s\n' "$ret_files" | tr '\n' '\0' | xargs -0 awk "$AWK_RET" 2>/dev/null)"
+    _fin_awk ret_hits "$ret_files" "$AWK_RET"
   fi
   if [[ -n "$ret_hits" ]]; then
     cnt=$(printf '%s\n' "$ret_hits" | wc -l | tr -d ' ')
     record "WARN" "P-586 Retired integration credentials" "$cnt literal credential(s) sit next to a note that the integration is retired, deprecated or unused: revoke them at the provider and delete them here" "$(printf '%s\n' "$ret_hits" | _pq_show)"
-  else
+  elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
     record "PASS" "P-586 Retired integration credentials" "No literal credential is marked as belonging to a retired integration"
   fi
 fi
+
+_fin_parse_report "P-586"

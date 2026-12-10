@@ -73,6 +73,27 @@ _pq_show() {
 }
 # --- scan-common:end
 
+# --- fin-parse:begin (byte-identical in P-580..P-588; the family test enforces it)
+# A parser that fails (awk error, unreadable file) must never read as "nothing found": the failure is
+# remembered, no PASS or SKIP is recorded for the site that failed, and the check ends in a WARN that
+# names the files the parser was given. Output is collected into the variable named by $1, and the
+# parser's status never depends on a reader that exits early.
+_FIN_PARSE_BAD=""
+_FIN_SITE_OK=1
+_fin_note_fail() { _FIN_SITE_OK=0; _FIN_PARSE_BAD="$_FIN_PARSE_BAD$1"$'\n'; }
+_fin_awk() {
+  local _o _rc
+  _o="$(set -o pipefail; printf '%s\n' "$2" | tr '\n' '\0' | PFX="$SRC/" LC_ALL=C xargs -0 awk "$3" 2>/dev/null)"; _rc=$?
+  _FIN_SITE_OK=1
+  [[ "$_rc" -eq 0 ]] || _fin_note_fail "$2"
+  printf -v "$1" '%s' "$_o"
+}
+_fin_parse_report() {
+  [[ -n "$_FIN_PARSE_BAD" ]] || return 0
+  record "WARN" "$1 Parser coverage" "A file could not be parsed (awk failed); findings above may be incomplete" "$(printf '%s\n' "$_FIN_PARSE_BAD" | sed '/^$/d;s/$/:1/' | _pq_show)"
+}
+# --- fin-parse:end
+
 # A file is reported when it defines a payment-initiation endpoint, reads a static credential from the
 # incoming request (an API-key header, basic auth, a service token), and holds no step-up, dual-control
 # or maker-checker marker. Outbound calls that send the service's own key to a provider are not inbound
@@ -104,11 +125,13 @@ pay_files="$(_pq_files -i "$PAY_ROUTE_RE" "${_PQ_CODE[@]}")"
 if [[ -z "$pay_files" ]]; then
   record "SKIP" "P-585 Payment initiation auth" "No payment, transfer, payout or Pix initiation endpoint found"
 else
-  pay_hits="$(printf '%s\n' "$pay_files" | tr '\n' '\0' | xargs -0 awk "$AWK_PAY" 2>/dev/null)"
+  _fin_awk pay_hits "$pay_files" "$AWK_PAY"
   if [[ -n "$pay_hits" ]]; then
     cnt=$(printf '%s\n' "$pay_hits" | wc -l | tr -d ' ')
     record "WARN" "P-585 Payment initiation auth" "$cnt payment-initiation handler file(s) authorise with a static API key or service credential and hold no step-up, dual-control or maker-checker marker" "$(printf '%s\n' "$pay_hits" | _pq_show)"
-  else
+  elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
     record "PASS" "P-585 Payment initiation auth" "No payment-initiation handler relies on a static credential alone"
   fi
 fi
+
+_fin_parse_report "P-585"

@@ -73,6 +73,27 @@ _pq_show() {
 }
 # --- scan-common:end
 
+# --- fin-parse:begin (byte-identical in P-580..P-588; the family test enforces it)
+# A parser that fails (awk error, unreadable file) must never read as "nothing found": the failure is
+# remembered, no PASS or SKIP is recorded for the site that failed, and the check ends in a WARN that
+# names the files the parser was given. Output is collected into the variable named by $1, and the
+# parser's status never depends on a reader that exits early.
+_FIN_PARSE_BAD=""
+_FIN_SITE_OK=1
+_fin_note_fail() { _FIN_SITE_OK=0; _FIN_PARSE_BAD="$_FIN_PARSE_BAD$1"$'\n'; }
+_fin_awk() {
+  local _o _rc
+  _o="$(set -o pipefail; printf '%s\n' "$2" | tr '\n' '\0' | PFX="$SRC/" LC_ALL=C xargs -0 awk "$3" 2>/dev/null)"; _rc=$?
+  _FIN_SITE_OK=1
+  [[ "$_rc" -eq 0 ]] || _fin_note_fail "$2"
+  printf -v "$1" '%s' "$_o"
+}
+_fin_parse_report() {
+  [[ -n "$_FIN_PARSE_BAD" ]] || return 0
+  record "WARN" "$1 Parser coverage" "A file could not be parsed (awk failed); findings above may be incomplete" "$(printf '%s\n' "$_FIN_PARSE_BAD" | sed '/^$/d;s/$/:1/' | _pq_show)"
+}
+# --- fin-parse:end
+
 # --- Keys defined beside ciphertext, with no KMS/HSM/key-vault reference in the same file ---
 # A field or column definition is a name followed by a type or a column constructor, so a function
 # parameter called encryptionKey does not count. Envelope encryption (a wrapped data key beside the
@@ -152,12 +173,14 @@ enc_files="$(_pq_files -i "$SCHEMA_RE" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" --inclu
 if [[ -z "$enc_files" ]]; then
   record "SKIP" "P-581 Keys stored beside ciphertext" "No encrypted field definitions found"
 else
-  key_out="$(printf '%s\n' "$enc_files" | tr '\n' '\0' | xargs -0 awk "$AWK_KEYS" 2>/dev/null)"
+  key_out=""; _fin_awk key_out "$enc_files" "$AWK_KEYS"
   key_hits="$(printf '%s\n' "$key_out" | grep -v '^@' | sed '/^$/d')"
   if [[ -n "$key_hits" ]]; then
     cnt=$(printf '%s\n' "$key_hits" | wc -l | tr -d ' ')
     record "WARN" "P-581 Keys stored beside ciphertext" "$cnt schema or model file(s) define an encryption, data or wrapped key beside encrypted fields with no KMS, HSM or key-vault reference in the same file" "$(printf '%s\n' "$key_hits" | _pq_show)"
-  elif printf '%s\n' "$key_out" | grep -q '^@surface'; then
+  elif [[ "$_FIN_SITE_OK" -eq 0 ]]; then
+    :
+  elif grep -q '^@surface' <<< "$key_out"; then
     record "PASS" "P-581 Keys stored beside ciphertext" "No key column or field is defined beside encrypted fields without a KMS reference"
   else
     record "SKIP" "P-581 Keys stored beside ciphertext" "No encrypted field definitions found"
@@ -168,13 +191,18 @@ beside_out="$(
   prune=()
   for a in "${_PQ_XD[@]}"; do prune+=(-name "${a#--exclude-dir=}" -prune -o); done
   find "$SRC" "${prune[@]}" -type f \( -name '*.key' -o -name '*.keyfile' -o -name '*.dek' -o -name 'data_key*' -o -name 'wrapped_key*' -o -name 'encryption_key*' -o -name '*.dump' -o -name '*.sql.gz' -o -name '*.bak' -o -name '*.backup' -o -name '*.enc' -o -name '*.encrypted' -o -name '*.gpg' \) -print 2>/dev/null \
-    | SKIP="$_PQ_SKIP" PFX="$SRC/" awk "$AWK_BESIDE"
+    | SKIP="$_PQ_SKIP" PFX="$SRC/" LC_ALL=C awk "$AWK_BESIDE" 2>/dev/null
+  printf '@awk-status %s\n' "${PIPESTATUS[1]}"
 )"
+_FIN_SITE_OK=1
+[[ "$(sed -n 's/^@awk-status //p' <<< "$beside_out")" == "0" ]] || _fin_note_fail "$SRC"
 beside_hits="$(printf '%s\n' "$beside_out" | grep -v '^@' | sed '/^$/d')"
 if [[ -n "$beside_hits" ]]; then
   cnt=$(printf '%s\n' "$beside_hits" | wc -l | tr -d ' ')
   record "WARN" "P-581 Key file beside encrypted data" "$cnt key file(s) sit in the same directory as a dump, backup or encrypted blob they decrypt" "$(printf '%s\n' "$beside_hits" | _pq_show)"
-elif printf '%s\n' "$beside_out" | grep -q '^@surface'; then
+elif [[ "$_FIN_SITE_OK" -eq 0 ]]; then
+  :
+elif grep -q '^@surface' <<< "$beside_out"; then
   record "PASS" "P-581 Key file beside encrypted data" "No key file shares a directory with a dump, backup or encrypted blob"
 else
   record "SKIP" "P-581 Key file beside encrypted data" "No dump, backup or encrypted blob found"
@@ -184,11 +212,13 @@ fn_files="$(_pq_files "$FUNC_CTX" "${_PQ_CONF[@]}")"
 if [[ -z "$fn_files" ]]; then
   record "SKIP" "P-581 Secrets in function environments" "No Lambda, Cloud Functions or Azure Functions definitions found"
 else
-  env_hits="$(printf '%s\n' "$fn_files" | tr '\n' '\0' | xargs -0 awk "$AWK_ENV" 2>/dev/null)"
+  _fin_awk env_hits "$fn_files" "$AWK_ENV"
   if [[ -n "$env_hits" ]]; then
     cnt=$(printf '%s\n' "$env_hits" | wc -l | tr -d ' ')
     record "WARN" "P-581 Secrets in function environments" "$cnt SECRET, TOKEN, PASSWORD or KEY variable(s) in a function environment, readable by anyone who can read the function configuration" "$(printf '%s\n' "$env_hits" | _pq_show)"
-  else
+  elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
     record "PASS" "P-581 Secrets in function environments" "No secret-named variable is set in a function environment block"
   fi
 fi
+
+_fin_parse_report "P-581"

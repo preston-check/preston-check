@@ -73,6 +73,27 @@ _pq_show() {
 }
 # --- scan-common:end
 
+# --- fin-parse:begin (byte-identical in P-580..P-588; the family test enforces it)
+# A parser that fails (awk error, unreadable file) must never read as "nothing found": the failure is
+# remembered, no PASS or SKIP is recorded for the site that failed, and the check ends in a WARN that
+# names the files the parser was given. Output is collected into the variable named by $1, and the
+# parser's status never depends on a reader that exits early.
+_FIN_PARSE_BAD=""
+_FIN_SITE_OK=1
+_fin_note_fail() { _FIN_SITE_OK=0; _FIN_PARSE_BAD="$_FIN_PARSE_BAD$1"$'\n'; }
+_fin_awk() {
+  local _o _rc
+  _o="$(set -o pipefail; printf '%s\n' "$2" | tr '\n' '\0' | PFX="$SRC/" LC_ALL=C xargs -0 awk "$3" 2>/dev/null)"; _rc=$?
+  _FIN_SITE_OK=1
+  [[ "$_rc" -eq 0 ]] || _fin_note_fail "$2"
+  printf -v "$1" '%s' "$_o"
+}
+_fin_parse_report() {
+  [[ -n "$_FIN_PARSE_BAD" ]] || return 0
+  record "WARN" "$1 Parser coverage" "A file could not be parsed (awk failed); findings above may be incomplete" "$(printf '%s\n' "$_FIN_PARSE_BAD" | sed '/^$/d;s/$/:1/' | _pq_show)"
+}
+# --- fin-parse:end
+
 # Identity-provider resources are read one top-level block at a time. Output lines are tagged:
 # H (a policy block, so the check applies), W (the block names a phishing-resistant authenticator),
 # A (MFA off or never prompted), B (a weak factor accepted for privileged or payment users),
@@ -127,30 +148,34 @@ idp_files="$(_pq_files -i 'okta_|azuread_conditional_access_policy|azuread_authe
 if [[ -z "$idp_files" ]]; then
   record "SKIP" "P-587 Phishing-resistant MFA" "No Okta, Entra ID conditional-access or Auth0 policy code found"
 else
-  idp_out="$(printf '%s\n' "$idp_files" | tr '\n' '\0' | xargs -0 awk "$AWK_IDP" 2>/dev/null)"
-  if ! printf '%s\n' "$idp_out" | grep -q '^H '; then
-    record "SKIP" "P-587 Phishing-resistant MFA" "No Okta, Entra ID conditional-access or Auth0 policy code found"
+  idp_out=""; _fin_awk idp_out "$idp_files" "$AWK_IDP"
+  if ! grep -q '^H ' <<< "$idp_out"; then
+    if [[ "$_FIN_SITE_OK" -eq 1 ]]; then
+      record "SKIP" "P-587 Phishing-resistant MFA" "No Okta, Entra ID conditional-access or Auth0 policy code found"
+    fi
   else
     off_hits="$(printf '%s\n' "$idp_out" | sed -n 's/^A //p')"
     weak_hits="$(printf '%s\n' "$idp_out" | sed -n -e 's/^B //p' -e 's/^C //p')"
     if [[ -n "$off_hits" ]]; then
       cnt=$(printf '%s\n' "$off_hits" | wc -l | tr -d ' ')
       record "WARN" "P-587 MFA off in IdP policy" "$cnt identity-provider rule(s) turn MFA off or never prompt for it (mfa_required = false, mfa_prompt NEVER, 1FA, a disabled policy, Guardian policy never)" "$(printf '%s\n' "$off_hits" | _pq_show)"
-    else
+    elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
       record "PASS" "P-587 MFA off in IdP policy" "No identity-provider rule turns MFA off"
     fi
     if [[ -n "$weak_hits" ]]; then
       cnt=$(printf '%s\n' "$weak_hits" | wc -l | tr -d ' ')
       record "WARN" "P-587 Weak factors sufficient" "$cnt identity-provider policy(ies) accept SMS, voice, email or push, or any MFA method, for administrators or payment users" "$(printf '%s\n' "$weak_hits" | _pq_show)"
-    else
+    elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
       record "PASS" "P-587 Weak factors sufficient" "No identity-provider policy accepts SMS, voice, email or push as sufficient for privileged or payment users"
     fi
-    if printf '%s\n' "$idp_out" | grep -q '^W '; then
+    if grep -q '^W ' <<< "$idp_out"; then
       record "PASS" "P-587 Phishing-resistant authenticator" "Identity-provider code names a phishing-resistant authenticator (WebAuthn, FIDO2, passkey, authentication strength)"
-    else
+    elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
       pol_hits="$(printf '%s\n' "$idp_out" | sed -n 's/^H //p')"
       cnt=$(printf '%s\n' "$pol_hits" | wc -l | tr -d ' ')
       record "WARN" "P-587 Phishing-resistant authenticator" "$cnt identity-provider policy(ies) and no WebAuthn, FIDO2, passkey or authentication-strength requirement anywhere: every factor in use can be phished or talked out of a help desk" "$(printf '%s\n' "$pol_hits" | _pq_show)"
     fi
   fi
 fi
+
+_fin_parse_report "P-587"
