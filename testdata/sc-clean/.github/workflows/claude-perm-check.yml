@@ -1,0 +1,18 @@
+name: Claude after a collaborator permission lookup
+on:
+  issue_comment:
+    types: [created]
+permissions:
+  contents: read
+jobs:
+  respond:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@0123456789abcdef0123456789abcdef01234567
+        with:
+          script: |
+            const r = await github.rest.repos.getCollaboratorPermissionLevel({ owner: context.repo.owner, repo: context.repo.repo, username: context.actor });
+            if (!['admin', 'write'].includes(r.data.permission)) core.setFailed('not a collaborator');
+      - uses: anthropics/claude-code-action@0123456789abcdef0123456789abcdef01234567
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}

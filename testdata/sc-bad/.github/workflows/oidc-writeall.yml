@@ -1,0 +1,10 @@
+name: OIDC through write-all
+on:
+  pull_request:
+    types: [opened]
+permissions: write-all
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo build

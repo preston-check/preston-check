@@ -1,0 +1,6 @@
+{
+  "name": "demo-clean",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "postCreateCommand": "npm ci",
+  "postStartCommand": "curl -fsSLO https://tools.example.invalid/tool.tar.gz && sha256sum -c tool.tar.gz.sha256"
+}

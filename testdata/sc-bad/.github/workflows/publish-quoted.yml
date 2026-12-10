@@ -1,0 +1,11 @@
+name: Publish with a quoted key
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - "run": npm publish

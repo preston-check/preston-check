@@ -124,7 +124,7 @@ done
 # ---------------------------------------------------------------------------
 # A fixture the repository ignores would pass here and fail in CI
 # ---------------------------------------------------------------------------
-untracked=$(cd "$ROOT" && for f in $(find testdata/cust-bad testdata/cust-clean testdata/cust-empty -type f); do
+untracked=$(cd "$ROOT" && find testdata/cust-bad testdata/cust-clean testdata/cust-empty -type f | while IFS= read -r f; do
   git ls-files --error-unmatch "$f" >/dev/null 2>&1 || echo "$f"
 done)
 if (cd "$ROOT" && git rev-parse --is-inside-work-tree >/dev/null 2>&1); then
@@ -183,9 +183,20 @@ assert "every finding line is path:line and nothing else" \
 # variable into a sed or awk program (static), and hostile file names must neither run anything nor
 # lose the finding (dynamic).
 # ---------------------------------------------------------------------------
-interp=$(grep -n -E 'sed( -[A-Za-z]+)* "[^"]*\$[{(A-Za-z_]|awk( -[A-Za-z]+)* "[^"]*\$[{(A-Za-z_]' \
+CU_INTERP_RE='sed( -[A-Za-z]+)* "[^"]*\$[{(A-Za-z_]|awk( -[A-Za-z]+)* "[^"]*\$[{(A-Za-z_]'
+# One sanctioned variable program: _SC_AWK, the awk program text of the CI checks. It must only ever be
+# assigned by a quoted heredoc (text written in the check's own source), so no scanned name can reach it.
+cu_prog_only() { grep -vF 'awk "$_SC_AWK"'; }
+cu_prog_assign=$(grep -nE '(^|[^A-Za-z_])_SC_AWK=' "$CHECKS"/56[0-9]-*.sh 2>/dev/null || true)
+assert "_SC_AWK is never assigned directly (only by a quoted heredoc read)" "${cu_prog_assign:-none}" "none"
+cu_prog_read=$(grep -c "read -r -d '' _SC_AWK <<'AWK'" "$CHECKS"/560-*.sh "$CHECKS"/561-*.sh "$CHECKS"/562-*.sh "$CHECKS"/566-*.sh | grep -vc ':1$' || true)
+assert "every check using _SC_AWK assigns it from exactly one quoted heredoc" "$cu_prog_read" "0"
+# The guard itself must discriminate: the sanctioned form passes, any other variable program is caught.
+cu_probe=$(printf '%s\n' 'x awk "$_SC_AWK" y' 'sed "s/$path/x/" f' 'awk "$prog" f' 'awk -F "${x}" f' | grep -nE "$CU_INTERP_RE" | cu_prog_only | wc -l | tr -d ' ')
+assert "the sed/awk interpolation guard flags other variables and allows only _SC_AWK" "$cu_probe" "3"
+interp=$(grep -n -E "$CU_INTERP_RE" \
   "$CHECKS"/36[1-9]-*.sh "$CHECKS"/37[0-8]-*.sh "$CHECKS"/379-*.sh "$CHECKS"/38[0-9]-*.sh "$CHECKS"/39[0-9]-*.sh \
-  "$CHECKS"/56[0-9]-*.sh "$CHECKS"/58[0-9]-*.sh 2>/dev/null || true)
+  "$CHECKS"/56[0-9]-*.sh "$CHECKS"/58[0-9]-*.sh 2>/dev/null | cu_prog_only || true)
 assert "no new check interpolates a variable into a sed or awk program" "${interp:-none}" "none"
 
 hostile=$(mktemp -d)

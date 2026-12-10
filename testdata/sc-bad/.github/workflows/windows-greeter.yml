@@ -1,0 +1,14 @@
+name: Windows greeter
+on:
+  pull_request:
+    types: [opened]
+permissions:
+  contents: read
+jobs:
+  greet:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "Hello"
+
+          echo "Title ${{ github.event.pull_request.title }}"

@@ -1,0 +1,11 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "warm-up",
+      "type": "shell",
+      "command": "./scripts/warm-up.sh",
+      "runOptions": { "runOn": "folderOpen" }
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+name: Comment and quoted run
+on:
+  pull_request:
+    types: [opened]
+permissions:
+  contents: read
+jobs:
+  inject:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          # title: ${{ github.event.pull_request.title }}
+          echo done
+      - run: "echo start
+          ${{ github.head_ref }} end"
+      - "run": echo "${{ github.event.pull_request.body }}"
+      - run: |
+          # dump ${{ toJSON(secrets) }}
+          echo ok
