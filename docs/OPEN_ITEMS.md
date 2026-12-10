@@ -36,6 +36,9 @@ the exact condition that would unblock them.
 | 24 | 2026-12-09 | (found while building #19) The runner's metadata filters (`--severity`, `--framework`, `--category`) parse all ~1,400 check metadata blocks one by one: 218–273 s on macOS bash 3.2 for a run that selects almost nothing (28 s on the Ubuntu runner). Fixed for `--tag`/`--pqc` only (one `grep -l` per directory); the other filters are untouched because checks without a metadata block get inferred defaults that a text pre-filter would not see. | OPEN — needs a decision: speed up `parse_check_metadata` itself, or add a generated metadata index. |
 | 25 | 2026-12-09 | (found while building #15) BSD grep (macOS) cost scales with the number of alternatives; the PQ family against this repo took 690 s before optimisation, 137 s after (find + parallel `xargs -P grep`, lockfiles excluded). Existing checks have the same scaling. | OPEN — measure the full 1,400-check run on macOS and consider the same helper for the heaviest legacy checks. |
 
+| 26 | 2026-12-10 | Question: "Did you implement post-quantum checks?" | ANSWERED 2026-12-10 — yes: P-361..P-378 (18 new, beside P-360), `--pqc`, shipped in v1.8.564 (rows 15 and 19). |
+| 27 | 2026-12-10 | "There have been a flood of new hacks, can you do a full review and make sure all are included." — research the recent exploits and incidents (DeFi and smart-contract, custody/exchange and wallet compromises, software supply chain, AI/LLM agents, fintech/API and payments), map each to the catalog, add checks for every gap, and reconcile docs, selling sheet and site. | IN PROGRESS |
+
 ## Item 10 — the three defects behind Releases #486–#490
 
 Homebrew 6.0 will not load a formula from a non-official tap until that tap is
@@ -117,8 +120,46 @@ against a fixture tap for all-present, one-missing and none-present.
 |---|------|---------------|
 | 2 | ~~Promotion stalled 2026-09-06 → 2026-09-08~~ | **DONE 2026-09-08.** Fix on master `d6ed898d`: the orchestrate job approves its own branch's pending runs before waiting. Proven live on PR #883's own cycle — `Approve the promotion PR's pending checks: success`, log `approved 4 pending run(s)`. Backlog fully drained: #879–#883 all merged (`a33ce3fa`, `398af421`, `3d42e66c`, `d81556df`, `36f58795`). No open promotion PRs. |
 | 3 | ~~Watchdog alerts from the pre-fix Release failures~~ | **DONE 2026-09-08.** Original cause aged out; the stuck-promotion alert cleared once the backlog drained. The watchdog correctly detected the regression while it existed. |
-| 22 | SES key rotation (IAM user `preston-check-ses`, account 356697059290) | Diego creates a new access key and sets repo secrets `SES_AWS_ACCESS_KEY_ID` and `SES_AWS_SECRET_ACCESS_KEY` (command in the 2026-12-09 session; `docs/operator-runbook.md` has the procedure). Then I run `gh workflow run auth-deploy.yml`, probe `/request-code` with `success@simulator.amazonses.com` expecting `sent:true`, and dispatch the watchdog expecting `alert e-mail: sent`. Also worth a CloudTrail look at what disabled the key between 2026-11-30 08:38Z and 2026-12-01 02:30Z. |
+| 22 | SES key rotation (IAM user `preston-check-ses`, account 356697059290) | Diego creates a new access key and sets repo secrets `SES_AWS_ACCESS_KEY_ID` and `SES_AWS_SECRET_ACCESS_KEY` (exact commands: section "Unblock steps for Diego" below; procedure also in `docs/operator-runbook.md`). Then I run `gh workflow run auth-deploy.yml`, probe `/request-code` with `success@simulator.amazonses.com` expecting `sent:true`, and dispatch the watchdog expecting `alert e-mail: sent`. Also worth a CloudTrail look at what disabled the key between 2026-11-30 08:38Z and 2026-12-01 02:30Z. |
 | 23 | Cloudflare zone access for CI, and the stale `get` CNAME (→ `preston-check.github.io`); `www` CNAME should target `preston-check.github.io` rather than the apex | Two Diego steps. (1) The `CLOUDFLARE_API_TOKEN` secret has no access to the `preston-check.com` zone: the first `get-deploy.yml` run (48448390324) failed with `No access to the specified resource` on `/zones/6353ab7a…/workers/routes`. Add Zone permissions for preston-check.com: Workers Routes: Edit, DNS: Edit, Zone: Read. (2) Delete the `get` CNAME record. Then I re-run `get-deploy.yml`; it binds the custom domain and verifies `https://get.preston-check.com/install.sh` serves a script over valid TLS. Dashboard-only alternative needing no token change: attach `get.preston-check.com` to the `preston-check-get` Worker under Workers & Pages, Settings, Domains & Routes (it offers to replace the existing record), after which I remove `routes` from `workers/get/wrangler.toml` so CI stops managing it. |
+
+## Unblock steps for Diego (exact commands)
+
+Sign-in (row 22). Run these in your own terminal so the secret never enters a chat or a log. The key
+in GitHub dates from 2026-05-05 and `InvalidClientTokenId` means AWS no longer recognises it (deleted
+or deactivated); nothing changed on the GitHub side.
+
+```bash
+# 0. Does the IAM user still exist, and how many keys does it have (limit 2)?
+AWS_PROFILE=dev aws iam list-access-keys --user-name preston-check-ses
+
+# 1. Create a new key and put it straight into the repo secrets. Nothing is printed.
+AWS_PROFILE=dev aws iam create-access-key --user-name preston-check-ses --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text | { read -r AKID SECRET; printf '%s' "$AKID" | gh secret set SES_AWS_ACCESS_KEY_ID -R preston-check/preston-check; printf '%s' "$SECRET" | gh secret set SES_AWS_SECRET_ACCESS_KEY -R preston-check/preston-check; }
+
+# 2. Push the new key into the auth Worker.
+gh workflow run auth-deploy.yml -R preston-check/preston-check --ref master
+
+# 3. Probe. The simulator address sends nothing to a real person. Expect "sent":true.
+curl -sS -X POST https://preston-check-auth.preston-check-edge.workers.dev/request-code -H 'Content-Type: application/json' -d '{"email":"success@simulator.amazonses.com"}'
+```
+
+If step 0 says `NoSuchEntity`, the user was deleted: recreate it with the inline policy
+`PrestonCheckSESSendOnly` (`ses:SendEmail` and `ses:SendRawEmail` on
+`arn:aws:ses:us-east-1:356697059290:identity/preston-check.com`) before step 1. If step 1 says
+`LimitExceeded`, delete the dead key first. To learn what disabled the key, search CloudTrail for
+`UpdateAccessKey` and `DeleteAccessKey` on this user between 2026-11-30 08:38Z and 2026-12-01 02:30Z.
+
+Install host (row 23). In the Cloudflare dashboard, zone preston-check.com:
+
+1. DNS, Records: delete the `get` CNAME (it points at `preston-check.github.io`).
+2. My Profile, API Tokens: edit the token behind the repo secret `CLOUDFLARE_API_TOKEN` (set
+   2026-05-04) and add Zone permissions Workers Routes: Edit, DNS: Edit, Zone: Read, with Zone
+   Resources set to preston-check.com. The token value does not change, so no GitHub secret update.
+3. `gh workflow run get-deploy.yml -R preston-check/preston-check --ref master`. It deploys the Worker
+   and fails unless `https://get.preston-check.com/install.sh` serves a script over valid TLS.
+
+Optional, same class of fault: point the `www` CNAME at `preston-check.github.io` instead of the apex,
+so GitHub Pages can issue it a certificate.
 
 ## Coverage gaps — CLOSED 2026-09-08
 
