@@ -73,6 +73,12 @@ _pq_show() {
 }
 # --- scan-common:end
 
+# A failed awk pass must never read as "nothing found": helpers run inside $(...), so they record a failure in a scratch file.
+_LV_FAIL="$(mktemp "${TMPDIR:-/tmp}/preston-p394.XXXXXX" 2>/dev/null)" || _LV_FAIL=""
+_lv_mark() { [[ -n "$_LV_FAIL" ]] && printf 'x\n' >> "$_LV_FAIL"; return 0; }
+_lv_failed() { [[ -z "$_LV_FAIL" || -s "$_LV_FAIL" ]]; }
+[[ "$(printf 'a\n' | LC_ALL=C awk '{ print }' 2>/dev/null)" == "a" ]] || _lv_mark
+
 LV_SOL=(--include='*.sol')
 BAL_THIS='balanceOf[[:space:]]*\([[:space:]]*address[[:space:]]*\([[:space:]]*this[[:space:]]*\)[[:space:]]*\)'
 RATE_RE='exchangeRate|exchange_rate|pricePerShare|sharePrice|convertToShares|convertToAssets|previewDeposit|previewMint|previewRedeem|previewWithdraw|getCash|initialExchangeRate|totalAssets[[:space:]]*\('
@@ -91,7 +97,7 @@ ACCESS_AWK='only[A-Za-z]*|[Aa]uth|restricted|[Rr]ole|isKeeper|isOperator|whenAut
 # Reads Solidity file names on stdin; prints file:line: for every external or public, non-view function whose
 # name matches the first regex and whose header carries no access modifier (second regex).
 _lv_open() {
-  tr '\n' '\0' | xargs -0 awk -v name_re="$1" -v acc_re="$2" '
+  { tr '\n' '\0' | xargs -0 env LC_ALL=C awk -v name_re="$1" -v acc_re="$2" '
     FNR == 1 { collecting = 0 }
     {
       line = $0; sub(/[ \t]*\/\/.*$/, "", line)
@@ -108,7 +114,7 @@ _lv_open() {
         h = substr(hdr, 1, k - 1)
         if (h ~ /(external|public)/ && h !~ acc_re && h !~ /[ \t](view|pure)([ \t]|$)/) print FILENAME ":" startl ":"
       }
-    }'
+    }'; } || _lv_mark
 }
 
 # Reads file names on stdin; for every market setting that gives a collateral factor above zero prints
@@ -118,7 +124,7 @@ _lv_open() {
 # setCollateralFactor(X, n) and setSupplyCap(X, 0) or setMintPaused(X, true), the same first argument X.
 # Neighbouring markets never count against each other, which a line window cannot guarantee.
 _lv_stanza() {
-  tr '\n' '\0' | xargs -0 awk '
+  { tr '\n' '\0' | xargs -0 env LC_ALL=C awk '
     function finish(   i, j, ok, tag, x) {
       for (i = 1; i <= na; i++) {
         ok = 0
@@ -169,7 +175,7 @@ _lv_stanza() {
         }
       }
     }
-    END { finish() }'
+    END { finish() }'; } || _lv_mark
 }
 
 lv_done=0
@@ -263,6 +269,9 @@ if [[ -n "$cf_files" ]]; then
   fi
 fi
 
-if [[ "$lv_done" -eq 0 ]]; then
+if _lv_failed; then
+  record "WARN" "P-394 Lending fork valuation" "A file could not be parsed (awk failed); findings above may be incomplete"
+elif [[ "$lv_done" -eq 0 ]]; then
   record "SKIP" "P-394 Lending fork valuation" "No lending, vault or valuation code found"
 fi
+[[ -z "$_LV_FAIL" ]] || rm -f "$_LV_FAIL"

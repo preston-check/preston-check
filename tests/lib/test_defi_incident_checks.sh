@@ -214,7 +214,10 @@ for n in $DF_IDS; do
   if [[ "$(grep -cE 'record "(WARN|FAIL)"' "$(dfc $n)" | tr -d ' ')" -lt 1 ]]; then
     bypassing=$((bypassing + 1)); echo "    P-$n has no WARN record at all"
   fi
-  if grep -E 'record "(WARN|FAIL)"' "$(dfc $n)" | grep -qvF '| _pq_show)"'; then
+  # The parse-failure WARN has no findings argument at all; it is matched whole so nothing else can hide behind it.
+  if grep -E 'record "(WARN|FAIL)"' "$(dfc $n)" \
+      | grep -vE 'record "WARN" "P-[0-9]+ [^"]+" "A file could not be parsed [(]awk failed[)]; findings above may be incomplete"$' \
+      | grep -qvF '| _pq_show)"'; then
     bypassing=$((bypassing + 1)); echo "    P-$n has a findings argument that bypasses _pq_show"
   fi
 done
@@ -270,3 +273,105 @@ for n in $DF_IDS; do
 done
 assert "P-392 names its findings as locations, not as source" \
   "$([[ "$(df_full "$(dfc 392)" "$DF_BAD")" == *_mint\(* || "$(df_full "$(dfc 392)" "$DF_BAD")" == *ECDSA* ]] && echo text || echo none)" "none"
+
+# ---------------------------------------------------------------------------
+# A parser that fails is a WARN, never a clean PASS or a silent SKIP, and a
+# reader that exits early cannot flip a result. Both only show under the
+# runner's own options (set -uo pipefail), so these tests run the checks that way.
+# ---------------------------------------------------------------------------
+df_run_strict() {
+  local check="$1" fixture="$2"; shift 2
+  env "$@" _HARNESS_FIXTURE="$fixture" _HARNESS_CHECK="$check" "${BASH:-bash}" --noprofile --norc <<'DFSTRICT' 2>/dev/null | grep '^REC:' || true
+set -uo pipefail
+unset -f grep 2>/dev/null || true
+record() { printf 'REC:%s | %s | %s\n' "$1" "$2" "$3"; return 0; }
+SOURCE_DIR="$_HARNESS_FIXTURE"
+source "$_HARNESS_CHECK"
+DFSTRICT
+}
+
+df_shim=$(mktemp -d)
+df_real_awk="$(command -v awk)"
+cat > "$df_shim/awk" <<'DFSHIM'
+#!/bin/bash
+# Behaves like a broken parser. With DF_FAIL_ON set it fails only when its arguments contain that text.
+if [[ -z "${DF_FAIL_ON:-}" || "$*" == *"$DF_FAIL_ON"* ]]; then echo "awk: simulated parse failure" >&2; exit 2; fi
+exec "$DF_REAL_AWK" "$@"
+DFSHIM
+chmod +x "$df_shim/awk"
+
+df_title() {
+  case "$1" in
+    391) echo "P-391 Bridge verifier quorum" ;;
+    392) echo "P-392 Mint amount trust" ;;
+    393) echo "P-393 Ambiguous message construction" ;;
+    394) echo "P-394 Lending fork valuation" ;;
+  esac
+}
+df_parse_warn() { printf 'REC:WARN | %s | A file could not be parsed (awk failed); findings above may be incomplete' "$1"; }
+
+for n in $DF_IDS; do
+  for tree in bad clean; do
+    dir="$DF_BAD"; [[ "$tree" == "clean" ]] && dir="$DF_CLEAN"
+    plain="$(df_full "$(dfc $n)" "$dir" | grep '^REC:')"
+    strict="$(df_run_strict "$(dfc $n)" "$dir")"
+    assert "P-$n gives the same records under set -o pipefail on the $tree tree" "$strict" "$plain"
+  done
+done
+
+for n in $DF_IDS; do
+  for tree in bad clean; do
+    dir="$DF_BAD"; [[ "$tree" == "clean" ]] && dir="$DF_CLEAN"
+    out="$(df_run_strict "$(dfc $n)" "$dir" PATH="$df_shim:$PATH" DF_REAL_AWK="$df_real_awk")"
+    assert_contains "P-$n warns that it could not parse when awk fails everywhere ($tree tree)" "$out" "$(df_parse_warn "$(df_title "$n")")"
+    assert "P-$n never reports a SKIP when awk fails everywhere ($tree tree)" \
+      "$(printf '%s\n' "$out" | grep -c '^REC:SKIP')" "0"
+  done
+done
+
+# One failing awk program at a time: each site that can fail must say so, not quietly return nothing.
+df_site() {
+  local n="$1" fail_on="$2" tree="$3" desc="$4" dir out
+  dir="$DF_BAD"; [[ "$tree" == "clean" ]] && dir="$DF_CLEAN"
+  out="$(df_run_strict "$(dfc $n)" "$dir" PATH="$df_shim:$PATH" DF_REAL_AWK="$df_real_awk" DF_FAIL_ON="$fail_on")"
+  assert_contains "P-$n warns when $desc fails ($tree tree)" "$out" "$(df_parse_warn "$(df_title "$n")")"
+}
+df_site 391 'function finish'      bad   "the one-element array scan"
+df_site 391 'function finish'      clean "the one-element array scan"
+df_site 391 'split(r, a'           bad   "the testnet path filter"
+df_site 391 'ENVIRON["F"]'         bad   "the per-file gate"
+df_site 392 'function judge'       bad   "the mint function scan"
+df_site 392 'function judge'       clean "the mint function scan"
+df_site 394 'name_re'              bad   "the permissionless-update scan"
+df_site 394 'function finish'      bad   "the collateral stanza pairing"
+df_site 394 'function finish'      clean "the collateral stanza pairing"
+
+# Without a scratch file there is nowhere to record a failure, so the check says it cannot vouch for itself.
+for n in 391 392 394; do
+  out="$(df_run_strict "$(dfc $n)" "$DF_CLEAN" TMPDIR=/nonexistent-preston-dir)"
+  assert_contains "P-$n warns instead of passing silently when no scratch file can be created" "$out" "$(df_parse_warn "$(df_title "$n")")"
+done
+
+# The scratch file does not outlive the check.
+for n in 391 392 394; do
+  df_td=$(mktemp -d)
+  df_run_strict "$(dfc $n)" "$DF_BAD" TMPDIR="$df_td" >/dev/null
+  assert "P-$n leaves no scratch file behind" "$(ls -A "$df_td" | wc -l | tr -d ' ')" "0"
+  rm -rf "$df_td"
+done
+
+# P-393: a file larger than a pipe buffer whose frame keyword sits at the top. The reader that
+# looks for the keyword exits at once; the writer must not be able to turn that into "not framed".
+df_big=$(mktemp -d)
+{
+  printf 'package relayer\n'
+  printf 'var framed = lengthPrefix(a)\n'
+  printf 'func build(a, b []byte) []byte { return bytes.Join([][]byte{a, b}, nil) }\n'
+  printf 'func digest(m []byte) [32]byte { return sha256.Sum256(m) }\n'
+  "$df_real_awk" 'BEGIN { for (i = 0; i < 6000; i++) printf "var filler%d = %d // padding that pushes the file past a pipe buffer\n", i, i }'
+} > "$df_big/message.go"
+assert_true "the P-393 pipe fixture is larger than a pipe buffer" "$([[ "$(wc -c < "$df_big/message.go" | tr -d ' ')" -gt 262144 ]] && echo true || echo false)"
+big_out="$(df_run_strict "$(dfc 393)" "$df_big")"
+assert_contains "P-393 reports a framed file as framed even when it is larger than a pipe buffer" "$big_out" "REC:PASS | $(df_title 393) |"
+assert "P-393 raises no WARN for it" "$(printf '%s\n' "$big_out" | grep -c '^REC:WARN')" "0"
+rm -rf "$df_big" "$df_shim"

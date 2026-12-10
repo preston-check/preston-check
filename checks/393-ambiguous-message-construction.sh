@@ -73,6 +73,10 @@ _pq_show() {
 }
 # --- scan-common:end
 
+# The file listing below runs through awk; if awk is broken it lists nothing, which must not read as "nothing found".
+am_awk_ok=1
+[[ "$(printf 'a\n' | LC_ALL=C awk '{ print }' 2>/dev/null)" == "a" ]] || am_awk_ok=0
+
 # A concatenation that is ambiguous by construction: an empty separator, or a list of parts joined with nothing between.
 STRONG_RE='bytes[.]Join[(].*,[[:space:]]*(nil|[[][]]byte[{][}]|[[][]]byte[(]""[)])[)]|Buffer[.]concat[(][[]|[]][.]concat[(][)]|b(""|'"''"')[.]join[(]|(Bytes|ArrayUtils)[.](concat|addAll)[(]|[$][{][^}]+[}][$][{][^}]+[}][$][{]|[{][^}]+[}][{][^}]+[}][{]'
 # A single append or copy is normal; a run of them in one file that also hashes is how a message gets assembled.
@@ -93,7 +97,7 @@ while IFS= read -r f; do
   strong=$(grep -cE "$STRONG_RE" "$f" 2>/dev/null || true)
   weak=$(grep -cE "$WEAK_RE" "$f" 2>/dev/null || true)
   if [[ "${strong:-0}" -lt 1 && "${weak:-0}" -lt 3 ]]; then continue; fi
-  if grep -vE '^[[:space:]]*(//|#|/[*]|[*])' "$f" 2>/dev/null | grep -qiE "$FRAME_RE"; then
+  if grep -qiE "$FRAME_RE" < <(grep -vE '^[[:space:]]*(//|#|/[*]|[*])' "$f" 2>/dev/null); then
     am_framed=$((am_framed + 1))
   else
     am_hits="${am_hits}$(grep -HnIE -e "$STRONG_RE|$WEAK_RE" "$f" 2>/dev/null)"$'\n'
@@ -106,6 +110,9 @@ if [[ -n "$am_hits" ]]; then
   record "WARN" "P-393 Ambiguous message construction" "$n file(s) concatenate fields and then hash or sign with no length prefix, delimiter or canonical encoding: different field splits can yield the same signed bytes" "$(printf '%s\n' "$am_hits" | _pq_show)"
 elif [[ "$am_framed" -gt 0 ]]; then
   record "PASS" "P-393 Ambiguous message construction" "$am_framed file(s) concatenate fields before hashing or signing and show a length prefix, delimiter or canonical encoding"
-else
+elif [[ "$am_awk_ok" -eq 1 ]]; then
   record "SKIP" "P-393 Ambiguous message construction" "No field concatenation feeding a hash or signature found"
+fi
+if [[ "$am_awk_ok" -eq 0 ]]; then
+  record "WARN" "P-393 Ambiguous message construction" "A file could not be parsed (awk failed); findings above may be incomplete"
 fi

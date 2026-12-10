@@ -73,6 +73,12 @@ _pq_show() {
 }
 # --- scan-common:end
 
+# A failed awk pass must never read as "nothing found": helpers run inside $(...), so they record a failure in a scratch file.
+_MT_FAIL="$(mktemp "${TMPDIR:-/tmp}/preston-p392.XXXXXX" 2>/dev/null)" || _MT_FAIL=""
+_mt_mark() { [[ -n "$_MT_FAIL" ]] && printf 'x\n' >> "$_MT_FAIL"; return 0; }
+_mt_failed() { [[ -z "$_MT_FAIL" || -s "$_MT_FAIL" ]]; }
+[[ "$(printf 'a\n' | LC_ALL=C awk '{ print }' 2>/dev/null)" == "a" ]] || _mt_mark
+
 # Words that show the amount is bounded or backed inside the function: a cap or limit, a rate or period, a
 # supply or collateral invariant, an on-chain price, a payment pulled from the caller, a burn, or a Merkle leaf.
 # A bare "cap" is deliberately not a bound: Move's mint_cap and mint_with_cap are capabilities, not limits.
@@ -83,7 +89,7 @@ MT_BOUND='max|mintcap|supplycap|dailycap|totalcap|supply_cap|daily_cap|total_cap
 # "BAD file:line:" when it does not. Arguments: function-start, amount-parameter, mint-call, visibility and
 # private-function regexes (the last two may be empty). Functions are cut by brace matching, at most 80 lines.
 _mt_scan() {
-  tr '\n' '\0' | xargs -0 awk -v start_re="$1" -v amt_re="$2" -v mint_re="$3" -v vis_re="$4" -v priv_re="$5" -v bound_re="$MT_BOUND" '
+  { tr '\n' '\0' | xargs -0 env LC_ALL=C awk -v start_re="$1" -v amt_re="$2" -v mint_re="$3" -v vis_re="$4" -v priv_re="$5" -v bound_re="$MT_BOUND" '
     function consume(s,   t, o, c) {
       t = s; o = gsub(/[{]/, "{", t)
       t = s; c = gsub(/[}]/, "}", t)
@@ -117,7 +123,7 @@ _mt_scan() {
       if (opened && depth <= 0) { judge(); state = 0 }
       else if (nl > 80) state = 0
     }
-  '
+  '; } || _mt_mark
 }
 
 mt_out=""
@@ -203,6 +209,9 @@ elif [[ "$iac_ok" -gt 0 ]]; then
   record "PASS" "P-392 Mint signer policy" "$iac_ok infrastructure file(s) tie a mint or service-role signing key to a condition, approval or limit"
 fi
 
-if [[ "$mt_done" -eq 0 ]]; then
+if _mt_failed; then
+  record "WARN" "P-392 Mint amount trust" "A file could not be parsed (awk failed); findings above may be incomplete"
+elif [[ "$mt_done" -eq 0 ]]; then
   record "SKIP" "P-392 Mint amount trust" "No mint or issuance paths found"
 fi
+[[ -z "$_MT_FAIL" ]] || rm -f "$_MT_FAIL"

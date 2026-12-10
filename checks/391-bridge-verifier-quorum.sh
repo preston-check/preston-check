@@ -73,6 +73,12 @@ _pq_show() {
 }
 # --- scan-common:end
 
+# A failed awk pass must never read as "nothing found": helpers run inside $(...), so they record a failure in a scratch file.
+_VQ_FAIL="$(mktemp "${TMPDIR:-/tmp}/preston-p391.XXXXXX" 2>/dev/null)" || _VQ_FAIL=""
+_vq_mark() { [[ -n "$_VQ_FAIL" ]] && printf 'x\n' >> "$_VQ_FAIL"; return 0; }
+_vq_failed() { [[ -z "$_VQ_FAIL" || -s "$_VQ_FAIL" ]]; }
+[[ "$(printf 'a\n' | LC_ALL=C awk '{ print }' 2>/dev/null)" == "a" ]] || _vq_mark
+
 # A one-validator testnet is how those networks are meant to run, so paths naming one are not findings.
 VQ_TESTNET='(^|[^a-z0-9])(testnets?|devnets?|localnets?|localhost|sandbox|sepolia|goerli|holesky|amoy|fuji|regtest)([^a-z0-9]|$)'
 BR_RE='layerzero|hyperlane|multisigism|wormhole|guardian|axelar|ccip|transceiver|cross.?chain|bridge|interchain|relayer|attest|messagebus'
@@ -87,7 +93,7 @@ RPCKEY='(rpcUrls|rpc_urls|rpcEndpoints|rpcs|rpcURLs)'
 
 # Keeps "path[:line:text]" lines whose path (relative to the scan root) does not name a testnet.
 _vq_live() {
-  SKIP="$VQ_TESTNET" PFX="$SRC/" awk '{ r = $0; p = ENVIRON["PFX"]; if (index(r, p) == 1) r = substr(r, length(p) + 1); split(r, a, ":"); if (tolower(a[1]) !~ ENVIRON["SKIP"]) print }'
+  SKIP="$VQ_TESTNET" PFX="$SRC/" LC_ALL=C awk '{ r = $0; p = ENVIRON["PFX"]; if (index(r, p) == 1) r = substr(r, length(p) + 1); split(r, a, ":"); if (tolower(a[1]) !~ ENVIRON["SKIP"]) print }' || _vq_mark
 }
 
 # Reads file names on stdin and prints grep -Hn style lines for the regex given as the argument.
@@ -107,9 +113,9 @@ _vq_gate() {
       grep -qiE "$re" "$f" 2>/dev/null || ok=0
     done
     if [[ "$ok" -eq 1 ]]; then
-      printf '%s\n' "$all" | F="$f" awk -F: '$1 == ENVIRON["F"]'
+      printf '%s\n' "$all" | F="$f" LC_ALL=C awk -F: '$1 == ENVIRON["F"]' || _vq_mark
     fi
-  done <<< "$(printf '%s\n' "$all" | cut -d: -f1 | awk '!seen[$0]++')"
+  done <<< "$(printf '%s\n' "$all" | cut -d: -f1 | LC_ALL=C awk '!seen[$0]++' || _vq_mark)"
   return 0
 }
 
@@ -118,7 +124,7 @@ _vq_gate() {
 # bracket), and for every line matching the "direct" regex, unless a line matching the "mitigation"
 # regex sits within 12 lines of it. Both regexes may be empty.
 _vq_arrays() {
-  tr '\n' '\0' | xargs -0 awk -v key="$1" -v cnt="$2" -v mit="$3" '
+  { tr '\n' '\0' | xargs -0 env LC_ALL=C awk -v key="$1" -v cnt="$2" -v mit="$3" '
     function single(body,   t) {
       t = body; gsub(/[ \t\r]+/, "", t); sub(/,$/, "", t)
       return (t != "" && index(t, ",") == 0)
@@ -150,7 +156,7 @@ _vq_arrays() {
       } else if ($0 ~ re2) site[++ns] = FNR
     }
     END { finish() }
-  '
+  '; } || _vq_mark
 }
 
 vq_done=0
@@ -216,6 +222,9 @@ elif [[ "$rp_ok" -gt 0 ]]; then
   record "PASS" "P-391 Verifier RPC redundancy" "$rp_ok verifier file(s) construct chain providers and show a fallback or quorum provider"
 fi
 
-if [[ "$vq_done" -eq 0 ]]; then
+if _vq_failed; then
+  record "WARN" "P-391 Bridge verifier quorum" "A file could not be parsed (awk failed); findings above may be incomplete"
+elif [[ "$vq_done" -eq 0 ]]; then
   record "SKIP" "P-391 Bridge verifier quorum" "No cross-chain verifier configuration found"
 fi
+[[ -z "$_VQ_FAIL" ]] || rm -f "$_VQ_FAIL"
