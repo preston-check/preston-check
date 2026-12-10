@@ -620,35 +620,28 @@ because the exposure is already accruing. Signature checks default to
 medium because they bite later, with the exception of the wallet and
 custody checks, where a published public key makes the exposure
 permanent.</p>
-<p><strong>Findings never echo credentials.</strong> A matched source
+<p><strong>Findings are locations, never text.</strong> A matched source
 line can carry a secret: a literal key in
 <code>new Wallet("0x...")</code>, a <code>-storepass</code> flag, a
-one-line JWK with its private parameter, a mnemonic. Reports travel to
-CI artifacts, so the WireGuard check reports file paths and counts only,
-and every other finding that echoes a line first passes through one
-shared redactor. Its default is fail-safe: any quoted literal (double,
-single or backtick) and any long token is masked unless every word in it
-is a cryptographic name or a number, so <code>"SHA256withECDSA"</code>
-and <code>TLS_RSA_WITH_AES_128_GCM_SHA256</code> survive while a key, a
-password or a mnemonic cannot. On top of that it masks credential flags
-(<code>-storepass</code>, <code>--passphrase</code>, <code>/p</code>,
-<code>pass:</code>, quoted or not), credential-named assignments
-(including typed declarations and JSON-quoted keys) and the private
-parameters of a JWK. The file, the line number and the surrounding code
-are kept, so a finding stays actionable. Two tests hold the line: a
-static test fails if any findings argument bypasses the redactor, and a
-behavioural test plants fifteen fake credentials in a fixture tree, in
-the quote styles and shapes naive redaction misses, and fails if one
-reaches any check’s output. The redactor is heuristic at its edges (a
-short unquoted secret passed to a flag it does not know is not
-recognised), which is why the checks also avoid printing more than a
-finding needs.</p>
-<p><strong>Static analysis has a ceiling, and the checks say
-so.</strong> A repository cannot reveal which TLS group a deployed load
-balancer negotiates, or what a SaaS vendor uses internally. The checks
-cover what source, configuration, IaC and CI definitions state. Where
-the answer needs runtime evidence, the check asks for the inventory
-(P-377) rather than guessing.</p>
+one-line JWK with its private parameter, a mnemonic, and reports travel
+to CI artifacts. A first design masked credentials inside the echoed
+line and a second made the masking fail-safe, but automated review kept
+finding bypasses of each (quote styles, typed declarations, digit-only
+and alternating-hex tokens, masking order, unbalanced quotes), which is
+the nature of deciding what part of arbitrary text is safe to print. So
+no text from a scanned file is printed at all: a finding is a
+<code>file:line</code> location, which is what an IDE, a CI annotation
+or an auditor navigates by, and the check’s message says what was looked
+for. Two tests hold the line: a static test fails if any findings
+argument bypasses the location-only formatter, and a behavioural test
+plants fifteen fake credentials in a fixture tree, in the shapes a
+masking approach misses, and fails if any reaches any check’s
+output.*Static analysis has a ceiling, and the checks say so.** A
+repository cannot reveal which TLS group a deployed load balancer
+negotiates, or what a SaaS vendor uses internally. The checks cover what
+source, configuration, IaC and CI definitions state. Where the answer
+needs runtime evidence, the check asks for the inventory (P-377) rather
+than guessing.</p>
 <p><strong>Near-misses are tested, not just hits.</strong> Each check
 ships with a clean fixture containing the look-alikes that cause false
 positives in this domain: the RainbowKit wallet library next to the

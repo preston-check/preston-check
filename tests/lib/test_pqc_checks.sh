@@ -180,11 +180,12 @@ assert "P-363 never echoes a PrivateKey or PresharedKey line" \
   "$([[ "$wg_out" == *PLACEHOLDER* ]] && echo leaked || echo clean)" "clean"
 
 # ---------------------------------------------------------------------------
-# Findings must not carry credentials. A matched line can hold a literal key,
-# a -storepass flag or a one-line JWK with its private parameter, and reports go
-# to CI artifacts. Two guards: every findings argument is routed through the
-# shared redactor (static), and no marker secret planted in pqc-secrets reaches
-# any check's output (behavioural), while the finding still names the file.
+# Findings must not carry credentials. A matched line can hold a literal key, a
+# -storepass flag or a one-line JWK with its private parameter, and reports go to
+# CI artifacts. Heuristic masking of such lines had bypasses (each fix invited the
+# next), so findings are locations only: file:line, never text from scanned files.
+# Two guards: every findings argument is routed through _pq_show (static), and no
+# marker secret planted in pqc-secrets reaches any check's output (behavioural).
 # ---------------------------------------------------------------------------
 PQ_SECRETS="$ROOT/testdata/pqc-secrets"
 
@@ -195,7 +196,7 @@ for n in $PQ_IDS; do
     bypassing=$((bypassing + 1)); echo "    P-$n has a findings argument that bypasses _pq_show"
   fi
 done
-assert "every findings argument goes through the credential redactor" "$bypassing" "0"
+assert "every findings argument goes through the location-only formatter" "$bypassing" "0"
 
 leak_out=""
 for n in $PQ_IDS; do
@@ -217,21 +218,23 @@ for marker in \
   assert "no check echoes the planted secret '$marker'" \
     "$([[ "$leak_out" == *"$marker"* ]] && echo leaked || echo clean)" "clean"
 done
-assert "findings still name the offending files after redaction" \
+assert "findings still name the offending files and lines" \
   "$([[ "$leak_out" == *wallet.ts* && "$leak_out" == *release.sh* && "$leak_out" == *jwks.json* ]] && echo yes || echo no)" "yes"
-assert "findings show that redaction happened" \
-  "$([[ "$leak_out" == *"<redacted>"* ]] && echo yes || echo no)" "yes"
 
-# The redactor must leave ordinary evidence readable.
-benign_out=$(_HARNESS_FIXTURE="$PQ_BAD" _HARNESS_CHECK="$(pq 367)" bash --noprofile --norc <<'BEN' 2>/dev/null
+# Findings are bare locations: a file path and a line number, no source text.
+loc_out=$(_HARNESS_FIXTURE="$PQ_BAD" _HARNESS_CHECK="$(pq 367)" bash --noprofile --norc <<'LOC' 2>/dev/null | sed -n 's/^FINDING://p'
 unset -f grep 2>/dev/null || true
-record() { printf '%s | %s | %s | %s\n' "$1" "$2" "$3" "${4:-}"; }
+record() { [[ -n "${4:-}" ]] && printf '%s\n' "$4" | sed 's/^/FINDING:/'; return 0; }
 SOURCE_DIR="$_HARNESS_FIXTURE"
 source "$_HARNESS_CHECK"
-BEN
+LOC
 )
-assert "ordinary algorithm names survive redaction" \
-  "$([[ "$benign_out" == *'RSA/ECB/OAEPWithSHA-256AndMGF1Padding'* ]] && echo yes || echo no)" "yes"
+assert "findings are file:line locations" \
+  "$([[ "$loc_out" == */src/backup.ts:[0-9]* ]] && echo yes || echo no)" "yes"
+assert "findings carry no scanned source text" \
+  "$([[ "$loc_out" == *publicEncrypt* || "$loc_out" == *RSA_PKCS1_OAEP_PADDING* ]] && echo text || echo none)" "none"
+assert "every finding line is path:line and nothing else" \
+  "$(printf '%s\n' "$loc_out" | grep -v '^$' | grep -cvE '^[^:]+:[0-9]+$' | tr -d ' ')" "0"
 
 # ---------------------------------------------------------------------------
 # Run mode: --pqc, --tag and the exposure summary, through the real CLI.

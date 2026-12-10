@@ -17,7 +17,7 @@ hand-written lattice code, derandomised encapsulation, stateful LMS/XMSS state s
 readiness (hard-coded algorithms, undersized columns and buffers, CBOM and migration plan, KMS/HSM
 key specs). `preston-check --pqc` (and `pqc-only: 'true'` on the GitHub Action) runs only this family
 and prints an exposure summary by urgency; `--tag NAME` filters on the new `tags` metadata field.
-Findings pass through a shared redactor so a matched line cannot carry a credential into a report.
+Findings are `file:line` locations only, so a matched line cannot carry a credential into a report.
 Design, coverage and remediation order: `docs/pqc-coverage.md`.
 
 ### Fixed — Quality gate had been dead since 2026-10-18
