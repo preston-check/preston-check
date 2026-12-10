@@ -1,0 +1,14 @@
+{
+  "markets": {
+    "OLD": {
+      "symbol": "fOLD",
+      "collateralFactor": 0.75,
+      "isDeprecated": true
+    },
+    "ZERO": {
+      "symbol": "fZERO",
+      "collateralFactor": "0.6",
+      "supplyCap": 0
+    }
+  }
+}
