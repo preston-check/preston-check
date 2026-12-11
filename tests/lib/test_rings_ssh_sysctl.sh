@@ -817,6 +817,64 @@ syst "an exclusion does not stop an explicit assignment of the same key" "$F2" "
 t="$(rg_tree)"; printf 'kernel.kptr_restrict = 2\n-net.ipv4.conf.default.rp_filter\n' | rg_put "$t" etc/sysctl.d/10-a.conf
 assert "P-601 an exclusion line is not a parse problem and the file passes" "$(rg_has "$(rg_full "$(rg 601)" "$t")" WARN "Parser coverage")$(rg_has "$(rg_full "$(rg 601)" "$t")" PASS "P-601")" "noyes"; rm -rf "$t"
 
+# Review round 3. A glob in a bare exclusion excludes nothing. RAN 2026-12-11 in a privileged Debian container
+# (systemd-sysctl 257.13, procps sysctl 4.0.4, `sysctl --system`), a weak glob net.ipv4.conf.*.rp_filter = 0, sentinel 2 =
+# "never written":
+#   -net.ipv4.conf.?*.rp_filter   in a later file, an earlier file, the same file before or after the glob
+#                                 systemd all=0 default=0, procps all=0 default=0   (the weak glob is applied)
+#   -net.ipv4.conf.[a]*.rp_filter in the same file                      systemd 0/0, procps 0/0
+#   -net.ipv4.conf.*.rp_filter    in the same file, after the glob      systemd 2/2 (an exclusion with the glob's own text
+#                                 replaces the glob entry, so nothing is written), procps 0/0 (one loader applies it)
+#   -net.ipv4.conf.all.rp_filter  in a later file (a plain key)          systemd all=2 default=0, procps all=2 default=0
+# The earlier code expanded a glob exclusion against the audited keys and deleted the glob's values, which read a weak
+# host as clean (a SKIP). A glob exclusion is now ignored: it neither excludes nor deletes, and a weak glob stays reported.
+syst2() { # <description> <expected WARN locs> <relative path 1> <content 1> <relative path 2> <content 2>; output in SYST_OUT
+  local t; t="$(rg_tree)"; printf '%b' "$4" | rg_put "$t" "$3"; printf '%b' "$6" | rg_put "$t" "$5"
+  SYST_OUT="$(rg_full "$(rg 601)" "$t")"
+  assert "P-601 $1" "$(rg_locs "$SYST_OUT" WARN "Kernel hardening" "$t")" "$2"; rm -rf "$t"
+}
+GW="net.ipv4.conf.*.rp_filter = 0\n"; XD="etc/sysctl.d"
+syst2 "a glob exclusion in a later file does not cancel a weak glob" "$XD/10-a.conf:1 " "$XD/10-a.conf" "$GW" "$XD/20-b.conf" "-net.ipv4.conf.?*.rp_filter\n"
+syskeys "... both keys stay weak" "$RP_ALL $RP_DEF"
+syst2 "a glob exclusion in an earlier file does not cancel a weak glob" "$XD/10-a.conf:1 " "$XD/05-b.conf" "-net.ipv4.conf.?*.rp_filter\n" "$XD/10-a.conf" "$GW"
+syskeys "... both keys stay weak" "$RP_ALL $RP_DEF"
+syst "a glob exclusion after the glob in the same file does not cancel it" "$F1" "${GW}-net.ipv4.conf.?*.rp_filter\n"
+syskeys "... both keys stay weak" "$RP_ALL $RP_DEF"
+syst "a glob exclusion before the glob in the same file does not cancel it" "$F2" "-net.ipv4.conf.?*.rp_filter\n$GW"
+syskeys "... both keys stay weak" "$RP_ALL $RP_DEF"
+syst "an exclusion with the glob's own text is still reported (procps applies it, systemd-sysctl does not)" "$F1" "${GW}-net.ipv4.conf.*.rp_filter\n"
+syskeys "... both keys" "$RP_ALL $RP_DEF"
+syst "a bracket glob exclusion does not cancel a weak glob" "$F1" "${GW}-net.ipv4.conf.[a]*.rp_filter\n"
+syskeys "... both keys" "$RP_ALL $RP_DEF"
+syst "a glob exclusion does not touch an explicit weak value either" "$F1" "$RP_ALL = 0\n-net.ipv4.conf.?*.rp_filter\n"
+syst "a plain exclusion next to a glob exclusion still applies: only default stays weak" "$F1" "${GW}-net.ipv4.conf.?*.rp_filter\n-$RP_ALL\n"
+syskeys "... only default" "$RP_DEF"
+t="$(rg_tree)"; printf 'kernel.kptr_restrict = 2\n-net.ipv4.conf.?*.rp_filter\n' | rg_put "$t" etc/sysctl.d/10-a.conf; o="$(rg_full "$(rg 601)" "$t")"
+assert "P-601 a glob exclusion alone changes nothing: no finding, no parse problem" "$(rg_nrec "$o")$(rg_has "$o" WARN "Parser coverage")" "0no"; rm -rf "$t"
+
+# Explicit key against glob, every cell. RAN 2026-12-11 (same containers): an explicit assignment of a key is never
+# overridden by a glob, whichever comes first, in one file or two, under systemd-sysctl and procps alike. With
+# E = "net.ipv4.conf.all.rp_filter = <e>" and G = "net.ipv4.conf.*.rp_filter = <g>":
+#   e=0 g=1 (all four layouts)   all=0 default=1   -> all is weak, at the explicit line
+#   e=1 g=0 (all four layouts)   all=1 default=0   -> default is weak, at the glob's line
+# so a weak value is applied in every cell and P-601 must report it in every cell, naming the key that is weak.
+xcell() { # <layout> <e> <g>: layout 1 same file E first, 2 same file G first, 3 two files E file first, 4 two files G file first
+  local lay="$1" e="$2" g="$3" t el gl; t="$(rg_tree)"
+  E="$RP_ALL = $e"; G="net.ipv4.conf.*.rp_filter = $g"
+  case "$lay" in
+    1) printf '%s\n%s\n' "$E" "$G" | rg_put "$t" $XD/10-a.conf; el="$XD/10-a.conf:1"; gl="$XD/10-a.conf:2" ;;
+    2) printf '%s\n%s\n' "$G" "$E" | rg_put "$t" $XD/10-a.conf; gl="$XD/10-a.conf:1"; el="$XD/10-a.conf:2" ;;
+    3) printf '%s\n' "$E" | rg_put "$t" $XD/10-e.conf; printf '%s\n' "$G" | rg_put "$t" $XD/20-g.conf; el="$XD/10-e.conf:1"; gl="$XD/20-g.conf:1" ;;
+    4) printf '%s\n' "$G" | rg_put "$t" $XD/10-g.conf; printf '%s\n' "$E" | rg_put "$t" $XD/20-e.conf; gl="$XD/10-g.conf:1"; el="$XD/20-e.conf:1" ;;
+  esac
+  local o want wantkey; o="$(rg_full "$(rg 601)" "$t")"
+  if [[ "$e" == 0 ]]; then want="$el"; wantkey="$RP_ALL"; else want="$gl"; wantkey="$RP_DEF"; fi
+  assert "P-601 explicit all=$e vs glob=$g, layout $lay: weak reported at the line that applies it" "$(rg_locs "$o" WARN "Kernel hardening" "$t" | tr ' ' '\n' | grep -c "^$want\$")" "1"
+  assert "P-601 explicit all=$e vs glob=$g, layout $lay: the explicit-wins reading names $wantkey" "$(rg_msg "$o" WARN "Kernel hardening" | sed 's/.*(\(.*\)).*/\1/' | tr ' ' '\n' | grep -c "^$wantkey\$")" "1"
+  rm -rf "$t"
+}
+for lay in 1 2 3 4; do xcell "$lay" 0 1; xcell "$lay" 1 0; done
+
 # Values: an audited key must hold a plain decimal number; anything else is a parse problem and does not replace
 # the value in force (the kernel rejects the write), and never a pass.
 sysp() { # <description> <content, printf %b>

@@ -156,6 +156,12 @@ _fin_parse_report() {
 #        4.0.2). After an explicit assignment of the same key it cancels that assignment under systemd-sysctl 257 and 249
 #        (the key is never written) and does nothing under procps sysctl (the value stays applied); the explicit value is
 #        kept in the report because one loader applies it.
+#   RAN  a GLOB in a bare exclusion excludes nothing (systemd-sysctl 257.13, procps sysctl 4.0.4, 2026-12-11): with a weak
+#        glob net.ipv4.conf.*.rp_filter = 0, -net.ipv4.conf.?*.rp_filter in a later file, an earlier file or the same file
+#        (before or after) and -net.ipv4.conf.[a]*.rp_filter leave all and default at 0 under both loaders. The one
+#        exception is an exclusion with the glob's own text, -net.ipv4.conf.*.rp_filter: systemd-sysctl replaces the glob
+#        entry with it and writes nothing, procps ignores it and applies the glob. Only a plain key is therefore honoured;
+#        a glob exclusion neither excludes nor deletes, and a weak glob beside it is reported (one loader applies it).
 #   RAN  systemd-sysctl 257 on Debian did not read /etc/sysctl.conf; `sysctl --system` applies it after sysctl.d, the order
 #        modelled here.
 #   NOT RUN  systemd-sysctl before 249 or a patched one, toybox, and container runtimes or init scripts that apply sysctl
@@ -271,8 +277,11 @@ function procfile(f, rel,   line, nb, rc, i, j, t, p, k, v, loc, isrel, ph, pend
     if (p == 0) {
       if (substr(t, 1, 1) == "-" && t !~ /[ \t]/) {
         k = substr(t, 2); gsub(/\//, ".", k)
-        n = expand(k)
-        for (j = 1; j <= n; j++) { a = ex[j]; excl[a] = 1; delete gv[a]; delete gloc[a]; delete gseq[a]; delete ghost[a] }
+        # RAN: a glob in an exclusion excludes nothing (see the header), so only a plain key is honoured.
+        if (k !~ /[*?[]/) {
+          n = expand(k)
+          for (j = 1; j <= n; j++) { a = ex[j]; excl[a] = 1; delete gv[a]; delete gloc[a]; delete gseq[a]; delete ghost[a] }
+        }
       } else emit("PARSE", loc, "")
       pend = 0; continue
     }
