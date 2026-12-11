@@ -365,6 +365,36 @@ print(json.dumps(res))
     'no workflow runs a downloaded script by piping it into a shell',
     installerProblems.length === 0, installerProblems.join(' | ') || null);
 
+  // --- 7c. No workflow may swallow a failed push of its state ---
+  // Four workflows ended with `git push origin HEAD:master || true`. When two runs overlap, the second push is
+  // rejected as non-fast-forward and the `|| true` hides it: the run is green and its state (the ingest queue and
+  // per-feed health, the drift report) never reaches master. That happened on 2026-12-11 with two ingests dispatched
+  // together. State is pushed through tools/push-state.sh, which rebases over concurrent pushes and fails loudly.
+  // The detector is proven on known-bad and known-good lines first.
+  const pushProblems = [];
+  const SWALLOWED = /git push[^#\n]*\|\|\s*(true|:)/;
+  for (const line of ['git push origin HEAD:master || true', 'git push origin HEAD:master || :', 'git push || true # keep going']) {
+    if (!SWALLOWED.test(line)) pushProblems.push(`detector is blind to: ${line}`);
+  }
+  for (const line of ['bash tools/push-state.sh master', 'git push origin HEAD:master', 'git push origin HEAD:master # || true was here']) {
+    if (SWALLOWED.test(line.replace(/#.*$/, ''))) pushProblems.push(`detector flags a safe line: ${line}`);
+  }
+  try {
+    const wfDir = join(root, '.github', 'workflows');
+    for (const f of readdirSync(wfDir).filter(n => /\.ya?ml$/.test(n)).sort()) {
+      readFileSync(join(wfDir, f), 'utf8').split('\n').forEach((line, i) => {
+        if (!/^\s*#/.test(line) && SWALLOWED.test(line.replace(/\s+#.*$/, ''))) {
+          pushProblems.push(`${f}:${i + 1} swallows a failed push`);
+        }
+      });
+    }
+  } catch (e) {
+    pushProblems.push(`could not scan workflows: ${e.message.split('\n')[0]}`);
+  }
+  r.record('inv.state-push-not-swallowed',
+    'no workflow hides a failed push of its state behind || true',
+    pushProblems.length === 0, pushProblems.join(' | ') || null);
+
   // --- 8. A promotion PR that fails to merge must not outlive the next cycle ---
   // Each orchestrate cycle regenerates every candidate that is not on master, so
   // an earlier unmerged promotion PR is wholly superseded. Nothing closed them:

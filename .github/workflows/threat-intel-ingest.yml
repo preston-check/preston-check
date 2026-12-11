@@ -65,7 +65,7 @@ jobs:
           set -e
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             case "$INPUT_SOURCE" in
-              all-tier1) echo "sources=github_trending,abuse_ch,reddit,mastodon,mailing_list,conference_zdi,rss_feeds" >> "$GITHUB_OUTPUT" ;;
+              all-tier1) echo "sources=github_trending,abuse_ch,reddit,mastodon,mailing_list,conference_zdi,rss_feeds,defillama_hacks" >> "$GITHUB_OUTPUT" ;;
               all-reactive) echo "sources=kev,ghsa,nvd,osv" >> "$GITHUB_OUTPUT" ;;
               *) echo "sources=$INPUT_SOURCE" >> "$GITHUB_OUTPUT" ;;
             esac
@@ -74,7 +74,7 @@ jobs:
               '*/15 * * * *') echo "sources=kev" >> "$GITHUB_OUTPUT" ;;
               '7 * * * *') echo "sources=ghsa,github_trending,abuse_ch,reddit,mastodon" >> "$GITHUB_OUTPUT" ;;
               '11 */2 * * *') echo "sources=mailing_list" >> "$GITHUB_OUTPUT" ;;
-              '17 */6 * * *') echo "sources=nvd,osv,conference_zdi,newsletter,rss_feeds" >> "$GITHUB_OUTPUT" ;;
+              '17 */6 * * *') echo "sources=nvd,osv,conference_zdi,newsletter,rss_feeds,defillama_hacks" >> "$GITHUB_OUTPUT" ;;
               *) echo "sources=kev" >> "$GITHUB_OUTPUT" ;;
             esac
           fi
@@ -141,7 +141,7 @@ jobs:
           if [[ -n "$(git status --porcelain .preston-check/state .preston-check/queue .preston-check/correlated.json 2>/dev/null)" ]]; then
             git add .preston-check/state .preston-check/queue .preston-check/correlated.json 2>/dev/null || true
             git diff --cached --quiet || git commit -m "ingest: scheduled run $SOURCES"
-            git push origin HEAD:master || true
+            bash tools/push-state.sh master '.preston-check/state/*' '.preston-check/queue/*' '.preston-check/correlated.json'
           else
             echo "No state changes to commit"
           fi

@@ -1031,5 +1031,132 @@ against known-bad and known-good samples so a regex that cannot match
 cannot pass. <code>action.yml</code> has the same pattern with a
 <code>latest</code> URL and is out of that invariant’s scope; recorded
 as OPEN_ITEMS row 33.</p>
+<h2
+id="addendum-2026-12-11-more-sources-of-attack-techniques-and-what-a-dead-feed-looked-like">Addendum
+2026-12-11 — more sources of attack techniques, and what a dead feed
+looked like</h2>
+<p>The request was to keep up with the latest attacks and defences.
+Before adding sources, the existing ones were probed from a workstation,
+because a source list is only as good as the share of it that is alive.
+Of the 151 RSS, Atom and RDF feeds configured, 31 (21 percent) produced
+nothing usable: five returned 404, four had not published for between
+six months and four years (Threatpost closed in 2022), one timed out,
+one returned 403, fifteen returned an HTML page where a feed was
+expected, and the rest were empty or unreachable. The pipeline had no
+way to say so. A feed that failed to fetch or parse was printed to
+stderr and skipped, and an HTML page served with HTTP 200 counted as a
+successful request, so a run in which every response was unusable would
+have reported success. It is the <code>abuse_ch</code> outage again, one
+level down.</p>
+<p>Four mechanisms changed. Each feed’s health is now recorded in the
+committed state file (<code>.preston-check/state/rss_feeds.json</code>:
+last check, last success, consecutive failures, the time it started
+failing, the scrubbed last error, the item count), and a feed that is no
+longer configured drops out of it. A response that is not a feed counts
+as a failed request (<code>note_content_failure</code>), so an all-HTML
+run reads as a failed source under the rule from the earlier addendum.
+The parser reads RSS 2.0, Atom and RSS 1.0 (RDF) by local element name,
+where it previously read the first two only: JPCERT/CC publishes RDF,
+and an RDF feed produced zero items with no error. And feeds are fetched
+concurrently (eight at a time, with the shared fetch counters under a
+lock), because roughly 180 feeds at a 30-second timeout could take over
+an hour when many are down. The watchdog escalates only when a quarter
+of the feeds have been failing for two weeks
+(<code>check_feed_health</code>): with this many feeds a handful are
+always blocked from CI or between redesigns, and an alert per dead feed
+would be ignored.</p>
+<p>The list now has 181 feeds. Nine were removed (seven closed, stale
+for over a year or returning 404 with no replacement, and two broken
+originals whose working twin was already listed), eleven were repointed
+to their current address (Mandiant moved to the Google Cloud blog; the
+Medium publications that now live on their own domain), and 39 were
+added, each probed live and fresh before it was listed. They fill the
+gaps the existing list had: attack-technique and detection content (the
+MITRE ATT&amp;CK data releases, Sigma, Nuclei and Metasploit releases,
+Atomic Red Team, LOLBAS, LOLDrivers, the Exploit-DB repository),
+offensive research and exploit write-ups (watchTowr, Rapid7, the Zero
+Day Initiative’s published advisories, GreyNoise), incident and on-chain
+security (Rekt, Web3 Is Going Great, DeFiHackLabs, ChainLight, Immunefi,
+TRM Labs), cloud and software supply chain (Wiz, Datadog Security Labs,
+Orca, Socket, StepSecurity, JFrog, ReversingLabs, Checkmarx, Aikido,
+Sonatype, GitHub Security Lab), AI agents and prompt injection (Embrace
+The Red, Simon Willison’s prompt-injection tag, OWASP GenAI, NVIDIA’s
+security blog) and government advisories (CISA advisories and ICS
+advisories, the FBI’s IC3 public service announcements, the Canadian
+Cyber Centre, New Zealand’s NCSC, JPCERT/CC). Rekt returned HTTP 500
+when probed and was kept for its coverage; the health record will say
+whether it is alive from CI.</p>
+<p>One structured source was added, <code>defillama_hacks</code>:
+DeFiLlama’s database of DeFi and crypto incidents (1,403 when probed,
+the newest from 8 December 2026), where each incident carries the
+technique used (spot-price manipulation, a leaked hot-wallet key,
+reentrancy), the loss, the chains and a written account. That is how an
+attack was done, not only what was affected, which the advisory
+databases do not carry. The first run emits only the last 90 days and
+marks the rest as seen, so the synthesis budget is not spent on
+years-old incidents; severity follows the loss (critical from 10 million
+dollars, high from 1 million); an incident with no technique or
+classification is recorded with lower confidence; a payload that is not
+a list is a failed request, not an empty success. It runs on the
+six-hourly cycle with the other proactive sources and in the manual “all
+tier 1” group, and its candidates go through the same verification wall
+as every other source.</p>
+<p>Not verified from here: fifteen feeds returned HTML to a workstation
+client (some publishers challenge unknown clients, and GitHub’s runners
+may fare differently), and a few more were empty, blocked or
+unreachable. They are left in place deliberately; their health record in
+CI will show which are alive, and the watchdog rule above is what
+notices if too many are not. Sources that need credentials (vendor
+feeds, paywalled trackers) and sources that cannot be fetched politely
+without a key are out of scope until someone provides the
+credential.</p>
+<p>Verifying the change in CI found two more defects, both fixed. A
+newly listed feed was treated as entirely new: the first run queued
+2,203 candidates (one feed alone held 747 items). Raw volume is not a
+cost problem, because the correlator drops a proactive-only record
+unless a second source corroborates it, but a years-old post can
+corroborate a new one by accident. A feed with no health record now
+queues its newest ten items and marks the rest of its back catalogue as
+seen. And the run’s state never reached master: two ingests dispatched
+together raced, the second push was rejected as non-fast-forward, and
+<code>git push origin HEAD:master || true</code> hid it, so the run
+reported success with its queue and per-feed health lost. Four workflows
+ended that way (the ingest, drift detection, the dual-use audit and the
+telemetry aggregation). They now push through
+<code>tools/push-state.sh</code>, which rebases over concurrent pushes,
+replaying the run’s own commit so its per-source state wins and the
+derived <code>correlated.json</code> is its own, and exits non-zero with
+a message that the state was not saved when it cannot push. It is not a
+way to put unreviewed code on master either: workflows can be dispatched
+from any ref, and replaying a feature branch’s commits would succeed
+where a plain push is rejected, so the script refuses unless it runs on
+the target branch, exactly one commit is ahead (the run’s own state
+commit) and every path that commit changes matches a pattern the calling
+workflow declares, checked again after every rebase. Mechanisms:
+<code>tests/lib/test_push_state.sh</code> uses a real bare remote and
+two real clones and includes the reproduction of the old behaviour, and
+the quality-gate invariant <code>inv.state-push-not-swallowed</code>
+fails any workflow that hides a failed push, proven on known-bad and
+known-good lines and against the old workflows.</p>
+<p>The same verification showed that a source can be fetched and still
+be inert. For a record with no CVE id the correlator’s key is
+<code>source:source_id</code>, which no second source can share, so a
+proactive record could never satisfy the two-source rule and was
+dropped: everything the new feeds publish without a CVE, and all 107
+DeFiLlama incidents the first run queued (DeFi exploits almost never
+have a CVE), would have gone nowhere. A source can now mark a record
+<code>standalone</code> when it is curated and structured and carries a
+label, the way DeFiLlama’s incidents carry a technique or a
+classification. Such a record passes the rule on its own, stays
+<code>proactive_only</code> so it is quarantined as uncorroborated
+downstream exactly like any other single-source signal, and at most 25
+reach synthesis per run, strongest first (confidence, then severity,
+then recency), so a burst cannot spend the synthesis budget. Blog posts
+and feed items without a label are unchanged: they still need a second
+source, which in practice means a shared CVE. Mechanism:
+<code>CorrelatorTests</code> (a standalone record passes, an unflagged
+one is still dropped, the cap keeps the strongest and spares
+corroborated records) and the DeFiLlama test that only a labelled
+incident is standalone.</p>
 </body>
 </html>

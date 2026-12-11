@@ -25,6 +25,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -59,6 +60,8 @@ class CandidateRecord(TypedDict, total=False):
     raw: dict[str, Any]
     confidence: float
     proactive: bool
+    # A curated, structured record that has no CVE to corroborate it (see tools/correlator.py).
+    standalone: bool
 
 
 def _ensure_dirs() -> None:
@@ -119,12 +122,15 @@ def write_queue_batch(source_id: str, records: list[CandidateRecord]) -> Path:
 # every hour. The helpers now count every request, so the runner can tell a source
 # that hit nothing new from a source that could not reach anything.
 _FETCH_LOG: dict[str, Any] = {"attempts": 0, "failures": 0, "errors": []}
+# Feeds are fetched concurrently, so the counters are updated under a lock: an unlocked += loses updates.
+_FETCH_LOCK = threading.Lock()
 
 
 def reset_fetch_log() -> None:
-    _FETCH_LOG["attempts"] = 0
-    _FETCH_LOG["failures"] = 0
-    _FETCH_LOG["errors"] = []
+    with _FETCH_LOCK:
+        _FETCH_LOG["attempts"] = 0
+        _FETCH_LOG["failures"] = 0
+        _FETCH_LOG["errors"] = []
 
 
 _SECRET_ENV_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH", re.IGNORECASE)
@@ -157,19 +163,31 @@ def scrub_error(message: str) -> str:
 
 def note_fetch(ok: bool, message: str = "") -> None:
     """Record one outbound request made on behalf of the current source."""
-    _FETCH_LOG["attempts"] += 1
-    if not ok:
+    with _FETCH_LOCK:
+        _FETCH_LOG["attempts"] += 1
+        if not ok:
+            _FETCH_LOG["failures"] += 1
+            if len(_FETCH_LOG["errors"]) < 5:
+                _FETCH_LOG["errors"].append(scrub_error(message)[:300])
+
+
+def note_content_failure(message: str) -> None:
+    """The request succeeded (it is already counted as an attempt) but the response was not what the source needs:
+    an HTML challenge page with HTTP 200 where a feed was expected. Counts it as a failure without a second attempt,
+    so a run in which every response was unusable still reads as a failed source."""
+    with _FETCH_LOCK:
         _FETCH_LOG["failures"] += 1
         if len(_FETCH_LOG["errors"]) < 5:
             _FETCH_LOG["errors"].append(scrub_error(message)[:300])
 
 
 def fetch_log() -> dict[str, Any]:
-    return {
-        "attempts": _FETCH_LOG["attempts"],
-        "failures": _FETCH_LOG["failures"],
-        "errors": list(_FETCH_LOG["errors"]),
-    }
+    with _FETCH_LOCK:
+        return {
+            "attempts": _FETCH_LOG["attempts"],
+            "failures": _FETCH_LOG["failures"],
+            "errors": list(_FETCH_LOG["errors"]),
+        }
 
 
 def http_get_json(
@@ -208,13 +226,13 @@ def http_get_json(
     return None
 
 
-def http_get_text(
+def http_get_text_ex(
     url: str,
     headers: dict[str, str] | None = None,
     timeout: int = HTTP_TIMEOUT,
-) -> str | None:
-    """GET a URL and return the body as text (e.g., for RSS feeds, mailing
-    list archives, etc.)."""
+) -> tuple[str | None, str]:
+    """GET a URL and return (text, "") or (None, error). The error is scrubbed (secret values and URL query strings
+    removed), so a caller can keep it in a committed state file."""
     h = {"User-Agent": USER_AGENT}
     if headers:
         h.update(headers)
@@ -223,11 +241,21 @@ def http_get_text(
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             text = resp.read().decode("utf-8", errors="replace")
             note_fetch(True)
-            return text
+            return text, ""
     except Exception as exc:
         print(f"[ingest_common] http_get_text failed for {url}: {exc}", file=sys.stderr)
         note_fetch(False, f"{url}: {exc}")
-        return None
+        return None, scrub_error(f"{url}: {exc}")[:300]
+
+
+def http_get_text(
+    url: str,
+    headers: dict[str, str] | None = None,
+    timeout: int = HTTP_TIMEOUT,
+) -> str | None:
+    """GET a URL and return the body as text (e.g., for RSS feeds, mailing
+    list archives, etc.)."""
+    return http_get_text_ex(url, headers, timeout)[0]
 
 
 def load_budget() -> dict[str, dict[str, float]]:

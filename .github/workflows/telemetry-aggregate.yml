@@ -35,5 +35,5 @@ jobs:
           if [ -n "$(git status --porcelain .preston-check/telemetry-feedback)" ]; then
             git add .preston-check/telemetry-feedback
             git commit -m "telemetry: nightly feedback aggregation"
-            git push origin HEAD:master || true
+            bash tools/push-state.sh master '.preston-check/telemetry-feedback' '.preston-check/telemetry-feedback/*'
           fi
