@@ -62,6 +62,8 @@ The workflow's lint step ran after orchestrate had promoted the run's checks, so
 (SC2034, run 48720280803) failed the run and discarded the good promotions beside it. Strict shellcheck and `tools/lint-check.sh`
 now run per candidate inside orchestrate, right after the sandbox gate and before any model spend: that candidate alone is
 rejected (`rejected:lint`, retry queue) and the rest continue. The workflow step remains as the backstop.
+The run log now prints one line per candidate with its lint verdict and, for a rejection, the reasons (counts alone read the
+same with or without the gate).
 
 ### Added — More threat-intelligence sources, and per-feed health
 
