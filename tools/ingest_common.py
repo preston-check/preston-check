@@ -34,6 +34,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TypedDict
 
+
+# The one definition of a CVE id, used wherever a record is tagged or grouped by CVE. Case-insensitive (feeds write
+# both cases) and normalised to upper case; bounded so a longer number or a word that merely ends in "cve" is not cut
+# into a different, real-looking id. Two definitions of "the same incident" is how a record gets grouped with, or
+# attributed to, the wrong one.
+CVE_ID_RE = re.compile(r"(?<![A-Za-z0-9])CVE-\d{4}-\d{4,}(?!\d)", re.IGNORECASE)
+
+
+def find_cve(text: str) -> str | None:
+    m = CVE_ID_RE.search(text)
+    return m.group(0).upper() if m else None
+
 ROOT = Path(__file__).parent.parent
 STATE_DIR = ROOT / ".preston-check" / "state"
 QUEUE_DIR = ROOT / ".preston-check" / "queue"

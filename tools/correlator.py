@@ -28,11 +28,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
+
+from ingest_common import find_cve
 
 ROOT = Path(__file__).parent.parent
 QUEUE_DIR = ROOT / ".preston-check" / "queue"
@@ -41,13 +42,12 @@ OUT_FILE = ROOT / ".preston-check" / "correlated.json"
 # A record with no CVE id is keyed by source:source_id, which no second source can ever share, so a proactive record
 # could never satisfy the two-source rule below. A curated, structured incident database (DeFiLlama) has no CVEs to
 # share and was dropped whole. Such a source marks its labelled records `standalone`: they may pass without
-# corroboration, they stay `proactive_only` (so they are quarantined as uncorroborated downstream), and no more than
-# this many reach synthesis per run, strongest first, so a burst cannot spend the synthesis budget.
+# corroboration and they stay `proactive_only` and `standalone_only`, which orchestrate.py treats as never
+# corroborated. This cap only bounds how many of them are written to correlated.json, strongest first. It is not the
+# spend control: synthesize.py gives standalone records a small quota of each run's slots, so a burst here is
+# deferred, not synthesized all at once.
 MAX_STANDALONE_PER_RUN = 25
 _SEVERITY_RANK = {"critical": 3, "high": 2, "medium": 1, "low": 0}
-
-
-_CVE_RE = re.compile(r"CVE-\d{4}-\d{4,7}")
 
 
 def _extract_cve(record: dict) -> str | None:
@@ -61,8 +61,7 @@ def _extract_cve(record: dict) -> str | None:
                 for item in v:
                     if isinstance(item, str):
                         text += " " + item
-    m = _CVE_RE.search(text)
-    return m.group(0) if m else None
+    return find_cve(text)
 
 
 def _candidate_key(record: dict) -> tuple[str, str]:
