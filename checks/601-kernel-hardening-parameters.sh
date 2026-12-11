@@ -133,11 +133,15 @@ _fin_parse_report() {
 # component (relative to the scan root) that is exactly one of those words, as a directory or as a file name without
 # .conf and without a leading NN- ordering prefix. Free comment text such as "no forwarding here" or "forward-looking"
 # is not a declaration, and neither is an annotation written after the value: sysctl reads everything after the equals
-# sign as the value and the kernel refuses it, so that line is a parse problem.
+# sign as the value, so that line is a parse problem (RAN: the kernel reads the leading number and applies it, see below).
 #
 # Values and globs. An audited key (or a glob that names one) must be assigned a plain decimal number: anything else (a
-# word, leading zeros, hexadecimal, a sign, a quote, a trailing comment) is refused by the kernel, so it is a parse
-# problem and does not replace the value in force. A key with a * or ? is a glob in the sense of sysctl.d(5): it is
+# word, leading zeros, hexadecimal, a sign, a quote, a trailing comment) is a parse problem, never a pass, and does not
+# replace the value in force here. RAN 2026-12-11 (Linux 7.0.14, systemd-sysctl 257.13, procps sysctl 4.0.4): the kernel
+# does NOT refuse all of these. "0 # why", "0 ; why", "00", "0x0", " 0" and "0 junk" are all written as 0, by both
+# loaders and by a direct write to /proc; "+0" is refused. The check therefore does not judge such a line (it cannot know
+# what every kernel reads from trailing text, and a hardened-looking line may be applied as weak): it is unjudged, so the
+# file is a WARN under Parser coverage and cannot be a PASS. A key with a * or ? is a glob in the sense of sysctl.d(5): it is
 # expanded against the audited key list (which is the only list this check cares about), and each wildcard stays inside
 # one dot-separated component like a path glob. A [ in a key is a bracket glob, which is not modelled and is a parse
 # problem.
@@ -174,6 +178,17 @@ _fin_parse_report() {
 # glob's line, and the message says how many keys are weak only that way, so a hardened explicit line that a later weak
 # glob would undo on a loader that applies lines in order is not read as safe, and nobody is told that systemd-sysctl
 # applies it.
+#
+# Stated limits (what this does not judge, and how each is reported):
+#   - A value that is not a plain decimal number is a parse problem (above), not a finding, even when the kernel applies it.
+#   - A glob in a bare exclusion is ignored, because no loader honours it (above); a [ in an assignment key is a parse problem.
+#   - Drop-ins in different sysctl.d directories (etc, run, usr/lib) are judged as separate sets. RAN 2026-12-11: both
+#     loaders merge them by file name across directories (a later-sorting name wins) and /etc/NAME masks /usr/lib/NAME.
+#     A weak value that a later-sorting or masking file in another directory hardens is therefore still reported (a
+#     conservative false positive); a weak value that is in force is not missed, because the line that wins the merge is
+#     also the last assignment of its own directory.
+#   - The running kernel, values applied by init scripts or container runtimes, and loaders other than systemd-sysctl and
+#     procps sysctl are not read (NOT RUN: systemd before 249, toybox, busybox for globs).
 #
 # Files: *.conf whose path (relative to the scan root) contains "sysctl", including sysctl.conf and sysctl.d drop-ins.
 # A file counts as a sysctl file only if it holds a line that looks like a kernel, net, fs or vm key followed by an

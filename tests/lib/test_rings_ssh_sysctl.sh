@@ -47,6 +47,12 @@
 #        "Permit RootLogin", 'KW' yes, "KW"=yes, "KW" = yes and "KW"" yes are refused; "" KW, ""KW and =KW are
 #        honoured, "" "" KW and "#KW" are ignored, and so is a line that opens a quote it never closes; a form feed
 #        at the end of a line is stripped. 1,256 keyword/separator/quote variants were compared with `sshd -T -f`.
+#   RAN  (review round 4, 2026-12-11) all 36 keyword forms of the table below and the per-keyword call sites were replayed
+#        against OpenSSH 10.0p2 with `sshd -T -f`: every one agrees with the expectation, except that a line opening a quote
+#        it never closes is ignored by sshd (exit 0) and is reported here as a parse problem on purpose (stricter than sshd:
+#        a quote hides what follows it, and the file can never be a PASS). ChallengeResponseAuthentication is honoured as
+#        KbdInteractiveAuthentication (quoted too). A quoted Match all after a weak global line makes `sshd -T` print the
+#        Match value, which is what the check reads (the block applies to everyone).
 #   RAN  (review round 3) sysctl precedence, in privileged containers against net.ipv4.conf.{all,default,lo}.rp_filter
 #        (systemd-sysctl 257 and 249, procps sysctl 4.0.4 and 4.0.2, 3.3.17, busybox 1.37): an explicit assignment is
 #        never overridden by a glob, in either order and across files; globs are unsupported by procps 3.3.17 and
@@ -875,8 +881,57 @@ xcell() { # <layout> <e> <g>: layout 1 same file E first, 2 same file G first, 3
 }
 for lay in 1 2 3 4; do xcell "$lay" 0 1; xcell "$lay" 1 0; done
 
+# Spellings, every one RAN 2026-12-11 against net.ipv4.conf.all.rp_filter (systemd-sysctl 257.13 and procps sysctl 4.0.4,
+# privileged Debian container, Linux 7.0.14-linuxkit), sentinel 2 = "not written". Both loaders agree on every row:
+#   applied as 0:  net/ipv4/conf/all/rp_filter = 0, -net.ipv4.conf.all.rp_filter = 0, -net/ipv4/conf/all/rp_filter = 0,
+#                  key=0, key =0, key= 0, key<TAB>=<TAB>0, a CRLF line ending, net/ipv4/conf/*/rp_filter = 0 (a glob)
+#   not applied:   a whole line starting with # or ; (also after leading blanks)
+#   applied as 0:  "= 0 # why", "= 0 ; why" and "= 00" (also by a direct write to /proc, as are "0x0", " 0" and "0 junk";
+#                  "+0" is refused): the kernel reads the leading number, so these are NOT refused
+#   same key, two spellings: the later line wins whichever spelling it uses
+# P-601 judges the first group and ignores the comment lines. The three "applied anyway" forms are not plain decimal
+# numbers, so the check does not judge them: each is a parse problem (PASS withheld, never a finding on its own).
+sysf() { # <description> <weak|parse|none> <content, printf %b>
+  local t o; t="$(rg_tree)"; printf '%b' "$3" | rg_put "$t" etc/sysctl.d/10-a.conf; o="$(rg_full "$(rg 601)" "$t")"
+  case "$2" in
+    weak)  assert "P-601 spelling: $1 is judged weak at line 1" "$(rg_locs "$o" WARN "Kernel hardening" "$t")" "$F1" ;;
+    parse) assert "P-601 spelling: $1 is a parse problem at line 1, never a pass" "$(rg_locs "$o" WARN "Parser coverage" "$t")$(rg_has "$o" PASS "P-601")" "${F1}no" ;;
+    none)  assert "P-601 spelling: $1 is no finding and no parse problem" "$(rg_nrec "$o")" "0" ;;
+  esac; rm -rf "$t"
+}
+sysf "a slash key" weak "net/ipv4/conf/all/rp_filter = 0\n"
+sysf "a leading dash on an assignment" weak "-net.ipv4.conf.all.rp_filter = 0\n"
+sysf "a leading dash and a slash key" weak "-net/ipv4/conf/all/rp_filter = 0\n"
+sysf "no spaces around the equals sign" weak "net.ipv4.conf.all.rp_filter=0\n"
+sysf "a space before the equals sign only" weak "net.ipv4.conf.all.rp_filter =0\n"
+sysf "a space after the equals sign only" weak "net.ipv4.conf.all.rp_filter= 0\n"
+sysf "tabs around the equals sign" weak "net.ipv4.conf.all.rp_filter\t=\t0\n"
+sysf "a CRLF line ending" weak "net.ipv4.conf.all.rp_filter = 0\r\n"
+sysf "a slash glob" weak "net/ipv4/conf/*/rp_filter = 0\n"
+sysf "a hash comment line" none "# net.ipv4.conf.all.rp_filter = 0\n"
+sysf "a semicolon comment line" none "; net.ipv4.conf.all.rp_filter = 0\n"
+sysf "an indented hash comment" none "   # net.ipv4.conf.all.rp_filter = 0\n"
+sysf "a trailing hash comment after the value (applied by both loaders)" parse "net.ipv4.conf.all.rp_filter = 0 # why\n"
+sysf "a trailing semicolon comment after the value (applied by both loaders)" parse "net.ipv4.conf.all.rp_filter = 0 ; why\n"
+sysf "leading zeros (applied by both loaders)" parse "net.ipv4.conf.all.rp_filter = 00\n"
+syst "the same key in two spellings: the later (slash) strong value wins, nothing is weak" "" "$RP_ALL = 0\nnet/ipv4/conf/all/rp_filter = 1\n"
+syst "the same key in two spellings: the later (dotted) strong value wins, nothing is weak" "" "net/ipv4/conf/all/rp_filter = 0\n$RP_ALL = 1\n"
+
+# Stated limit, RAN 2026-12-11 (same containers): systemd-sysctl and procps merge sysctl.d files from /etc, /run and
+# /usr/lib by file NAME (a later-sorting name wins, in any directory) and /etc/NAME masks /usr/lib/NAME. P-601 judges the
+# files of one directory as a set and does not merge across directories, so a weak value that a later-sorting or masking
+# file in another directory hardens is still reported (conservative: never a weak value missed, sometimes one the host
+# overrides reported). Pinned here so the limit is a stated one and cannot drift silently.
+t="$(rg_tree)"; printf '%s = 0\n' "$RP_ALL" | rg_put "$t" etc/sysctl.d/10-b.conf; printf '%s = 1\n' "$RP_ALL" | rg_put "$t" usr/lib/sysctl.d/50-a.conf
+o="$(rg_full "$(rg 601)" "$t")"
+assert "P-601 limit: a weak value in etc that a later-sorting usr/lib file hardens is still reported (RAN: the host ends hardened)" "$(rg_locs "$o" WARN "Kernel hardening" "$t")" "etc/sysctl.d/10-b.conf:1 "; rm -rf "$t"
+t="$(rg_tree)"; printf '%s = 1\n' "$RP_ALL" | rg_put "$t" etc/sysctl.d/10-b.conf; printf '%s = 0\n' "$RP_ALL" | rg_put "$t" usr/lib/sysctl.d/50-a.conf
+o="$(rg_full "$(rg 601)" "$t")"
+assert "P-601 limit: a weak value in usr/lib that nothing hardens is reported (RAN: the host ends weak)" "$(rg_locs "$o" WARN "Kernel hardening" "$t")" "usr/lib/sysctl.d/50-a.conf:1 "; rm -rf "$t"
+
 # Values: an audited key must hold a plain decimal number; anything else is a parse problem and does not replace
-# the value in force (the kernel rejects the write), and never a pass.
+# the value in force, and never a pass. (RAN: the kernel applies "00", "0x0" and "0 # why" as 0, so these are unjudged,
+# not refused; see the spellings table above.)
 sysp() { # <description> <content, printf %b>
   local t o; t="$(rg_tree)"; printf '%b' "$2" | rg_put "$t" etc/sysctl.d/10-a.conf; o="$(rg_full "$(rg 601)" "$t")"
   assert "P-601 $1 is a parse problem, never a pass" "$(rg_has "$o" WARN "Parser coverage")$(rg_has "$o" PASS "P-601")$(rg_has "$o" WARN "Kernel hardening")" "yesnono"
