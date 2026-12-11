@@ -119,6 +119,18 @@ _fin_parse_report() {
 }
 # --- fin-parse:end
 
+# The audited container settings, defined once. The file selector, the awk that judges them and its loose candidate accounting
+# (every line that names one is judged or reported as not judged) all read these lists, so a key added here is selected,
+# counted and judged everywhere at once. The short keys are common words and count only where they are written as keys. The
+# runtimes are the commands whose run and create subcommands are read.
+CT_SCALAR_KEYS="privileged network_mode pid ipc hostNetwork hostPID hostIPC use_api_socket user runAsUser runAsNonRoot allowPrivilegeEscalation"
+CT_LIST_KEYS="cap_add security_opt volumes add"
+CT_CONTEXT_KEYS="capabilities securityContext hostPath"
+CT_SOCKET_WORDS="docker.sock podman.sock containerd.sock"
+CT_SHORT_KEYS="user pid ipc volumes add"
+CT_RUNTIMES="docker podman nerdctl"
+export CT_SCALAR_KEYS CT_LIST_KEYS CT_CONTEXT_KEYS CT_SOCKET_WORDS CT_SHORT_KEYS CT_RUNTIMES
+
 # docker run is read with a closed option table (Docker CLI 29.9.2, `docker run --help`). A boolean option takes its value only
 # through =; a value option takes the next word. Short options cluster (-it, -dit) and the last letter of a cluster may take
 # a value (-itu 0). Anything the table does not know makes the command unreadable.
@@ -441,7 +453,7 @@ function dealias(v, loc) {
   return ALIASBAD
 }
 function anchorset(nm, kind, text) { ANK[nm] = kind; ANT[nm] = text }
-function isscalarkey(kk) { return (kk == "privileged" || kk == "network_mode" || kk == "pid" || kk == "ipc" || kk == "hostNetwork" || kk == "hostPID" || kk == "hostIPC" || kk == "use_api_socket" || kk == "user" || kk == "runAsUser" || kk == "runAsNonRoot" || kk == "allowPrivilegeEscalation") }
+function isscalarkey(kk) { return (index(SK, " " kk " ") > 0) }
 function scalarkv(kk, rv, loc) {
   rv = dealias(rv, loc); if (rv == ALIASBAD) return
   if (kk == "privileged") { if (yt(rv)) emit("", loc); return }
@@ -652,6 +664,15 @@ function flowstart(raw, ck, loc, asitem, par0,   r, t) {
 BEGIN {
   SQ = "\047"; DQ = "\042"; ALIASBAD = "\001"; qh = 1; qt = 0; qlo = 1; bsi = -1; bsk = ""; lkn = -1; lkv = 0; fbud = 20000; TOL = 0
   aopen = ""
+  # The audited keys come from the CT_* lists in the shell, which are the one definition; a missing list is a failed parse.
+  if (ENVIRON["CT_SCALAR_KEYS"] == "" || ENVIRON["CT_LIST_KEYS"] == "" || ENVIRON["CT_CONTEXT_KEYS"] == "" || ENVIRON["CT_SOCKET_WORDS"] == "" || ENVIRON["CT_SHORT_KEYS"] == "") { BAD = 1; exit 2 }
+  SK = " " ENVIRON["CT_SCALAR_KEYS"] " "
+  ns = split(ENVIRON["CT_SHORT_KEYS"], SHW, " ")
+  for (i = 1; i <= ns; i++) { SHORT[SHW[i]] = 1; SHRE = SHRE (SHRE == "" ? "" : "|") tolower(SHW[i]) }
+  nl = split(ENVIRON["CT_SCALAR_KEYS"] " " ENVIRON["CT_LIST_KEYS"] " " ENVIRON["CT_CONTEXT_KEYS"] " " ENVIRON["CT_SOCKET_WORDS"], LW, " ")
+  for (i = 1; i <= nl; i++) { if (LW[i] in SHORT) continue; w = tolower(LW[i]); gsub(/\./, "\\.", w); LOOSE = LOOSE (LOOSE == "" ? "" : "|") w }
+  KEYCAND = "^[ \t]*(-[ \t]+)*([&!][^ \t]*[ \t]+)*[\"\047]?(" SHRE ")[\"\047]?[ \t]*:"
+  EXPCAND = "^[ \t]*(-[ \t]+)*\\?[ \t]+[\"\047]?(" SHRE ")[\"\047]?[ \t]*$"
   KEYRE = "^(<<|[A-Za-z0-9_.-]+|\"[^\"]*\"|\047[^\047]*\047)[ \t]*:([ \t]|$)"
 }
 # Lines are fed through a queue so that the lines a failed flow value had buffered can be read again as block YAML.
@@ -683,7 +704,8 @@ function step(raw, loc,   line, st, r, cand) {
   if (st == "") return
   if (bsi >= 0) { if (length(line) - length(st) > bsi) { bscollect(st); return }; bsi = -1; bsk = "" }
   if (substr(st, 1, 1) == "#") return
-  cand = (tolower(line) ~ /privileged|hostpath|docker\.sock|podman\.sock|containerd\.sock|network_mode|hostnetwork|hostpid|hostipc|securitycontext|capabilities|cap_add|runasuser|runasnonroot|allowprivilegeescalation/)
+  ll = tolower(line)
+  cand = (ll ~ LOOSE || ll ~ KEYCAND || ll ~ EXPCAND)
   jd = 0
   blk(line, st, loc)
   if (cand) { print "M " loc; if (!jd) print "N " loc }
@@ -819,11 +841,19 @@ FNR == 1 {
   split("", QL); split("", QC); split("", ANK); split("", ANT)
 }
 { qt++; QL[qt] = $0; QC[qt] = FILENAME ":" FNR; drain() }
-END { eofflush(); if (mode == "vol") evalvol() }
+END { if (BAD) exit 2; eofflush(); if (mode == "vol") evalvol() }
 '
 
 RUN_FILES="$(_pq_files -i '(docker|podman)[^#]*[[:space:]](run|create)([[:space:]]|$)' "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" --include='*.mk' | grep -vE '(^|/)Dockerfile[^/]*$' || true)"
-YAML_FILES="$(_pq_files -i 'privileged|network_mode|cap_add|security_opt|hostnetwork|hostpid|hostipc|hostpath|runasuser|runasnonroot|allowprivilegeescalation|capabilities|use_api_socket|docker\.sock|podman\.sock|containerd\.sock|(^|[^[:alnum:]_.-])(pid|ipc|user|volumes)[^[:alnum:]_.:-]{0,3}:' --include='*.yml' --include='*.yaml')"
+_ct_loose=""
+for _ct_w in $CT_SCALAR_KEYS $CT_LIST_KEYS $CT_CONTEXT_KEYS $CT_SOCKET_WORDS; do
+  case " $CT_SHORT_KEYS " in *" $_ct_w "*) continue ;; esac
+  _ct_w="$(printf '%s' "$_ct_w" | sed 's/\./\\./g')"
+  _ct_loose="$_ct_loose${_ct_loose:+|}$_ct_w"
+done
+_ct_short="${CT_SHORT_KEYS// /|}"
+[[ -n "$_ct_loose" && -n "$_ct_short" ]] || _fin_note_fail "$SRC"
+YAML_FILES="$(_pq_files -i "$_ct_loose|(^|[^[:alnum:]_.-])($_ct_short)[^[:alnum:]_.:-]{0,3}:|\\?[[:space:]]+[\"']?($_ct_short)[\"']?[[:space:]]*\$" --include='*.yml' --include='*.yaml')"
 
 if [[ -z "$RUN_FILES" && -z "$YAML_FILES" ]]; then
   record "SKIP" "P-603 Container privilege" "No docker or podman run command, Compose file or Kubernetes pod spec found"

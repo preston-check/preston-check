@@ -1344,3 +1344,48 @@ ct_judge deploy/compose.yaml $'services:\n  app:\n    image: x\n      my key: pr
 ct_judge deploy/compose.yaml $'services:\n  app:\n    image: x\n    description:\n      mentions privileged mode' 1 1
 ct_all_judged deploy/compose.yaml $'services:\n  app:\n    image: x\n    description: this note mentions privileged\n      and continues onto a second line about hostPath\n    restart: always'
 ct_all_judged deploy/compose.yaml $'services:\n  app:\n    image: x\n    description: >\n      this folded note mentions privileged\n      and hostPath'
+
+# 5. One list of audited keys. The file selector, the loose candidate accounting and isscalarkey all read the CT_* lists at the
+#    top of the check, so a key added there is selected, counted and judged everywhere at once; before, three hand-written
+#    lists had drifted apart (security_opt, use_api_socket and the explicit-key forms of user, pid and ipc were in none of
+#    the first two, so a file written that way was never opened or never counted).
+ct_list() { sed -n "s/^$1=\"\\(.*\\)\"\$/\\1/p" "$CT"; }
+ct_keys_all="$(ct_list CT_SCALAR_KEYS) $(ct_list CT_LIST_KEYS) $(ct_list CT_CONTEXT_KEYS)"
+assert "P-603 defines each audited key list exactly once" \
+  "$(for v in CT_SCALAR_KEYS CT_LIST_KEYS CT_CONTEXT_KEYS CT_SOCKET_WORDS CT_SHORT_KEYS CT_RUNTIMES; do grep -c "^$v=" "$CT" | tr -d ' '; done | tr '\n' ' ')" "1 1 1 1 1 1 "
+assert "P-603 lists the scalar keys it judges (a list that lost one would silently stop selecting it)" \
+  "$(for k in privileged network_mode pid ipc hostNetwork hostPID hostIPC use_api_socket user runAsUser runAsNonRoot allowPrivilegeEscalation cap_add security_opt volumes capabilities securityContext hostPath; do [[ " $ct_keys_all " == *" $k "* ]] || echo "$k"; done | tr '\n' ' ')" ""
+assert "P-603 writes no audited key name into the file selector" "$(grep -E '^YAML_FILES=' "$CT" | grep -ciE 'privileged|network_mode|cap_add|security_opt|hostnetwork|runasuser|use_api_socket|docker\.sock')" "0"
+assert "P-603 writes no audited key name into isscalarkey" "$(grep -E '^function isscalarkey' "$CT" | grep -ciE 'privileged|network_mode|hostnetwork|runasuser|use_api_socket')" "0"
+assert "P-603 writes no audited key name into the loose candidate test" "$(grep -E 'cand = \(tolower' "$CT" | grep -ciE 'privileged|hostpath|docker\.sock|network_mode|securitycontext')" "0"
+# Every audited key, written as an explicit key (? key) that no rule reads, is selected, counted and reported as not judged. The
+# first loop is the keys this check promises to audit, written out here; the second is whatever the check's own lists hold.
+for k in privileged network_mode pid ipc hostNetwork hostPID hostIPC use_api_socket user runAsUser runAsNonRoot allowPrivilegeEscalation cap_add security_opt volumes add capabilities securityContext hostPath; do
+  ct_judge deploy/compose.yaml "services:
+  app:
+    image: x
+    ? $k
+    : x" 1 1
+done
+for k in $ct_keys_all; do
+  ct_judge deploy/compose.yaml "services:
+  app:
+    image: x
+    ? $k
+    : x" 1 1
+done
+# The same, for one key added to the list in a copy of the check: selection, accounting and judgement follow the one edit.
+d="$(rg_tree)"; sed 's/^CT_SCALAR_KEYS="/CT_SCALAR_KEYS="zzcustomkey /' "$CT" > "$d/603-copy.sh"
+dd="$(rg_tree)"; printf 'services:\n  app:\n    image: x\n    ? zzcustomkey\n    : x\n' | rg_put "$dd" deploy/compose.yaml
+assert "P-603 one new key in CT_SCALAR_KEYS is selected and counted (a copy with zzcustomkey)" \
+  "$(rg_full "$d/603-copy.sh" "$dd" | grep -c '^REC:WARN|P-603 Candidates not judged|.*could not judge 1 of 1 ')" "1"
+rm -rf "$d" "$dd"
+# Anchored, tagged and quoted keys of the short audited names are judged, not skipped.
+ctr2 yes $'    &a "pid": host'
+ctr2 yes $'    !!str "ipc": host'
+ctr2 yes $'    &a user: root'
+ctr2 yes $'    &a use_api_socket: true'
+ctr2 yes $'    !!str "security_opt":\n      - seccomp=unconfined'
+ctr2 no  $'    &a "pid": container:db'
+ct_all_judged deploy/compose.yaml $'services:\n  app:\n    image: myorg/user:1.2\n    note: see pid:1 and ipc:2'
+ct_all_judged deploy/compose.yaml $'services:\n  app:\n    image: myorg/user:1.2\n    pid: "container:db"\n    user: "10001"'
