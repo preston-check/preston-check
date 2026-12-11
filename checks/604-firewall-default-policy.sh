@@ -305,15 +305,15 @@ function unshell(s,   i, n, ch, q, out, nx) {
   }
   return out
 }
-# nft reads commands separated by a semicolon or a newline, with braces for a body and "..." for a string; a # that
-# starts a word ends the line. Fills A[1..n] with the commands and returns n.
+# nft reads commands separated by a semicolon or a newline, with braces for a body and "..." for a string; a # outside a
+# string ends the line, wherever it stands in the word. Fills A[1..n] with the commands and returns n.
 function nft_split(c, A,   n, i, len, ch, q, bd, cur) {
   n = 0; q = 0; bd = 0; cur = ""; len = length(c)
   for (i = 1; i <= len; i++) {
     ch = substr(c, i, 1)
     if (q) { cur = cur ch; if (ch == "\"") q = 0; continue }
     if (ch == "\"") { q = 1; cur = cur ch; continue }
-    if (ch == "#" && (cur == "" || cur ~ /[ \t]$/)) break
+    if (ch == "#") break
     if (ch == "{") bd++
     else if (ch == "}") { if (bd > 0) bd-- }
     else if (ch == ";" && bd == 0) { A[++n] = cur; cur = ""; continue }
@@ -334,9 +334,18 @@ function body_end(s,   i, len, ch, q, d) {
   }
   return 0
 }
-function chain_body(body,   n, i, so) {
+# Every statement of the body is judged the way the block form judges it: type and policy are fields of the chain, flags,
+# priority, comment and devices are not rules, and anything else is a rule, of which a bare accept (nothing but
+# decorations around the verdict) makes the policy of the chain unreachable. ch_unc is the line of the first such rule.
+function chain_body(body,   n, i, so, s) {
   n = nft_split(body, BST)
-  for (i = 1; i <= n; i++) { so = trim(BST[i]); if (so != "") chain_field(so, tolower(so)) }
+  for (i = 1; i <= n; i++) {
+    so = trim(BST[i]); if (so == "") continue
+    s = tolower(so)
+    if (chain_field(so, s)) continue
+    if (s ~ /^(flags|priority|comment|devices)[ \t]/) continue
+    if (strip_rule(s) == "accept" && ch_unc == 0) ch_unc = FNR
+  }
 }
 # The command forms: nft add chain [family] table name { type ...; policy ...; }, nft chain [family] table name
 # { policy ...; } and nft add|insert|replace rule [family] table chain [position|index|handle N] <rule>, with or
@@ -354,11 +363,13 @@ function cmd_seg(c,   w, n, k, fam, tb, nm, rest, i, j, rt, hd, tl, e) {
     if (isfam(w[1])) { fam = w[1]; tb = w[2]; nm = w[3] } else { fam = "ip"; tb = w[1]; nm = w[2] }
     k = fam SUBSEP tb SUBSEP nm
     e = body_end(hd)
-    if (e == 0) { if (trim(hd) != "") bad_here() }
+    # A body that is not closed on this line continues on the next ones, which are not read as part of it: whatever it
+    # holds (a policy, a type, a rule) is unseen, so the file is not judgeable. That holds for an empty head too.
+    if (e == 0) bad_here()
     else { tl = trim(substr(hd, e + 1)); hd = substr(hd, 1, e - 1); if (tl != "") bad_here() }
-    ch_hook = ""; ch_pol = ""; ch_ntype = 0; ch_npol = 0
+    ch_hook = ""; ch_pol = ""; ch_ntype = 0; ch_npol = 0; ch_unc = 0
     chain_body(hd)
-    merge_chain(k, fam, ch_hook, ch_pol, FNR, 0)
+    merge_chain(k, fam, ch_hook, ch_pol, FNR, ch_unc)
     return 1
   }
   if (match(c, /(^|[^A-Za-z0-9_])(add|insert|replace)[ \t]+rule[ \t]+[^ \t]/)) {
@@ -379,8 +390,11 @@ function cmd_seg(c,   w, n, k, fam, tb, nm, rest, i, j, rt, hd, tl, e) {
   }
   return 0
 }
+# Quotes mean something different to the two readers: a shell removes them before nft sees the text, but in an nft
+# script (a file nft reads, or the body of a here-document handed to it) a quote is nft syntax, so policy "drop" is the
+# string "drop", which nft refuses. Text nft reads as written is passed on unchanged (innft).
 function cmd_one(c,   n, i, got, used) {
-  n = nft_split(unshell(c), SEG); got = 0
+  n = nft_split(innft ? c : unshell(c), SEG); got = 0
   for (i = 1; i <= n; i++) { used[i] = cmd_seg(SEG[i]); if (used[i]) got = 1 }
   # A command that is neither a chain nor a rule (a flush or a delete) is still read for what it does to the ruleset.
   if (got) for (i = 1; i <= n; i++) if (!used[i]) stmt(SEG[i])
@@ -411,9 +425,23 @@ function file_end() {
   if (nbase + ndorm == 0) print "NOCHAIN " pf ":1"
   if (ncand > njudged) print "UNJUDGED " pf ":" cfirst
 }
-FNR == 1 { if (inf) file_end(); reset_file(); inf = 1; pf = FILENAME; json = (FILENAME ~ /\.json$/) }
+FNR == 1 {
+  if (inf) file_end(); reset_file(); inf = 1; pf = FILENAME; json = (FILENAME ~ /\.json$/)
+  nfile = (FILENAME ~ /\.(nft|nftables|rules)$/ || FILENAME ~ /(^|\/)nftables\.conf$/ || $0 ~ /^#![^\n]*nft/)
+  hdw = ""; nhd = ""
+}
 {
   line = $0; sub(/\r$/, "", line)
+  # A here-document in a shell script holds nft text, which is read as written. The word that ends it is read from the
+  # line that opens it, and takes effect from the next line.
+  if (nhd != "") { hdw = nhd; nhd = "" }
+  if (hdw != "") {
+    chk = line; if (hdtab) sub(/^\t+/, "", chk)
+    if (chk == hdw) { hdw = ""; next }
+  } else if (!nfile && line !~ /^[ \t]*#/ && match(line, /<<-?[ \t]*["\047\\]?[A-Za-z_][A-Za-z0-9_]*/) && !(RSTART > 1 && substr(line, RSTART - 1, 1) == "<")) {
+    nhd = substr(line, RSTART, RLENGTH); hdtab = (nhd ~ /^<<-/); sub(/^<<-?[ \t]*["\047\\]?/, "", nhd)
+  }
+  innft = (nfile || hdw != "")
   u = tolower(line)
   if (u ~ /^[ \t]*#/) u = ""
   else if (u !~ /["\047].*#/) sub(/[ \t]#.*$/, "", u)

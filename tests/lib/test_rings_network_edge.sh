@@ -1598,6 +1598,90 @@ rg_imds_case "cfn: a Type line with a trailing comment is a resource and is judg
 rg_imds_case "cfn: MetadataOptions with a trailing comment still owns the lines below it" none infra/t.yaml \
   "$(rg_cfn_mo '        HttpTokens: required' | sed 's/MetadataOptions:/MetadataOptions: # hardened/')"
 rg_noparse_case 606 "a comment-only and blank-line-heavy template" infra/t.yaml $'# header\n\nResources:\n  A:\n    Type: AWS::EC2::Instance # web\n    Properties:\n      MetadataOptions:\n        # tokens\n        HttpTokens: required # ok\n'
+# P-604 (nftables 1.1.3, `nft -c -f`, RAN): a `{` that ends a line leaves the body open on the following lines, and nft
+# accepts that. The lines after it are not read as the body, so whatever the body holds (a policy, a type, a rule) is
+# unseen and the file is not judgeable, whether or not the open line names a hook.
+rg_nopass_case 604 "an add chain whose body opens at the end of the line (multi-line policy-only change after a drop chain)" "nftables base chains" fw/a.nft \
+  $'add table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy drop; }\nadd chain inet filter input {\n  policy accept;\n}'
+rg_nopass_case 604 "a chain command (no add) whose body opens at the end of the line" "nftables base chains" fw/a.nft \
+  $'add table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy drop; }\nchain inet filter input {\n  policy accept;\n}'
+rg_nopass_case 604 "a multi-line chain command inside a here-document handed to nft" "nftables base chains" fw/a.sh \
+  $'nft -f - <<EOF\nadd table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy drop; }\nchain inet filter input {\n  policy accept;\n}\nEOF'
+rg_nopass_case 604 "a multi-line chain command inside a shell-quoted argument" "nftables base chains" fw/a.sh \
+  $'nft add chain inet filter input \'{ type filter hook input priority 0; policy drop; }\'\nnft \'chain inet filter input {\n  policy accept; }\''
+rg_nopass_case 604 "an add chain whose body opens at the end of the line, holding the type and a drop policy" "nftables base chains" fw/a.nft \
+  $'add table inet filter\nadd chain inet filter input {\n  type filter hook input priority 0; policy drop;\n}'
+rg_nochain_case "an open body whose first line is only the brace" fw/a.nft $'add table inet filter\nadd chain inet filter input {\n  type filter hook input priority 0; policy accept;\n}'
+rg_nft_case "a chain command closed on its own line is read as before"  "" fw/a.nft $'add table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy drop; }'
+rg_nft_case "a closed policy-only change to accept after a drop chain is flagged" "P-604 Base chain default policy," fw/a.nft \
+  $'add table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy drop; }\nchain inet filter input { policy accept; }'
+
+# P-604: every statement of a command-form chain body is judged. nft accepts a rule in the body, a rule before the type
+# and a bare accept; the block form already flagged the last one.
+for rg_acc in 'accept' 'counter accept' 'log accept' 'meta mark set 1 accept' 'counter log prefix "x" accept' 'accept comment "all"'; do
+  rg_nft_case "command form: a body holding the rule [$rg_acc] after the policy is an unconditional accept" "P-604 Unconditional accept," fw.sh \
+    "nft 'add chain inet f input { type filter hook input priority 0; policy drop; $rg_acc; }'"
+  rg_nft_case "nft file: a body holding the rule [$rg_acc] after the policy is an unconditional accept" "P-604 Unconditional accept," fw.nft \
+    $'add table inet f\nadd chain inet f input { type filter hook input priority 0; policy drop; '"$rg_acc"$'; }'
+done
+rg_nft_case "command form: a bare accept before the type statement still counts" "P-604 Unconditional accept," fw.sh \
+  "nft 'add chain inet f input { accept; type filter hook input priority 0; policy drop; }'"
+rg_nft_case "command form: a bare accept in a forward chain counts" "P-604 Unconditional accept," fw.sh \
+  "nft 'add chain inet f forward { type filter hook forward priority 0; policy drop; accept; }'"
+rg_nft_case "command form: a bare accept in the middle of three rules counts" "P-604 Unconditional accept," fw.sh \
+  "nft 'add chain inet f input { type filter hook input priority 0; policy drop; ct state invalid drop; accept; tcp dport 22 accept; }'"
+rg_nft_case "command form: conditional accepts are clean" "" fw.sh \
+  "nft 'add chain inet f input { type filter hook input priority 0; policy drop; ct state established,related accept; iif \"lo\" accept; tcp dport 22 accept; }'"
+rg_nft_case "command form: a counter alone is not an accept" "" fw.sh \
+  "nft 'add chain inet f input { type filter hook input priority 0; policy drop; counter; }'"
+rg_nft_case "command form: an accept in a chain that hooks nothing is not judged" "" fw.sh \
+  "nft 'add chain inet f input { type filter hook input priority 0; policy drop; }; add chain inet f mine { accept; }'"
+rg_nft_case "command form: an accept after a set with braces is conditional" "" fw.sh \
+  "nft 'add chain inet f input { type filter hook input priority 0; policy drop; ip saddr { 10.0.0.1, 10.0.0.2 } accept; }'"
+rg_nft_case "command form: an accept in a body whose policy accept is also reported" "P-604 Base chain default policy,P-604 Unconditional accept," fw.sh \
+  "nft 'add chain inet f input { type filter hook input priority 0; policy accept; accept; }'"
+
+# P-604 (RAN): nft reads quotes as its own syntax in a script, and a here-document handed to nft is a script; only a
+# shell removes them. The text is passed on as written there, so policy "drop" is the string "drop", which nft refuses.
+for rg_nf in fw.nft fw.nftables nftables.conf fw.rules; do
+  rg_nft_case "nft script [$rg_nf]: policy \"drop\" in an add chain is not a drop (nft refuses a string)" "P-604 Base chain default policy," "$rg_nf" \
+    $'add table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy "drop"; }'
+  rg_nft_case "nft script [$rg_nf]: policy drop in an add chain is clean" "" "$rg_nf" \
+    $'add table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy drop; }'
+done
+rg_nft_case "a here-document holding policy \"drop\" is not a drop" "P-604 Base chain default policy," fw.sh \
+  $'nft -f - <<EOF\nadd table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy "drop"; }\nEOF'
+rg_nft_case "a quoted here-document word holding policy \"drop\" is not a drop" "P-604 Base chain default policy," fw.sh \
+  $'nft -f - <<\'EOF\'\nadd table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy "drop"; }\nEOF'
+rg_nft_case "a <<- here-document with a tab-indented end word holding policy \"drop\"" "P-604 Base chain default policy," fw.sh \
+  $'nft -f - <<-EOF\n\tadd table inet filter\n\tadd chain inet filter input { type filter hook input priority 0; policy "drop"; }\n\tEOF'
+rg_nft_case "a shell line after a here-document is a shell line again (quotes removed, so a drop)" "" fw.sh \
+  $'cat <<EOF >/dev/null\nnote\nEOF\nnft add chain inet filter input \'{ type filter hook input priority 0; policy drop; }\''
+rg_nft_case "a here-string is not a here-document: the shell removes its quotes (a drop)" "" fw.sh \
+  "nft -f - <<< 'add chain inet filter input { type filter hook input priority 0; policy drop; }'"
+rg_nft_case "a shell argument keeps its meaning: single-quoted body with policy drop is clean" "" fw.sh \
+  "nft add chain inet filter input '{ type filter hook input priority 0; policy drop; }'"
+rg_nft_case "a shell argument keeps its meaning: policy \"drop\" inside shell single quotes is not a drop" "P-604 Base chain default policy," fw.sh \
+  "nft add chain inet filter input '{ type filter hook input priority 0; policy \"drop\"; }'"
+rg_nft_case "a script with an nft shebang is an nft script: policy \"drop\" is not a drop" "P-604 Base chain default policy," fw.conf \
+  $'#!/usr/sbin/nft -f\nadd table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy "drop"; }'
+rg_nft_case "a script with an nft shebang and policy drop is clean" "" fw.conf \
+  $'#!/usr/sbin/nft -f\nadd table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy drop; }'
+
+# P-604 (RAN): a # outside a string starts a comment wherever it stands, mid-word included: `accept#c` is a bare accept.
+rg_nft_case "nft script: accept#c (a comment glued to the verdict) is a bare accept" "P-604 Unconditional accept," fw.nft \
+  $'add table inet f\nadd chain inet f input { type filter hook input priority 0; policy drop; }\nadd rule inet f input accept#c'
+rg_nft_case "nft script: accept # c is a bare accept" "P-604 Unconditional accept," fw.nft \
+  $'add table inet f\nadd chain inet f input { type filter hook input priority 0; policy drop; }\nadd rule inet f input accept # c'
+rg_nft_case "shell argument: accept#c inside single quotes reaches nft as a bare accept" "P-604 Unconditional accept," fw.sh \
+  "nft add chain inet f input '{ type filter hook input priority 0; policy drop; }'
+nft 'add rule inet f input accept#c'"
+rg_nft_case "nft script: a body closed on its line with a comment glued after the semicolon is a drop" "" fw.nft \
+  $'add table inet f\nadd chain inet f input { type filter hook input priority 0; policy drop; }#c'
+rg_nopass_case 604 "nft script: policy drop;#c hides the closing brace, so the body continues on the next line" "nftables base chains" fw.nft \
+  $'add table inet f\nadd chain inet f input { type filter hook input priority 0; policy drop;#c\n}'
+rg_nft_case "nft script: a # inside a string is text (the accept after it is read)" "P-604 Unconditional accept," fw.nft \
+  $'add table inet f\nadd chain inet f input { type filter hook input priority 0; policy drop; }\nadd rule inet f input comment "a#b" accept'
 # round-4 cases end
 
 # ---------------------------------------------------------------------------
