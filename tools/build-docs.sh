@@ -170,7 +170,7 @@ fi
       find "$OUT" -maxdepth 1 -name '*.html' ! -name 'index.html' | sort | while read -r f; do
         rel="${f#$OUT/}"
         base="${rel%.html}"
-        title=$(grep -oE '<h1[^>]*>[^<]+</h1>' "$f" | head -1 | sed 's/<[^>]*>//g')
+        title=$(grep -oE '<h1[^>]*>[^<]+</h1>' "$f" | head -1 | sed 's/<[^>]*>//g') || true
         [[ -z "$title" ]] && title="$base"
         pdf="${base}.pdf"
         printf '<li><a href="%s">%s</a> &middot; <a href="%s">PDF</a></li>' "$rel" "$title" "$pdf"
@@ -181,7 +181,7 @@ fi
       find "$OUT/$section" -name '*.html' | sort | while read -r f; do
         rel="${f#$OUT/}"
         base="${rel%.html}"
-        title=$(grep -oE '<h1[^>]*>[^<]+</h1>' "$f" | head -1 | sed 's/<[^>]*>//g')
+        title=$(grep -oE '<h1[^>]*>[^<]+</h1>' "$f" | head -1 | sed 's/<[^>]*>//g') || true
         [[ -z "$title" ]] && title="$base"
         pdf="${base}.pdf"
         printf '<li><a href="%s">%s</a> &middot; <a href="%s">PDF</a></li>' "$rel" "$title" "$pdf"

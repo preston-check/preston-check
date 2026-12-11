@@ -122,7 +122,7 @@ without manual reformatting. Preston-Check ships compliance evidence
 bundles mapped directly to PCI-DSS / SOC 2 / ISO 27001 / MiCA / DORA
 control catalogs — the bundle IS the evidence document.
 
-Open-source scanner (355 hand-curated checks, 1,387 in all). Closed SaaS layer wraps the output as
+Open-source scanner (362 hand-curated checks, 1,398 in all). Closed SaaS layer wraps the output as
 the auditor-ready PDF. $4,999/year unlimited repos.
 
 I've got 5 founding-customer slots at 50% off the first year. Code:

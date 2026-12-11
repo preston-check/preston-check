@@ -4,7 +4,7 @@
 [![Release](https://github.com/preston-check/preston-check/actions/workflows/release.yml/badge.svg)](https://github.com/preston-check/preston-check/releases/latest)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-Apache 2.0 open-source, community-grown, fintech-focused. **1,387 automated security checks** spanning **33 reputable frameworks** run locally against your source code (335 main catalog + 20 deep smart-contract audit + 1,032 promoted from the threat-intel pipeline), including 19 post-quantum readiness checks and 33 built from the 2026 incidents. Your code never leaves your machine unless you opt in. AI-augmented finding analysis and patch suggestions are available via `--ai-augment` / `--ai-fix`.
+Apache 2.0 open-source, community-grown, fintech-focused. **1,398 automated security checks** spanning **33 reputable frameworks** run locally against your source code (342 main catalog + 20 deep smart-contract audit + 1,036 promoted from the threat-intel pipeline), including 19 post-quantum readiness checks and 33 built from the 2026 incidents. Your code never leaves your machine unless you opt in. AI-augmented finding analysis and patch suggestions are available via `--ai-augment` / `--ai-fix`.
 
 Named after Preston X, a real hacker who created multiple fake accounts, bypassed 2FA, ran 21,201 automated session polling calls, and probed for race conditions and information leakage on a production fintech platform. This tool codifies the lessons learned from that attack — and from the broader fintech security catalog — into automated checks you can run before every deployment.
 
@@ -182,6 +182,16 @@ preston-check --tag custody-signing   # the thirteen custody signing-chain check
 ```
 
 A source scan sees the repository-visible preconditions of an incident, not an attack in progress and not a compromised laptop. [`docs/incident-coverage.md`](docs/incident-coverage.md) maps each incident to its checks, separates what the victim stated from what researchers and claimants said, and lists what no source scan can tell you.
+
+## Host and network baseline (Security Rings)
+
+Seven checks, P-600 to P-606, were measured against the Security Rings Cookbook: the SSH daemon after sshd's own precedence rules, kernel parameters after sysctl's, systemd service sandboxing, container privilege, firewall default policy, forwarded-header trust together with origins reachable without their edge, and the cloud metadata service with unrestricted egress. They judge only what a file states, so a missing setting is not reported and a clean result is not a hardened host, and a file whose syntax a line scanner cannot read is reported as not judged, never as a pass.
+
+```bash
+preston-check --tag security-rings    # all seven
+```
+
+[`docs/security-rings-coverage.md`](docs/security-rings-coverage.md) records what each check judges, what it reports as not judged, how each was run against the real consumer (`sshd -T`, systemd-sysctl, procps sysctl, `nft -c`, `docker compose config`) and what a source scan cannot verify. P-383 also changed: it now recognises a device class or approval declared by the caller or the signer itself.
 
 ## Existing check catalog
 

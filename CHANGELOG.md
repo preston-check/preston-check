@@ -22,7 +22,25 @@ verification that fails open, payment-page scripts and CSP, non-production bridg
 payment credentials, OAuth token hygiene, phishing-resistant MFA, payment data in logs. Run with
 `preston-check --tag incident-2026`. Findings are `file:line` only; vocabulary-based checks report WARN.
 Incident narrative, incident-to-check matrix and what no source scan can see: `docs/incident-coverage.md`.
-The catalog is now 1,387 checks (335 main, 20 deep, 1,032 promoted).
+
+### Added — Seven host, network and edge checks from the Security Rings Cookbook (tag `security-rings`)
+
+P-600 SSH daemon, P-601 kernel parameters, P-602 systemd service sandbox, P-603 container privilege, P-604 firewall default
+policy, P-605 forwarded-header trust and origin bypass, P-606 metadata service and unrestricted egress. They apply the
+consumer's own precedence (sshd's first-value-wins and Match blocks, sysctl's later assignment and glob rules, systemd's
+last scalar) and judge only what a file states: a missing key is not reported, and a file a line scanner cannot read is
+reported as not judged, never as a pass. Each was run against the real consumer where one is available (`sshd -T`,
+systemd-sysctl, procps sysctl, `nft -c`, `docker compose config`). `docs/security-rings-coverage.md` records what each
+check judges and reports as not judged, the review history, and what no source scan can verify. Run with
+`preston-check --tag security-rings`.
+
+### Changed — P-383 recognises a caller-declared device class
+
+A signing policy whose approvals are plain records with a self-declared device class, and the request accessors frameworks
+put between the request and the field (`req.json.get("risk_score")`, `request.POST.get("kyc_passed")`), were missed. Both
+are reported now; a device class looked up in an enrolment directory is not.
+
+The catalog is now 1,398 checks (342 main, 20 deep, 1,036 promoted).
 
 ### Fixed — Records from structured incident sources were dropped by the correlator
 

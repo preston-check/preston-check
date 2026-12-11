@@ -8,14 +8,14 @@ geometry: margin=0.75in
 
 # Preston-Check
 
-**355 hand-curated security checks across 33 reputable frameworks, plus 1,032
+**362 hand-curated security checks across 33 reputable frameworks, plus 1,036
 more promoted from a verified threat-intel pipeline. Open source. Your code
 never leaves your machine.**
 
 Pre-deployment security tools have a quality problem: scanners that try
 to cover every domain end up covering none of them well. Preston-Check
-is fintech-narrow on purpose — the hand-curated catalog is 355 checks
-(335 main and 20 deep smart-contract) built from real production audits, not
+is fintech-narrow on purpose — the hand-curated catalog is 362 checks
+(342 main and 20 deep smart-contract) built from real production audits, not
 50,000 generic patterns crawled from public repos. Lower noise. Higher signal. Faster scans. Cleaner reports your
 auditor will actually read.
 
@@ -41,7 +41,7 @@ is the post-mortem turned into automated regression tests.
 
 ## What makes it different
 
-**Curated, not crawled.** 355 hand-curated checks where each has a name,
+**Curated, not crawled.** 362 hand-curated checks where each has a name,
 a story, and a citation. Not 50,000 patterns scraped from public
 repos.
 
@@ -100,6 +100,14 @@ employee persuaded to run a coding test, or a provider-side policy, and the
 incident guide says so for each incident. Run these with `preston-check --tag
 incident-2026`, or only the Binance chain with `--tag binance-2026`.
 
+Seven further checks (tag `security-rings`) cover the host and the network edge, from
+the Security Rings Cookbook: the SSH daemon after its own precedence rules, kernel
+parameters, systemd service sandboxing, container privilege, firewall default
+policy, forwarded-header trust and origins reachable without their edge, and the
+cloud metadata service and unrestricted egress. They report only what a file
+states, never a missing setting, and say so when a file needs more than a scanner
+can know. Run them with `preston-check --tag security-rings`.
+
 ## How it works
 
 ```bash
@@ -119,7 +127,7 @@ critical finding.
 | | Free | Pro | Enterprise |
 |---|---|---|---|
 | Price | $0, no signup | $999/repo/yr or $4,999/yr unlimited | $29,999+/yr |
-| Catalog | Every check (1,387) | Every check (1,387) | Every check + custom |
+| Catalog | Every check (1,398) | Every check (1,398) | Every check + custom |
 | AI augmentation | Bring your own API key | Bring your own API key | Bring your own API key |
 | Markdown + local PDF reports | ✅ | ✅ | ✅ |
 | Branded PDF reports | — | ✅ | ✅ |

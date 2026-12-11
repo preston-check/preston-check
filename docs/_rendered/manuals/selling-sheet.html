@@ -299,13 +299,13 @@ and curated</p>
 <p class="date">2026-12-09</p>
 </header>
 <h1 id="preston-check">Preston-Check</h1>
-<p><strong>355 hand-curated security checks across 33 reputable
-frameworks, plus 1,032 more promoted from a verified threat-intel
+<p><strong>362 hand-curated security checks across 33 reputable
+frameworks, plus 1,036 more promoted from a verified threat-intel
 pipeline. Open source. Your code never leaves your machine.</strong></p>
 <p>Pre-deployment security tools have a quality problem: scanners that
 try to cover every domain end up covering none of them well.
 Preston-Check is fintech-narrow on purpose — the hand-curated catalog is
-355 checks (335 main and 20 deep smart-contract) built from real
+362 checks (342 main and 20 deep smart-contract) built from real
 production audits, not 50,000 generic patterns crawled from public
 repos. Lower noise. Higher signal. Faster scans. Cleaner reports your
 auditor will actually read.</p>
@@ -369,7 +369,7 @@ applicable) the real-world incident that motivated it. Wormhole bridge.
 Cetus integer overflow. Beanstalk Farms governance attack. The catalog
 is the post-mortem turned into automated regression tests.</p>
 <h2 id="what-makes-it-different">What makes it different</h2>
-<p><strong>Curated, not crawled.</strong> 355 hand-curated checks where
+<p><strong>Curated, not crawled.</strong> 362 hand-curated checks where
 each has a name, a story, and a citation. Not 50,000 patterns scraped
 from public repos.</p>
 <p><strong>AI auto-fix.</strong> Pass <code>--ai-fix</code> and every
@@ -496,6 +496,15 @@ laptop, an employee persuaded to run a coding test, or a provider-side
 policy, and the incident guide says so for each incident. Run these with
 <code>preston-check --tag incident-2026</code>, or only the Binance
 chain with <code>--tag binance-2026</code>.</p>
+<p>Seven further checks (tag <code>security-rings</code>) cover the host
+and the network edge, from the Security Rings Cookbook: the SSH daemon
+after its own precedence rules, kernel parameters, systemd service
+sandboxing, container privilege, firewall default policy,
+forwarded-header trust and origins reachable without their edge, and the
+cloud metadata service and unrestricted egress. They report only what a
+file states, never a missing setting, and say so when a file needs more
+than a scanner can know. Run them with
+<code>preston-check --tag security-rings</code>.</p>
 <h2 id="how-it-works">How it works</h2>
 <div class="sourceCode" id="cb1"><pre
 class="sourceCode bash"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">brew</span> trust <span class="at">--tap</span> preston-check/tap</span>
@@ -531,8 +540,8 @@ finding.</p>
 </tr>
 <tr>
 <td>Catalog</td>
-<td>Every check (1,387)</td>
-<td>Every check (1,387)</td>
+<td>Every check (1,398)</td>
+<td>Every check (1,398)</td>
 <td>Every check + custom</td>
 </tr>
 <tr>
