@@ -1352,7 +1352,7 @@ ct_all_judged deploy/compose.yaml $'services:\n  app:\n    image: x\n    descrip
 ct_list() { sed -n "s/^$1=\"\\(.*\\)\"\$/\\1/p" "$CT"; }
 ct_keys_all="$(ct_list CT_SCALAR_KEYS) $(ct_list CT_LIST_KEYS) $(ct_list CT_CONTEXT_KEYS)"
 assert "P-603 defines each audited key list exactly once" \
-  "$(for v in CT_SCALAR_KEYS CT_LIST_KEYS CT_CONTEXT_KEYS CT_SOCKET_WORDS CT_SHORT_KEYS CT_RUNTIMES; do grep -c "^$v=" "$CT" | tr -d ' '; done | tr '\n' ' ')" "1 1 1 1 1 1 "
+  "$(for v in CT_SCALAR_KEYS CT_LIST_KEYS CT_CONTEXT_KEYS CT_SOCKET_WORDS CT_SHORT_KEYS CT_RUNTIMES CT_RUN_FLAGS; do grep -c "^$v=" "$CT" | tr -d ' '; done | tr '\n' ' ')" "1 1 1 1 1 1 1 "
 assert "P-603 lists the scalar keys it judges (a list that lost one would silently stop selecting it)" \
   "$(for k in privileged network_mode pid ipc hostNetwork hostPID hostIPC use_api_socket user runAsUser runAsNonRoot allowPrivilegeEscalation cap_add security_opt volumes capabilities securityContext hostPath; do [[ " $ct_keys_all " == *" $k "* ]] || echo "$k"; done | tr '\n' ' ')" ""
 assert "P-603 writes no audited key name into the file selector" "$(grep -E '^YAML_FILES=' "$CT" | grep -ciE 'privileged|network_mode|cap_add|security_opt|hostnetwork|runasuser|use_api_socket|docker\.sock')" "0"
@@ -1389,3 +1389,66 @@ ctr2 yes $'    !!str "security_opt":\n      - seccomp=unconfined'
 ctr2 no  $'    &a "pid": container:db'
 ct_all_judged deploy/compose.yaml $'services:\n  app:\n    image: myorg/user:1.2\n    note: see pid:1 and ipc:2'
 ct_all_judged deploy/compose.yaml $'services:\n  app:\n    image: myorg/user:1.2\n    pid: "container:db"\n    user: "10001"'
+
+# 4. Command lines are accounted per command. One judged docker run on a line used to excuse every other command on it, so
+#    `docker run --rm img && $DOCKER run --privileged img` passed with a clean "Container run command" record. Each command
+#    (a segment between ; | & || && ( ) and the like) that names a runtime with run or create, or carries a flag that widens a
+#    container (--privileged, --cap-add, --security-opt, --use-api-socket, a host namespace, a runtime socket mounted), must be
+#    judged on its own, in either order; and the runtimes are one list (CT_RUNTIMES), which includes nerdctl.
+ct_judge scripts/run.sh 'docker run --rm img && $DOCKER run --privileged img' 1 1
+ct_judge scripts/run.sh '$DOCKER run --privileged img; docker run --rm img' 1 1
+ct_judge scripts/run.sh 'docker run --rm img || "$RT" run --privileged img' 1 1
+ct_judge scripts/run.sh '"$RT" run --privileged img || docker run --rm img' 1 1
+ct_judge scripts/run.sh 'docker run --rm img | $DOCKER run --cap-add=SYS_ADMIN img' 1 1
+ct_judge scripts/run.sh 'docker run --rm img && docker exec --privileged web sh' 1 1
+ct_judge scripts/run.sh 'podman run --rm img; podman exec --privileged web sh' 1 1
+ct_judge scripts/run.sh $'docker run --rm img && \\\n  $DOCKER run --privileged img' 1 1
+ct_judge scripts/run.sh $'$DOCKER run --privileged img && \\\n  docker run --rm img' 1 1
+ct_judge scripts/run.sh 'sudo docker run --rm img && sudo "$RT" run --security-opt seccomp=unconfined img' 1 1
+ct_judge scripts/run.sh 'docker run --rm img; `$DOCKER run --privileged img`' 1 1
+ct_judge scripts/run.sh 'echo start && $RT run --privileged img' 1 1
+# A command that names no recognised runtime but carries one of the flags is a candidate too.
+ct_judge scripts/run.sh 'docker run --rm img; $RT run --pid=host img' 1 1
+ct_judge scripts/run.sh $'docker run --rm img\n$RT run --privileged img' 1 2
+ct_judge scripts/run.sh '$RT run --privileged img' 1 1
+ct_judge scripts/run.sh '$RT run --cap-add=SYS_ADMIN img' 1 1
+ct_judge scripts/run.sh '$RT run --cap-add SYS_ADMIN img' 1 1
+ct_judge scripts/run.sh '$RT run --security-opt seccomp=unconfined img' 1 1
+ct_judge scripts/run.sh '$RT run --use-api-socket img' 1 1
+ct_judge scripts/run.sh '$RT run --pid=host img' 1 1
+ct_judge scripts/run.sh '$RT run --pid host img' 1 1
+ct_judge scripts/run.sh '$RT run --network host img' 1 1
+ct_judge scripts/run.sh '$RT run --net=host img' 1 1
+ct_judge scripts/run.sh '$RT run -v /var/run/docker.sock:/s img' 1 1
+ct_judge scripts/run.sh '$RT run -v/var/run/docker.sock:/s img' 1 1
+ct_judge scripts/run.sh '$RT run --volume=/run/podman/podman.sock:/s img' 1 1
+ct_judge scripts/run.sh '$RT run --mount type=bind,source=/run/containerd/containerd.sock,target=/s img' 1 1
+ct_judge Makefile $'deploy:\n\t$(RT) run --privileged img' 1 1
+ct_judge ci/job.yml $'steps:\n  - run: |\n      $RT run --privileged img' 1 1
+# Every command judged: nothing is reported, whatever sits between them.
+ct_all_judged scripts/run.sh 'docker run --rm img && docker run --rm img2'
+ct_all_judged scripts/run.sh 'docker run --rm img; podman run --rm img2'
+ct_all_judged scripts/run.sh 'docker run --rm img && echo done'
+ct_all_judged scripts/run.sh 'docker run --rm img | tee out.log'
+ct_all_judged scripts/run.sh 'docker build -t x . && docker run --rm x'
+ct_all_judged scripts/run.sh 'echo "--privileged is dangerous"; docker run --rm img'
+ct_all_judged scripts/run.sh $'docker run --rm img \\\n  && docker run --rm img2'
+ct_all_judged scripts/run.sh 'docker run --rm --cap-drop=ALL --security-opt no-new-privileges:true img'
+ct_all_judged scripts/run.sh $'printf "%s\\n" "$RT run --privileged img"\ndocker run --rm img'
+ct_all_judged scripts/run.sh 'docker run --rm img --privileged'
+ct_all_judged scripts/run.sh $'chmod 660 /var/run/docker.sock\ndocker run --rm img'
+# A finding in either command is still a finding, in either order.
+ct_case R yes scripts/run.sh 'docker run --rm img && docker run --privileged img'
+ct_case R yes scripts/run.sh 'docker run --privileged img && docker run --rm img'
+ct_case R yes scripts/run.sh 'docker run --rm img; docker run --user 0 img'
+ct_case R yes scripts/run.sh 'docker run --rm img; podman run --network host img'
+# nerdctl is a runtime: its run and create are read like docker's, and an option the table does not know is unreadable.
+ct_case R yes scripts/run.sh 'nerdctl run --privileged img'
+ct_case R yes scripts/run.sh 'sudo nerdctl run --user root img'
+ct_case R yes scripts/run.sh 'nerdctl run -v /var/run/docker.sock:/s img'
+ct_case R yes scripts/run.sh 'nerdctl container run --privileged img'
+ct_case R no  scripts/run.sh 'nerdctl run --rm img'
+ct_case U yes scripts/run.sh 'nerdctl run --ipfs-address x img'
+ct_all_judged scripts/run.sh 'nerdctl run --rm img'
+ct_all_judged scripts/run.sh 'docker run --rm img && nerdctl run --rm img2'
+ct_judge scripts/run.sh '"nerdctl" run --rm --privileged img' 1 1

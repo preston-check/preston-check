@@ -122,14 +122,16 @@ _fin_parse_report() {
 # The audited container settings, defined once. The file selector, the awk that judges them and its loose candidate accounting
 # (every line that names one is judged or reported as not judged) all read these lists, so a key added here is selected,
 # counted and judged everywhere at once. The short keys are common words and count only where they are written as keys. The
-# runtimes are the commands whose run and create subcommands are read.
+# runtimes are the commands whose run and create subcommands are read, and the run flags are the options that widen a container,
+# which make a command a candidate even when its runtime is a variable this check cannot name.
 CT_SCALAR_KEYS="privileged network_mode pid ipc hostNetwork hostPID hostIPC use_api_socket user runAsUser runAsNonRoot allowPrivilegeEscalation"
 CT_LIST_KEYS="cap_add security_opt volumes add"
 CT_CONTEXT_KEYS="capabilities securityContext hostPath"
 CT_SOCKET_WORDS="docker.sock podman.sock containerd.sock"
 CT_SHORT_KEYS="user pid ipc volumes add"
 CT_RUNTIMES="docker podman nerdctl"
-export CT_SCALAR_KEYS CT_LIST_KEYS CT_CONTEXT_KEYS CT_SOCKET_WORDS CT_SHORT_KEYS CT_RUNTIMES
+CT_RUN_FLAGS="privileged cap-add security-opt use-api-socket pid ipc net network userns uts volume mount"
+export CT_SCALAR_KEYS CT_LIST_KEYS CT_CONTEXT_KEYS CT_SOCKET_WORDS CT_SHORT_KEYS CT_RUNTIMES CT_RUN_FLAGS
 
 # docker run is read with a closed option table (Docker CLI 29.9.2, `docker run --help`). A boolean option takes its value only
 # through =; a value option takes the next word. Short options cluster (-it, -dit) and the last letter of a cluster may take
@@ -325,44 +327,103 @@ function precheck(cs, i,   k, tk, prev) {
   }
   return 0
 }
-# Accounting: a line that names docker or podman with run or create (or with --privileged) is a candidate (M); one on
-# which no command was parsed, refused as unreadable or dismissed on purpose is reported as not judged (N).
-function scan(s,   ls, cand) {
+# Accounting. A command is a candidate when it names a runtime with run or create, or carries a flag that widens a container
+# (--privileged, --cap-add, --security-opt, --use-api-socket, a host namespace, a runtime socket mounted with -v, --volume or
+# --mount), whether or not the runtime is a name this check recognises (a variable such as $RT is not). Each candidate command
+# is a segment between separators and must be judged on its own: one judged docker run on a line must not excuse another
+# command on it. M counts a candidate line; N reports one on which a candidate command was not judged, was dismissed on purpose
+# (echo, printf, ...) or was not parsed at all.
+function scan(s,   ls, candl, g, ncand, unj, ok) {
   ls = tolower(s)
-  cand = (ls ~ /(docker|podman)[ \t]+(container[ \t]+)?(run|create)([ \t]|$)/ || (ls ~ /(docker|podman)/ && ls ~ /--privileged/))
-  jd = 0
+  candl = (ls ~ RUNRE || (ls ~ RTRE && ls ~ /--privileged/))
+  anyj = 0; shortcut = 0; nseg = 0
   scan1(s)
-  if (cand) { print "M " locof(0); if (!jd) print "N " locof(0) }
+  ncand = 0; unj = 0
+  for (g = 1; g <= nseg; g++) if (SCAND[g]) { ncand++; if (!SJ[g]) unj++ }
+  if (candl || ncand > 0) {
+    print "M " locof(0)
+    ok = (shortcut || (ncand > 0 ? (unj == 0) : anyj))
+    if (!ok) print "N " locof(0)
+  }
+}
+function hasrt(w,   i, lw) { lw = tolower(w); for (i = 1; i <= nrt; i++) if (index(lw, RTN[i]) > 0) return 1; return 0 }
+function isrt(w,   i, n) {
+  for (i = 1; i <= nrt; i++) {
+    if (w == RTN[i]) return 1
+    n = length(RTN[i]) + 1
+    if (length(w) > n && substr(w, length(w) - n + 1) == "/" RTN[i]) return 1
+  }
+  return 0
+}
+function dflag(w, k,   lw) {
+  lw = tolower(w)
+  if (lw ~ /^--(privileged|cap-add|security-opt|use-api-socket)(=|$)/) return 1
+  if (lw ~ /^--(pid|ipc|net|network|userns|uts)=host$/) return 1
+  if (lw ~ /^--(pid|ipc|net|network|userns|uts)$/ && k < nt && !TS[k + 1] && T[k + 1] == "host") return 1
+  if (lw ~ /^(-v|--volume=|--mount=).*(docker|podman|containerd)\.sock/) return 1
+  if (k > 1 && !TS[k - 1] && (T[k - 1] == "-v" || T[k - 1] == "--volume" || T[k - 1] == "--mount") && lw ~ /(docker|podman|containerd)\.sock/) return 1
+  return 0
+}
+function segmentise(   k, g, w, f, dis) {
+  g = 1
+  for (k = 1; k <= nt; k++) { SG[k] = g; if (TS[k]) g++ }
+  nseg = g
+  for (g = 1; g <= nseg; g++) { SCAND[g] = 0; SJ[g] = 0; SRT[g] = 0; SRN[g] = 0; SDF[g] = 0; SFT[g] = 0 }
+  for (k = 1; k <= nt; k++) {
+    if (TS[k]) continue
+    g = SG[k]; w = T[k]
+    if (!SFT[g]) SFT[g] = k
+    if (hasrt(w)) SRT[g] = 1
+    if (!TQ[k] && (w == "run" || w == "create")) SRN[g] = 1
+    if (!TQ[k] && dflag(w, k)) SDF[g] = 1
+  }
+  for (g = 1; g <= nseg; g++) {
+    if (!SFT[g]) continue
+    f = T[SFT[g]]; if (length(f) > 1) sub(/^[@+-]+/, "", f)
+    dis = (f == "echo" || f == "printf" || f == "cat" || f == "grep" || f == "man" || f == "type" || f == "which" || f == "alias" || f == "help" || f == "read")
+    SCAND[g] = (!dis && ((SRT[g] && SRN[g]) || SDF[g]))
+  }
 }
 function scan1(s,   i, j, k, cs, w, pc, loc) {
-  if (s !~ /(docker|podman)/) return
-  if (s ~ /(\$\(|`)[ \t]*(sudo[ \t]+)?(docker|podman)[ \t]+(container[ \t]+)?(run|create)/) { jd = 1; print "U " locof(0); return }
+  if (s !~ RTRE && s !~ FLAGRE) return
+  if (s ~ SUBRE) { anyj = 1; shortcut = 1; print "U " locof(0); return }
   tokenise(s)
+  segmentise()
   cs = 1; i = 1
   while (i <= nt) {
     if (TS[i]) { cs = i + 1; i++; continue }
     w = T[i]; if (i == cs && length(w) > 1) sub(/^[@+-]+/, "", w)
     loc = locof(TP[i])
-    if (!TQ[i] && (w == "docker" || w == "podman" || w ~ /\/(docker|podman)$/)) {
+    if (!TQ[i] && isrt(w)) {
       j = i + 1
       if (j <= nt && !TS[j] && T[j] == "container") j++
       if (j <= nt && !TS[j] && (T[j] == "run" || T[j] == "create")) {
-        jd = 1
+        SJ[SG[i]] = 1; anyj = 1
         pc = precheck(cs, i)
         if (pc == 2) { i = j + 1; continue }
         if (pc == 1) { print "U " loc; i = j + 1; continue }
         i = parseopts(j + 1, loc); continue
       }
       if (i + 1 <= nt && !TS[i + 1] && substr(T[i + 1], 1, 1) == "-") {
-        for (k = i + 1; k <= nt && !TS[k]; k++) if (T[k] == "run" || T[k] == "create") { jd = 1; print "U " loc; break }
+        for (k = i + 1; k <= nt && !TS[k]; k++) if (T[k] == "run" || T[k] == "create") { SJ[SG[i]] = 1; anyj = 1; print "U " loc; break }
       }
     }
-    if (TQ[i] && T[i] ~ /(docker|podman)[ \t]+(container[ \t]+)?(run|create)/) { jd = 1; if (precheck(cs, i) != 2) print "U " loc }
+    if (TQ[i] && T[i] ~ QRE) { SJ[SG[i]] = 1; anyj = 1; if (precheck(cs, i) != 2) print "U " loc }
     i++
   }
 }
 BEGIN {
   SQ = "\047"; DQ = "\042"
+  # The runtimes come from CT_RUNTIMES, the one list; a missing list is a failed parse.
+  nrt = split(ENVIRON["CT_RUNTIMES"], RTN, " ")
+  nfl = split(ENVIRON["CT_RUN_FLAGS"], FLN, " ")
+  if (nrt < 1 || nfl < 1) { BAD = 1; exit 2 }
+  for (i = 1; i <= nfl; i++) FLRE = FLRE (FLRE == "" ? "" : "|") FLN[i]
+  for (i = 1; i <= nrt; i++) RTRE = RTRE (RTRE == "" ? "" : "|") RTN[i]
+  RUNRE = "(" RTRE ")[ \t]+(container[ \t]+)?(run|create)([ \t]|$)"
+  QRE = "(" RTRE ")[ \t]+(container[ \t]+)?(run|create)"
+  SUBRE = "(\\$\\(|`)[ \t]*(sudo[ \t]+)?(" RTRE ")[ \t]+(container[ \t]+)?(run|create)"
+  FLAGRE = "--(" FLRE ")|-v|(docker|podman|containerd)\\.sock"
   VALOPT = " --add-host --annotation --attach --blkio-weight --blkio-weight-device --cap-add --cap-drop --cgroup-parent --cgroupns --cidfile --cpu-period --cpu-quota --cpu-rt-period --cpu-rt-runtime --cpu-shares --cpus --cpuset-cpus --cpuset-mems --detach-keys --device --device-cgroup-rule --device-read-bps --device-read-iops --device-write-bps --device-write-iops --dns --dns-option --dns-search --domainname --entrypoint --env --env-file --expose --gpus --group-add --health-cmd --health-interval --health-retries --health-start-interval --health-start-period --health-timeout --hostname --ip --ip6 --ipc --isolation --label --label-file --link --link-local-ip --log-driver --log-opt --mac-address --memory --memory-reservation --memory-swap --memory-swappiness --mount --name --net --net-alias --network --network-alias --oom-score-adj --pid --pids-limit --platform --publish --pull --restart --runtime --security-opt --shm-size --stop-signal --stop-timeout --storage-opt --sysctl --tmpfs --ulimit --umask --user --userns --uts --volume --volume-driver --volumes-from --workdir "
   BOOLOPT = " --detach --disable-content-trust --help --init --interactive --no-healthcheck --oom-kill-disable --privileged --publish-all --quiet --read-only --rm --sig-proxy --tty --use-api-socket "
   nt = 0
@@ -378,7 +439,7 @@ FNR == 1 { if (acc != "") scan(acc); acc = ""; npl = 0 }
   if (line ~ /\\$/) { t = line; sub(/\\$/, " ", t); acc = acc t; next }
   scan(acc line); acc = ""; npl = 0
 }
-END { if (acc != "") scan(acc) }
+END { if (BAD) exit 2; if (acc != "") scan(acc) }
 '
 
 # Compose and Kubernetes: a line-based reader with an indentation stack. Explicit privilege is reported where it is
@@ -844,7 +905,9 @@ FNR == 1 {
 END { if (BAD) exit 2; eofflush(); if (mode == "vol") evalvol() }
 '
 
-RUN_FILES="$(_pq_files -i '(docker|podman)[^#]*[[:space:]](run|create)([[:space:]]|$)' "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" --include='*.mk' | grep -vE '(^|/)Dockerfile[^/]*$' || true)"
+_ct_rt="${CT_RUNTIMES// /|}"; _ct_fl="${CT_RUN_FLAGS// /|}"
+[[ -n "$_ct_rt" && -n "$_ct_fl" ]] || _fin_note_fail "$SRC"
+RUN_FILES="$(_pq_files -i "($_ct_rt)[^#]*[[:space:]](run|create)([[:space:]]|\$)|(^|[[:space:]])(run|create)[[:space:]].*(--($_ct_fl)|[[:space:]]-v|(docker|podman|containerd)\.sock)" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" --include='*.mk' | grep -vE '(^|/)Dockerfile[^/]*$' || true)"
 _ct_loose=""
 for _ct_w in $CT_SCALAR_KEYS $CT_LIST_KEYS $CT_CONTEXT_KEYS $CT_SOCKET_WORDS; do
   case " $CT_SHORT_KEYS " in *" $_ct_w "*) continue ;; esac
