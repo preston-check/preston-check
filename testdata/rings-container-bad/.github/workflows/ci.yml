@@ -1,0 +1,4 @@
+jobs:
+  build:
+    steps:
+      - run: docker run --rm --privileged img

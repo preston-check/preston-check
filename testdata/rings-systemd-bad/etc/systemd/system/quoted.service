@@ -1,0 +1,6 @@
+[Service]
+ExecStart=/usr/local/bin/quoted
+User=app
+NoNewPrivileges="yes"
+ProtectSystem='strict'
+SystemCallFilter="@system-service"
