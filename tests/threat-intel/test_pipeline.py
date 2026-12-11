@@ -441,6 +441,62 @@ class CorrelatorTests(unittest.TestCase):
             # reactive boost (0.10) + cross-source boost (0.05) applied on top of max conf (0.9)
             self.assertEqual(results[0]["composite_confidence"], 0.99)
 
+    def _standalone(self, sid: str, confidence: float, severity: str = "medium", at: str = "2026-05-08T10:00:00Z") -> dict:
+        r = self._make_record("defillama_hacks", sid, f"Incident {sid}: Spot Price Manipulation",
+                              "curated incident with a labelled technique", confidence, True, at)
+        r["standalone"] = True
+        r["severity"] = severity
+        return r
+
+    def test_a_curated_standalone_record_passes_without_a_second_source(self) -> None:
+        # Records with no CVE id are keyed by source:source_id, so no second source can ever corroborate them. A
+        # structured incident database (DeFiLlama) has no CVEs to share and was being dropped whole.
+        from correlator import correlate  # type: ignore[import-not-found]
+
+        with tempfile.TemporaryDirectory() as td:
+            qd = Path(td)
+            (qd / "defillama-1.json").write_text(json.dumps([self._standalone("defillama:1", 0.65)]))
+            results = correlate(qd)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["canonical_id"], "defillama:1")
+        self.assertTrue(results[0]["proactive_only"], "it must still be quarantined as uncorroborated downstream")
+        self.assertTrue(results[0]["standalone_only"])
+
+    def test_a_proactive_record_without_the_standalone_flag_is_still_dropped(self) -> None:
+        from correlator import correlate  # type: ignore[import-not-found]
+
+        with tempfile.TemporaryDirectory() as td:
+            qd = Path(td)
+            r = self._make_record("rss_feeds", "https://x/post", "A new exploit technique", "blog post", 0.4, True)
+            (qd / "rss-1.json").write_text(json.dumps([r]))
+            self.assertEqual(correlate(qd), [])
+
+    def test_standalone_records_are_capped_per_run_keeping_the_strongest(self) -> None:
+        import correlator  # type: ignore[import-not-found]
+
+        with tempfile.TemporaryDirectory() as td:
+            qd = Path(td)
+            recs = [self._standalone(f"defillama:{i}", 0.40 + i / 1000) for i in range(40)]
+            (qd / "defillama-1.json").write_text(json.dumps(recs))
+            results = correlator.correlate(qd)
+        self.assertEqual(len(results), correlator.MAX_STANDALONE_PER_RUN)
+        kept = {r["canonical_id"] for r in results}
+        self.assertIn("defillama:39", kept)
+        self.assertNotIn("defillama:0", kept)
+
+    def test_the_cap_does_not_touch_records_that_were_corroborated(self) -> None:
+        import correlator  # type: ignore[import-not-found]
+
+        with tempfile.TemporaryDirectory() as td:
+            qd = Path(td)
+            recs = [self._standalone(f"defillama:{i}", 0.5) for i in range(40)]
+            (qd / "defillama-1.json").write_text(json.dumps(recs))
+            kev = self._make_record("kev", "CVE-2026-1111", "RCE CVE-2026-1111", "CVE-2026-1111", 0.9, False)
+            (qd / "kev-1.json").write_text(json.dumps([kev]))
+            results = correlator.correlate(qd)
+        self.assertIn("CVE-2026-1111", {r["canonical_id"] for r in results})
+        self.assertEqual(len(results), correlator.MAX_STANDALONE_PER_RUN + 1)
+
     def test_single_proactive_sid_source_filtered(self) -> None:
         """A lone proactive source with no CVE id is noise — the correlator
         must drop it rather than forwarding weak signal to synthesis."""
@@ -2221,6 +2277,11 @@ class DefiLlamaHacksTests(unittest.TestCase):
         recs, st2 = self._fetch([self._entry(1, 5), self._entry(2, 1)], st)
         self.assertEqual([r["source_id"] for r in recs], ["defillama:3002"])
         self.assertIsNotNone(st2.get("last_successful_fetch"))
+
+    def test_only_a_labelled_incident_is_standalone(self) -> None:
+        recs, _ = self._fetch([self._entry(1, 1), self._entry(2, 1, technique=None, classification=None)])
+        self.assertTrue(recs[0]["standalone"])
+        self.assertFalse(recs[1].get("standalone", False), "an unlabelled incident needs corroboration like any other")
 
     def test_an_unlabelled_incident_has_lower_confidence_than_a_labelled_one(self) -> None:
         recs, _ = self._fetch([self._entry(1, 1), self._entry(2, 1, technique=None, classification=None)])

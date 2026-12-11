@@ -24,6 +24,13 @@ payment credentials, OAuth token hygiene, phishing-resistant MFA, payment data i
 Incident narrative, incident-to-check matrix and what no source scan can see: `docs/incident-coverage.md`.
 The catalog is now 1,387 checks (335 main, 20 deep, 1,032 promoted).
 
+### Fixed — Records from structured incident sources were dropped by the correlator
+
+A record with no CVE id could never be corroborated by a second source, so a proactive record was always dropped: all of
+DeFiLlama's incidents (107 queued by the first run) would have gone nowhere. A source can now mark a labelled, curated record
+`standalone`: it passes the two-source rule alone, stays quarantined as uncorroborated downstream, and at most 25 per run reach
+synthesis, strongest first.
+
 ### Fixed — Ingest state could silently fail to reach master; a new feed flooded the queue
 
 Four workflows ended with `git push origin HEAD:master || true`; when two runs overlapped, the second push was rejected and its

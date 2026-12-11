@@ -60,6 +60,8 @@ class CandidateRecord(TypedDict, total=False):
     raw: dict[str, Any]
     confidence: float
     proactive: bool
+    # A curated, structured record that has no CVE to corroborate it (see tools/correlator.py).
+    standalone: bool
 
 
 def _ensure_dirs() -> None:
