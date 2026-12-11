@@ -4,7 +4,7 @@
 schema_version: 1
 id: P-603
 name: Container Privilege
-description: Reads docker, podman and nerdctl run commands in shell scripts, Makefiles and CI definitions, Compose files and Kubernetes pod specs, and reports explicit privilege that widens what a container can touch. Privileged mode; a container runtime socket mounted (docker.sock, podman.sock, containerd.sock, or any directory that holds one, after resolving repeated slashes, dot and dot-dot; the -v form, the --mount form with its case-insensitive keys and the src alias, Compose long syntax and a Kubernetes hostPath; and docker's --use-api-socket); the host network, process or IPC namespace; an explicit root user (a plain decimal non-zero uid is the only form read as non-root, and a user name is never reported because the image decides what it means); added capabilities that amount to control of the host (SYS_ADMIN, ALL, NET_ADMIN, SYS_PTRACE, SYS_MODULE); and security options that switch the defaults off (seccomp or apparmor unconfined, no-new-privileges false, --read-only=false, allowPrivilegeEscalation true). A docker run command line is read with a closed option table taken from the Docker CLI: an option the table does not know, a shell expansion or glob before the image, a wrapper such as sh -c, env or xargs, or a global option before the subcommand makes the command unreadable, and it is reported as unreadable instead of guessed, because an unknown option that takes a value decides where the image name is and can hide every flag after it. Attached short-flag values are read as docker reads them (-u=0 and -v=SRC:DST lose one leading equals sign), a mount source that starts with an expansion of the project or home directory is judged by what follows the expansion, YAML anchors, tags and comments are stripped from values and from keys, and flow collections ({...} and [...]) are parsed, including one that starts on the line after its key; the text of a block scalar (| or >) under an audited key or in an audited list is judged line by line; an alias (*name) is judged as the anchored plain value, one-line flow collection or block sequence it stands for, and a merge key (<<) brings in settings that are judged where they are written; a value that cannot be parsed, or an alias that cannot be resolved, under an audited key is reported as unreadable, never judged clean. A command line is accounted for per command: every command that names a runtime with run or create, or carries a flag that widens a container (--privileged, --cap-add, --security-opt, --use-api-socket, a host namespace, a runtime socket mounted), must be judged on its own, whether or not its runtime is a name this check recognises. The audited YAML keys, the runtimes and those flags are lists defined once at the top of the check. A missing hardening flag (--read-only, --cap-drop, --user) is not reported: the image or the runtime may supply it and a file cannot show that.
+description: Reads docker, podman and nerdctl run commands in shell scripts, Makefiles and CI definitions, Compose files and Kubernetes pod specs, and reports explicit privilege that widens what a container can touch. Privileged mode; a container runtime socket mounted (docker.sock, podman.sock, containerd.sock, or any directory that holds one, after resolving repeated slashes, dot and dot-dot; the -v form, the --mount form with its case-insensitive keys and the src alias, Compose long syntax and a Kubernetes hostPath; and docker's --use-api-socket); the host network, process or IPC namespace; an explicit root user (a plain decimal non-zero uid is the only form read as non-root, and a user name is never reported because the image decides what it means); added capabilities that amount to control of the host (SYS_ADMIN, ALL, NET_ADMIN, SYS_PTRACE, SYS_MODULE); and security options that switch the defaults off (seccomp or apparmor unconfined, no-new-privileges false, --read-only=false, allowPrivilegeEscalation true). A docker run command line is read with a closed option table taken from the Docker CLI: an option the table does not know, a shell expansion or glob before the image, a wrapper such as sh -c, env or xargs, or a global option before the subcommand makes the command unreadable, and it is reported as unreadable instead of guessed, because an unknown option that takes a value decides where the image name is and can hide every flag after it. Attached short-flag values are read as docker reads them (-u=0 and -v=SRC:DST lose one leading equals sign), a mount source that starts with an expansion of the project or home directory is judged by what follows the expansion, YAML anchors, tags and comments are stripped from values and from keys, and flow collections ({...} and [...]) are parsed, including one that starts on the line after its key; the text of a block scalar (| or >) under an audited key or in an audited list is judged line by line; an alias (*name) is judged as the anchored plain value, one-line flow collection or block sequence it stands for, and a merge key (<<) brings in settings that are judged where they are written; a value that cannot be parsed, or an alias that cannot be resolved, under an audited key is reported as unreadable, never judged clean, and so are a merge key inside a volume item, an alias to a mapping where a list item is read, and a name that is anchored more than once in a file. A command line is accounted for per command: every command that names a runtime with run or create, or carries a flag that widens a container (--privileged, --cap-add, --security-opt, --use-api-socket, a host namespace, a runtime socket mounted), must be judged on its own, whether or not its runtime is a name this check recognises. The audited YAML keys, the runtimes and those flags are lists defined once at the top of the check. A missing hardening flag (--read-only, --cap-drop, --user) is not reported: the image or the runtime may supply it and a file cannot show that.
 category: infra-scan
 severity: high
 languages: any
@@ -23,6 +23,16 @@ performance_class: fast
 origin: Security Rings Cookbook (2026-12-10), chapter 6 recipe 4 (containers, read-only and without privilege), as reported by that cookbook: a container is a process with a view of the host, each default that widens that view is a way out (a writable root file system, every capability, privilege gain through set-uid programs, root inside, the host network or process table) and above all the runtime's socket, which is control of every container and often of the host. Its reference invocation and its auditor's rules (a closed option table, runtime-socket sources resolved after normalising the path, a plain decimal uid as the only non-root form) are the cookbook's; they were read here, not run, and the option table was taken from docker run --help of Docker 29.9.2, which also shows --use-api-socket, an option that bind-mounts the Docker API socket.
 PRESTON_META
 
+# Stated limits. Each is reported (an unreadable value, a command that could not be read, or a candidate not judged) and none is
+# judged clean, because judging it would need a model of the language around it that this check does not carry:
+#   YAML     an alias is resolved only to an inline value, a one-line flow collection or a block sequence of plain items; an alias to
+#            a mapping where a list item is read, a merge key (<<) inside a volume item, a name anchored more than once in a file
+#            (anchors are counted on every line, in any position) and an explicit key (? key) are reported. A flow collection that
+#            is the content of a bare dash on the line above it is read as that list item, and a --- line ends a document.
+#   shell    a command substitution or expansion before the image, a wrapper (sh -c, env, xargs), a global option before the
+#            subcommand, and a runtime that is a variable (it is a candidate only through the flags it carries, and is reported
+#            as not judged, never read). A word after the image name is an argument of the container, not an option.
+#   quoting  a quoted command word or flag is read as the shell reads it; quoted free text (it holds white space) is not a command.
 echo "P-603: Container Privilege"
 
 # --- scan-common:begin (byte-identical in every incident-family check; the family test enforces it)
@@ -130,7 +140,7 @@ CT_CONTEXT_KEYS="capabilities securityContext hostPath"
 CT_SOCKET_WORDS="docker.sock podman.sock containerd.sock"
 CT_SHORT_KEYS="user pid ipc volumes add"
 CT_RUNTIMES="docker podman nerdctl"
-CT_RUN_FLAGS="privileged cap-add security-opt use-api-socket pid ipc net network userns uts volume mount"
+CT_RUN_FLAGS="privileged cap-add security-opt use-api-socket pid ipc net network userns uts volume mount user read-only"
 export CT_SCALAR_KEYS CT_LIST_KEYS CT_CONTEXT_KEYS CT_SOCKET_WORDS CT_SHORT_KEYS CT_RUNTIMES CT_RUN_FLAGS
 
 # docker run is read with a closed option table (Docker CLI 29.9.2, `docker run --help`). A boolean option takes its value only
@@ -218,19 +228,23 @@ function expchk(v,   rest, n, a, i, d, q) {
   return (sockbad("/__preston_placeholder__" rest) ? 2 : 0)
 }
 function dyn(v) { return (index(v, "$") > 0 || index(v, "`") > 0) }
+# audit() reports through rec(). Run dry (wide), it only says whether the option would be reported or cannot be judged, which
+# is how a command whose runtime this check cannot name is told apart from one that carries nothing that widens a container.
+function rec(loc) { if (DRY) AUDR = 1; else print "R " loc }
+function wide(nm, val, hasv,   r) { DRY = 1; AUDR = 0; r = audit(nm, val, hasv, ""); DRY = 0; return (AUDR || r) }
 function audit(nm, val, hasv, loc,   u, a, na, i, k, v, w, src, typ, ks, q) {
   if (!auditedopt(nm)) return 0
   if (nm == "privileged" || nm == "read-only" || nm == "use-api-socket") {
     if (dyn(val)) return 1
-    if (nm == "read-only") { if (hasv && isfalse(val)) print "R " loc; return 0 }
-    if (!hasv || istruth(val)) print "R " loc
+    if (nm == "read-only") { if (hasv && isfalse(val)) rec(loc); return 0 }
+    if (!hasv || istruth(val)) rec(loc)
     return 0
   }
   if (nm == "volume") {
     if (index(val, ":") == 0) return 0
     src = val; sub(/:.*$/, "", src)
-    if (dyn(src)) { q = expchk(src); if (q == 2) print "R " loc; return (q == 1) }
-    if (sockbad(src)) print "R " loc
+    if (dyn(src)) { q = expchk(src); if (q == 2) rec(loc); return (q == 1) }
+    if (sockbad(src)) rec(loc)
     return 0
   }
   if (nm == "mount") {
@@ -242,21 +256,21 @@ function audit(nm, val, hasv, loc,   u, a, na, i, k, v, w, src, typ, ks, q) {
       if (ks == "type") typ = tolower(v)
       else if (ks == "source" || ks == "src") src = v
     }
-    if (dyn(src)) { q = expchk(src); if (q == 2 && typ == "bind") print "R " loc; return (q == 1) }
-    if (typ == "bind" && sockbad(src)) print "R " loc
+    if (dyn(src)) { q = expchk(src); if (q == 2 && typ == "bind") rec(loc); return (q == 1) }
+    if (typ == "bind" && sockbad(src)) rec(loc)
     return 0
   }
   if (dyn(val)) return 1
-  if (nm == "network" || nm == "net" || nm == "pid" || nm == "ipc") { if (val == "host") print "R " loc; return 0 }
-  if (nm == "user") { u = val; sub(/:.*$/, "", u); if (u == "root" || u ~ /^\+?0+$/) print "R " loc; return 0 }
+  if (nm == "network" || nm == "net" || nm == "pid" || nm == "ipc") { if (val == "host") rec(loc); return 0 }
+  if (nm == "user") { u = val; sub(/:.*$/, "", u); if (u == "root" || u ~ /^\+?0+$/) rec(loc); return 0 }
   if (nm == "cap-add") {
     na = split(val, a, ",")
-    for (i = 1; i <= na; i++) { w = toupper(a[i]); sub(/^CAP_/, "", w); if (w == "SYS_ADMIN" || w == "ALL" || w == "NET_ADMIN" || w == "SYS_PTRACE" || w == "SYS_MODULE") print "R " loc }
+    for (i = 1; i <= na; i++) { w = toupper(a[i]); sub(/^CAP_/, "", w); if (w == "SYS_ADMIN" || w == "ALL" || w == "NET_ADMIN" || w == "SYS_PTRACE" || w == "SYS_MODULE") rec(loc) }
     return 0
   }
   if (nm == "security-opt") {
     w = tolower(val)
-    if (w ~ /^(seccomp|apparmor)[=:]unconfined$/ || w ~ /^no-new-privileges[=:](false|0)$/ || w ~ /^label[=:]disable$/ || w ~ /^systempaths[=:]unconfined$/) print "R " loc
+    if (w ~ /^(seccomp|apparmor)[=:]unconfined$/ || w ~ /^no-new-privileges[=:](false|0)$/ || w ~ /^label[=:]disable$/ || w ~ /^systempaths[=:]unconfined$/) rec(loc)
     return 0
   }
   return 0
@@ -361,13 +375,40 @@ function isrt(w,   i, n) {
   }
   return 0
 }
-function dflag(w, k,   lw) {
+function dflag(w, k,   lw, nm, v, hasv, rest, p, ch, nx) {
   lw = tolower(w)
   if (lw ~ /^--(privileged|cap-add|security-opt|use-api-socket)(=|$)/) return 1
   if (lw ~ /^--(pid|ipc|net|network|userns|uts)=host$/) return 1
   if (lw ~ /^--(pid|ipc|net|network|userns|uts)$/ && k < nt && !TS[k + 1] && T[k + 1] == "host") return 1
   if (lw ~ /^(-v|--volume=|--mount=).*(docker|podman|containerd)\.sock/) return 1
   if (k > 1 && !TS[k - 1] && (T[k - 1] == "-v" || T[k - 1] == "--volume" || T[k - 1] == "--mount") && lw ~ /(docker|podman|containerd)\.sock/) return 1
+  # Any other option the audit judges (--user, -u, --read-only, -v and --volume sources, --mount), with its value read exactly as
+  # parseopts reads it: attached, after =, or the next word.
+  nx = (k < nt && !TS[k + 1]) ? T[k + 1] : ""
+  if (substr(w, 1, 2) == "--") {
+    nm = substr(w, 3); hasv = (index(nm, "=") > 0); v = ""
+    if (hasv) { v = nm; sub(/^[^=]*=/, "", v); sub(/=.*$/, "", nm) }
+    else if (index(VALOPT, " --" nm " ") > 0) { v = nx; hasv = 1 }
+    if (auditedopt(nm)) return ((hasv || index(BOOLOPT, " --" nm " ") > 0) ? wide(nm, v, hasv) : 0)
+    # A flag the list names that the audit does not model, and that is not a namespace option (judged by its value above), is a
+    # candidate by its presence: the list decides what makes a command a candidate, so a flag added there is counted at once.
+    if ((nm in FLSET) && index(" pid ipc net network userns uts ", " " nm " ") == 0) return 1
+    return 0
+  }
+  if (substr(w, 1, 1) == "-" && length(w) > 1) {
+    rest = substr(w, 2)
+    for (p = 1; p <= length(rest); p++) {
+      ch = substr(rest, p, 1)
+      if (index("ditPq", ch) > 0) continue
+      if (index("uv", ch) > 0) {
+        v = substr(rest, p + 1)
+        if (substr(v, 1, 1) == "=") v = substr(v, 2)
+        else if (v == "") v = nx
+        return wide(ch == "u" ? "user" : "volume", v, 1)
+      }
+      break
+    }
+  }
   return 0
 }
 function segmentise(   k, g, w, f, dis, j) {
@@ -385,8 +426,8 @@ function segmentise(   k, g, w, f, dis, j) {
       if (j <= nt && !TS[j] && T[j] == "container") j++
       if (j <= nt && !TS[j] && (T[j] == "run" || T[j] == "create")) SADJ[g] = 1
     }
-    if (!TQ[k] && (w == "run" || w == "create")) SRN[g] = 1
-    if (!TQ[k] && dflag(w, k)) SDF[g] = 1
+    if (w == "run" || w == "create") SRN[g] = 1
+    if (!(TQ[k] && (index(w, " ") > 0 || index(w, "\t") > 0)) && dflag(w, k)) SDF[g] = 1
   }
   # A runtime directly followed by run or create is a candidate; so is a command with a flag that widens a container when it
   # also has a run or create word or names a runtime (a flag alone, as in a help text, is not a command).
@@ -407,7 +448,7 @@ function scan1(s,   i, j, k, cs, w, pc, loc) {
     if (TS[i]) { cs = i + 1; i++; continue }
     w = T[i]; if (i == cs && length(w) > 1) sub(/^[@+-]+/, "", w)
     loc = locof(TP[i])
-    if (!TQ[i] && isrt(w)) {
+    if (isrt(w)) {
       j = i + 1
       if (j <= nt && !TS[j] && T[j] == "container") j++
       if (j <= nt && !TS[j] && (T[j] == "run" || T[j] == "create")) {
@@ -431,12 +472,12 @@ BEGIN {
   nrt = split(ENVIRON["CT_RUNTIMES"], RTN, " ")
   nfl = split(ENVIRON["CT_RUN_FLAGS"], FLN, " ")
   if (nrt < 1 || nfl < 1) { BAD = 1; exit 2 }
-  for (i = 1; i <= nfl; i++) FLRE = FLRE (FLRE == "" ? "" : "|") FLN[i]
+  for (i = 1; i <= nfl; i++) { FLRE = FLRE (FLRE == "" ? "" : "|") FLN[i]; FLSET[FLN[i]] = 1 }
   for (i = 1; i <= nrt; i++) RTRE = RTRE (RTRE == "" ? "" : "|") RTN[i]
   RUNRE = "(" RTRE ")[ \t]+(container[ \t]+)?(run|create)([ \t]|$)"
   QRE = "(" RTRE ")[ \t]+(container[ \t]+)?(run|create)"
   SUBRE = "(\\$\\(|`)[ \t]*(sudo[ \t]+)?(" RTRE ")[ \t]+(container[ \t]+)?(run|create)"
-  FLAGRE = "--(" FLRE ")|-v|(docker|podman|containerd)\\.sock"
+  FLAGRE = "--(" FLRE ")|(^|[ \t])-[A-Za-z]*[uv]|(docker|podman|containerd)\\.sock"
   VALOPT = " --add-host --annotation --attach --blkio-weight --blkio-weight-device --cap-add --cap-drop --cgroup-parent --cgroupns --cidfile --cpu-period --cpu-quota --cpu-rt-period --cpu-rt-runtime --cpu-shares --cpus --cpuset-cpus --cpuset-mems --detach-keys --device --device-cgroup-rule --device-read-bps --device-read-iops --device-write-bps --device-write-iops --dns --dns-option --dns-search --domainname --entrypoint --env --env-file --expose --gpus --group-add --health-cmd --health-interval --health-retries --health-start-interval --health-start-period --health-timeout --hostname --ip --ip6 --ipc --isolation --label --label-file --link --link-local-ip --log-driver --log-opt --mac-address --memory --memory-reservation --memory-swap --memory-swappiness --mount --name --net --net-alias --network --network-alias --oom-score-adj --pid --pids-limit --platform --publish --pull --restart --runtime --security-opt --shm-size --stop-signal --stop-timeout --storage-opt --sysctl --tmpfs --ulimit --umask --user --userns --uts --volume --volume-driver --volumes-from --workdir "
   BOOLOPT = " --detach --disable-content-trust --help --init --interactive --no-healthcheck --oom-kill-disable --privileged --publish-all --quiet --read-only --rm --sig-proxy --tty --use-api-socket "
   nt = 0
@@ -505,7 +546,7 @@ function pidx(n, item,   m) { for (m = n - (item ? 0 : 1); m >= 0; m--) if (m in
 # a flow collection that spans lines, a sequence of non-plain items) is ANK "x" and cannot be resolved. A block mapping
 # anchor needs no resolution: every audited key inside it is judged where it is written, and a merge key (<<: *base) only
 # brings those settings in. An alias that cannot be resolved where a value is read is reported as unreadable (U).
-function isalias(v) { return (v ~ /^\*[A-Za-z0-9_.-]+$/) }
+function isalias(v) { return (length(v) > 1 && substr(v, 1, 1) == "*" && v !~ /[ \t,{}]/ && index(v, "[") == 0 && index(v, "]") == 0) }
 function vprops(v,   t, p) {
   VAN = ""; sub(/^[ \t]+/, "", v)
   while (v ~ /^[&!]/) {
@@ -519,6 +560,7 @@ function vprops(v,   t, p) {
 }
 function aliasres(nm) {
   ARES = ""
+  if (nm in ANDUP) return 0
   if (ANK[nm] == "v") { ARES = ANT[nm]; return 1 }
   if (ANK[nm] == "s") { ARES = "[" ANT[nm] "]"; return 1 }
   return 0
@@ -530,6 +572,22 @@ function dealias(v, loc) {
   return ALIASBAD
 }
 function anchorset(nm, kind, text) { ANK[nm] = kind; ANT[nm] = text }
+# Anchors are recorded where the reader understands them (a plain value, a one-line flow collection, a block sequence) and
+# nowhere else (a flow scalar, a key, a value on its own line). A name that is anchored a second time, in any form, would leave
+# the first value standing for an alias that now means the second, so every & anchor on every line is counted here and a name
+# seen twice in a file is unresolvable: an alias to it is reported as unreadable, never resolved.
+function noteanchors(s,   p, c, nm, rest) {
+  rest = s
+  while ((p = index(rest, "&")) > 0) {
+    c = (p == 1) ? " " : substr(rest, p - 1, 1)
+    rest = substr(rest, p + 1)
+    if (index(" \t,[{:", c) == 0) continue
+    nm = rest; sub(/[^A-Za-z0-9_.-].*$/, "", nm)
+    if (nm == "") continue
+    if (nm in ANSEEN) ANDUP[nm] = 1
+    ANSEEN[nm] = 1
+  }
+}
 function isscalarkey(kk) { return (index(SK, " " kk " ") > 0) }
 function scalarkv(kk, rv, loc) {
   rv = dealias(rv, loc); if (rv == ALIASBAD) return
@@ -553,6 +611,7 @@ function inlinelist(rv, kind, loc,   a, na, i, x) {
   na = split(x, a, ",")
   for (i = 1; i <= na; i++) {
     x = unq(a[i])
+    if (isalias(x)) { x = dealias(x, loc); if (x == ALIASBAD) continue; if (x ~ /^[\[{]/) { print "U " loc; continue } }
     if (kind == "cap" && capbad(x)) emit("", loc)
     if (kind == "sec" && secbad(x)) emit("", loc)
   }
@@ -605,8 +664,10 @@ function flowval(k, v, d, loc) {
 function flowitem(cx, v, d, loc,   x, a, na, i) {
   if (FN[d]) return
   if (isalias(v)) {
+    if (AD >= 8) { print "U " loc; return }
     v = dealias(v, loc); if (v == ALIASBAD) return
-    if (v ~ /^\[/) { x = v; sub(/^\[/, "", x); sub(/\][ \t]*$/, "", x); na = split(x, a, ","); for (i = 1; i <= na; i++) flowitem(cx, unq(a[i]), d, loc); return }
+    if (v ~ /^\{/) { print "U " loc; return }
+    if (v ~ /^\[/) { x = v; sub(/^\[/, "", x); sub(/\][ \t]*$/, "", x); na = split(x, a, ","); AD++; for (i = 1; i <= na; i++) flowitem(cx, unq(a[i]), d, loc); AD--; return }
   }
   if (cx == "cap_add" || (cx == "add" && FC[d - 1] == "capabilities")) { if (capbad(v)) emit("", loc); return }
   if (cx == "security_opt") { if (secbad(v)) emit("", loc); return }
@@ -740,7 +801,7 @@ function flowstart(raw, ck, loc, asitem, par0,   r, t) {
 }
 BEGIN {
   SQ = "\047"; DQ = "\042"; ALIASBAD = "\001"; qh = 1; qt = 0; qlo = 1; bsi = -1; bsk = ""; lkn = -1; lkv = 0; fbud = 20000; TOL = 0
-  aopen = ""
+  aopen = ""; bare = -1; anscan = 0; AD = 0
   # The audited keys come from the CT_* lists in the shell, which are the one definition; a missing list is a failed parse.
   if (ENVIRON["CT_SCALAR_KEYS"] == "" || ENVIRON["CT_LIST_KEYS"] == "" || ENVIRON["CT_CONTEXT_KEYS"] == "" || ENVIRON["CT_SOCKET_WORDS"] == "" || ENVIRON["CT_SHORT_KEYS"] == "") { BAD = 1; exit 2 }
   SK = " " ENVIRON["CT_SCALAR_KEYS"] " "
@@ -749,7 +810,7 @@ BEGIN {
   nl = split(ENVIRON["CT_SCALAR_KEYS"] " " ENVIRON["CT_LIST_KEYS"] " " ENVIRON["CT_CONTEXT_KEYS"] " " ENVIRON["CT_SOCKET_WORDS"], LW, " ")
   for (i = 1; i <= nl; i++) { if (LW[i] in SHORT) continue; w = tolower(LW[i]); gsub(/\./, "\\.", w); LOOSE = LOOSE (LOOSE == "" ? "" : "|") w }
   KEYCAND = "^[ \t]*(-[ \t]+)*([&!][^ \t]*[ \t]+)*[\"\047]?(" SHRE ")[\"\047]?[ \t]*:"
-  EXPCAND = "^[ \t]*(-[ \t]+)*\\?[ \t]+[\"\047]?(" SHRE ")[\"\047]?[ \t]*$"
+  EXPCAND = "^[ \t]*(-[ \t]+)*\\?[ \t]+([&!][^ \t]*[ \t]+)*[\"\047]?(" SHRE ")[\"\047]?[ \t]*(#.*)?$"
   KEYRE = "^(<<|[A-Za-z0-9_.-]+|\"[^\"]*\"|\047[^\047]*\047)[ \t]*:([ \t]|$)"
 }
 # Lines are fed through a queue so that the lines a failed flow value had buffered can be read again as block YAML.
@@ -767,6 +828,7 @@ function eofflush() {
 # Accounting: a line that mentions a keyword this check audits (a loose test, deliberately wider than the rules) is a
 # candidate (M); a candidate that no rule judged, and that is not data on purpose, is reported as not judged (N).
 function step(raw, loc,   line, st, r, cand) {
+  if (curq > anscan) { noteanchors(raw); anscan = curq }
   line = raw; sub(/\r$/, "", line)
   st = line; sub(/^[ \t]+/, "", st)
   if (fmode) {
@@ -781,16 +843,27 @@ function step(raw, loc,   line, st, r, cand) {
   if (st == "") return
   if (bsi >= 0) { if (length(line) - length(st) > bsi) { bscollect(st); return }; bsi = -1; bsk = "" }
   if (substr(st, 1, 1) == "#") return
+  if (st ~ /^---([ \t]|$)/) { docreset(); return }
   ll = tolower(line)
   cand = (ll ~ LOOSE || ll ~ KEYCAND || ll ~ EXPCAND)
   jd = 0
   blk(line, st, loc)
   if (cand) { print "M " loc; if (!jd) print "N " loc }
 }
-function blk(line, st, loc,   n, item, body, n2, b2, x, kk, rv, raw, m, kb, rl, vv, an) {
+function docreset(   m) {
+  if (mode == "vol") evalvol()
+  mode = ""; modeind = -1; pk = ""; bare = -1; lkn = -1; lkv = 0; bsi = -1; bsk = ""; aopen = ""
+  for (m in K) delete K[m]
+  split("", ANK); split("", ANT)
+}
+function blk(line, st, loc,   n, item, body, n2, b2, x, kk, rv, raw, m, kb, rl, vv, an, wb) {
   n = length(line) - length(st)
   item = 0; body = st; n2 = n
-  if (body ~ /^-([ \t]|$)/) { item = 1; b2 = body; sub(/^-[ \t]*/, "", b2); n2 = n + (length(body) - length(b2)); body = b2; lkv = 0 }
+  wb = bare; bare = -1
+  if (body ~ /^-([ \t]|$)/) { item = 1; b2 = body; sub(/^-[ \t]*/, "", b2); n2 = n + (length(body) - length(b2)); body = b2; lkv = 0; if (b2 == "") bare = n }
+  else if (wb >= 0 && n > wb && flowtext(body) != "") { item = 1; n = wb; n2 = length(line) - length(st) }
+  # A new item ends every key the previous item opened, so a flow collection in it is not read under a key left over from there.
+  if (item) for (m in K) if (m + 0 > n) delete K[m]
   if (aopen != "") anchorbody(n, item, body)
   if (item) {
     vv = vprops(body)
@@ -833,6 +906,7 @@ function blk(line, st, loc,   n, item, body, n2, b2, x, kk, rv, raw, m, kb, rl, 
   if (mode == "vol" && item) {
     jd = 1
     evalvol()
+    if (body ~ /^<<[ \t]*:/) { print "U " loc; return }
     if (body !~ /^["\047]?(type|source|src|target|read_only|bind|volume|tmpfs|consistency)["\047]?[ \t]*:([ \t]|$)/ && body !~ /^["\047]?[A-Za-z0-9_.-]+["\047]?[ \t]*:([ \t]|$)/ || body ~ /^[A-Za-z0-9_.-]+:[^ \t]/) {
       x = unq(body)
       if (isalias(x)) {
@@ -876,7 +950,7 @@ function blk(line, st, loc,   n, item, body, n2, b2, x, kk, rv, raw, m, kb, rl, 
     if (fmode && an != "") anchorset(an, "x", "")
     return
   }
-  if (kk == "<<") return
+  if (kk == "<<") { if (mode == "vol") print "U " loc; return }
   if (n2 == 0 && kk == "services") sawsvc = 1
   if (n2 == 0 && (kk == "apiVersion" || kk == "kind")) k8s = 1
   if (isscalarkey(kk)) { if (rv == "") { pk = kk; pind = n2; ploc = loc } else scalarkv(kk, rv, loc); return }
@@ -915,7 +989,7 @@ FNR == 1 {
   for (m in K) delete K[m]
   mode = ""; modeind = -1; k8s = 0; sawsvc = 0; vtype = ""; vsrc = ""; vloc = ""; pk = ""
   bsi = -1; bsk = ""; lkn = -1; lkv = 0; fbud = 20000; TOL = 0; qh = 1; qt = 0; qlo = 1; fmode = 0; aopen = ""
-  split("", QL); split("", QC); split("", ANK); split("", ANT)
+  split("", QL); split("", QC); split("", ANK); split("", ANT); split("", ANSEEN); split("", ANDUP); anscan = 0; bare = -1; AD = 0
 }
 { qt++; QL[qt] = $0; QC[qt] = FILENAME ":" FNR; drain() }
 END { if (BAD) exit 2; eofflush(); if (mode == "vol") evalvol() }
@@ -923,7 +997,13 @@ END { if (BAD) exit 2; eofflush(); if (mode == "vol") evalvol() }
 
 _ct_rt="${CT_RUNTIMES// /|}"; _ct_fl="${CT_RUN_FLAGS// /|}"
 [[ -n "$_ct_rt" && -n "$_ct_fl" ]] || _fin_note_fail "$SRC"
-RUN_FILES="$(_pq_files -i "($_ct_rt)[^#]*[[:space:]](run|create)([[:space:]]|\$)|(^|[[:space:]])(run|create)[[:space:]].*(--($_ct_fl)|[[:space:]]-v|(docker|podman|containerd)\.sock)" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" --include='*.mk' | grep -vE '(^|/)Dockerfile[^/]*$' || true)"
+# A command is selected by a runtime followed by run or create, or by run or create followed by a flag that widens a container or
+# a runtime socket, so a runtime this check cannot name (a variable) is still opened. A word may be quoted ("docker" "run"), and a
+# short option may come straight after run (run -v, run -u0, run -itv...).
+_ct_rx1="($_ct_rt)[\"']?[^#]*[[:space:]][\"']?(run|create)[\"']?([[:space:]]|\$)"
+_ct_rx2="(^|[[:space:]])[\"']?(run|create)[\"']?[[:space:]](.*[[:space:]])?[\"']?(--($_ct_fl)|-[A-Za-z]*[uv])"
+_ct_rx3="(^|[[:space:]])[\"']?(run|create)[\"']?[[:space:]].*(docker|podman|containerd)\\.sock"
+RUN_FILES="$(_pq_files -i "$_ct_rx1|$_ct_rx2|$_ct_rx3" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" --include='*.mk' | grep -vE '(^|/)Dockerfile[^/]*$' || true)"
 _ct_loose=""
 for _ct_w in $CT_SCALAR_KEYS $CT_LIST_KEYS $CT_CONTEXT_KEYS $CT_SOCKET_WORDS; do
   case " $CT_SHORT_KEYS " in *" $_ct_w "*) continue ;; esac
@@ -932,7 +1012,7 @@ for _ct_w in $CT_SCALAR_KEYS $CT_LIST_KEYS $CT_CONTEXT_KEYS $CT_SOCKET_WORDS; do
 done
 _ct_short="${CT_SHORT_KEYS// /|}"
 [[ -n "$_ct_loose" && -n "$_ct_short" ]] || _fin_note_fail "$SRC"
-YAML_FILES="$(_pq_files -i "$_ct_loose|(^|[^[:alnum:]_.-])($_ct_short)[^[:alnum:]_.:-]{0,3}:|\\?[[:space:]]+[\"']?($_ct_short)[\"']?[[:space:]]*\$" --include='*.yml' --include='*.yaml')"
+YAML_FILES="$(_pq_files -i "$_ct_loose|(^|[^[:alnum:]_.-])($_ct_short)[^[:alnum:]_.:-]{0,3}:|\\?[[:space:]]+([&!][^[:space:]]*[[:space:]]+)*[\"']?($_ct_short)[\"']?[[:space:]]*(#.*)?\$" --include='*.yml' --include='*.yaml')"
 
 if [[ -z "$RUN_FILES" && -z "$YAML_FILES" ]]; then
   record "SKIP" "P-603 Container privilege" "No docker or podman run command, Compose file or Kubernetes pod spec found"

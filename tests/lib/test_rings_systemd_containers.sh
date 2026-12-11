@@ -1141,7 +1141,9 @@ ct_judge deploy/compose.yaml $'services:\n  app:\n    image: x\n    privileged: 
 ct_judge deploy/pod.yaml $'apiVersion: v1\nkind: Pod\nspec:\n  ? hostNetwork\n  : true\n  containers: []' 1 1
 ct_judge scripts/run.sh $'DOCKER=docker\n$DOCKER run --privileged img' 1 1
 ct_judge scripts/run.sh $'DOCKER=docker\nDOCKER run --rm --privileged img' 1 1
-ct_judge scripts/run.sh $'"docker" run --rm --privileged img' 1 1
+# Round 4: a quoted runtime name is the same command word to the shell, so it is read and judged (a finding), where it used to be
+# an unrecognised runtime and so only a candidate that was not judged.
+ct_case R yes scripts/run.sh $'"docker" run --rm --privileged img'
 ct_judge scripts/run.sh $'docker run --rm img\ndocker exec --privileged web sh' 1 2
 ct_judge scripts/run.sh $'docker run --rm img\npodman exec --privileged web sh' 1 2
 ct_judge ci/job.yml $'steps:\n  - run: docker run --rm img\n  - run: $DOCKER run --privileged img' 1 2
@@ -1451,7 +1453,7 @@ ct_case R no  scripts/run.sh 'nerdctl run --rm img'
 ct_case U yes scripts/run.sh 'nerdctl run --ipfs-address x img'
 ct_all_judged scripts/run.sh 'nerdctl run --rm img'
 ct_all_judged scripts/run.sh 'docker run --rm img && nerdctl run --rm img2'
-ct_judge scripts/run.sh '"nerdctl" run --rm --privileged img' 1 1
+ct_case R yes scripts/run.sh '"nerdctl" run --rm --privileged img'   # round 4: read as the runtime it is, so a finding rather than "not judged"
 
 # 6. The category, not the examples: every audited key against every way YAML lets it be written. A cell must end in a finding;
 #    the explicit-key form (? key) is the one this reader does not model, so there it must end in "not judged" (never a PASS).
@@ -1562,3 +1564,125 @@ ct_table_k8s_lists
 # Prose that merely contains the words is not a command: a metadata sentence, a help text, a flag with no run, create or runtime.
 ct_all_judged scripts/run.sh $'cat <<EOF\ncommands that run code in Dockerfiles, scripts and CI\n  --privileged   show what a privileged container may touch\nEOF\ndocker run --rm img'
 ct_all_judged scripts/run.sh $'usage() { echo "options: --privileged --cap-add"; }\ndocker run --rm img'
+
+# ---------------------------------------------------------------------------------------------------------------------------
+# Review round 4 (a checklist: the reviewer's findings were raised against intermediate commits, so each was reproduced first
+# and only what reproduced was changed). Where a construct needs more modelling to judge, the file is reported, never judged
+# clean: a stale parent key at a new sequence item, a --- document boundary, a bare dash that owns the flow collection below
+# it, aliases in an item or a list, a merge key in a volume item, a name anchored twice, explicit keys with anchors, tags or
+# comments, quoted command words and flags, and every option the audit judges when the runtime is not a name this check knows.
+# ---------------------------------------------------------------------------------------------------------------------------
+r4_out() { local d out; d="$(rg_tree)"; printf '%s\n' "$2" | rg_put "$d" "$1"; rg_full "$CT" "$d"; rm -rf "$d"; }
+r4_rec() { # <yes|no> <label fragment> <file> <content>: a WARN with that label is recorded
+  assert "P-603 r4 [$2] $(printf '%s' "$4" | tr '\n' ' ' | cut -c1-90)" "$(rg_has "$(r4_out "$3" "$4")" WARN "$2")" "$1"
+}
+r4_warn() { # <yes|no> <file> <content>: any WARN at all (a finding, an unreadable value or an unjudged candidate)
+  local out n; out="$(r4_out "$2" "$3")"; n=$(printf '%s\n' "$out" | grep -cE '^REC:WARN\|'); if [[ "$n" -gt 0 ]]; then n=yes; else n=no; fi
+  assert "P-603 r4 any-warn: $(printf '%s' "$3" | tr '\n' ' ' | cut -c1-90)" "$n" "$1"
+}
+r4_nl=$'\n'
+R4C="services:${r4_nl}  app:${r4_nl}    image: x${r4_nl}"
+
+# A. A new sequence item ends every key the previous item opened; a bare dash owns the flow collection on the line below it; --- ends a document.
+r4_rec yes "Compose service" deploy/compose.yaml "${R4C}    volumes:${r4_nl}      - type: bind${r4_nl}        source: ./a${r4_nl}        env:${r4_nl}          x: y${r4_nl}      -${r4_nl}          { type: bind, source: /var/run/docker.sock, target: /s }"
+r4_warn no  deploy/compose.yaml "${R4C}    volumes:${r4_nl}      - type: bind${r4_nl}        source: ./a${r4_nl}        env:${r4_nl}          x: y${r4_nl}      -${r4_nl}          { type: bind, source: ./data, target: /s }"
+r4_rec yes "Kubernetes pod" deploy/pod.yaml $'apiVersion: v1\nkind: Pod\nspec:\n  containers:\n    - name: a\n      args:\n        - x\n    -\n      { name: b, securityContext: { privileged: true } }'
+r4_warn no  deploy/pod.yaml $'apiVersion: v1\nkind: Pod\nspec:\n  containers:\n    - name: a\n      args:\n        - x\n    -\n      { name: b, securityContext: { privileged: false } }'
+r4_rec yes "Compose service" deploy/compose.yaml $'command:\n  - x\n---\n  { privileged: true }'
+r4_warn no  deploy/compose.yaml $'command:\n  - x\n---\n  { privileged: false }'
+
+# B. Aliases. An alias inside a resolved list is resolved item by item; an alias to a mapping, a merge key in a volume item and a
+# name anchored twice cannot be read; any unquoted *name is an alias, and one that cannot be resolved is reported.
+r4_rec yes "Compose service" deploy/compose.yaml $'x-c: &cap SYS_ADMIN\nx-l: &caps [*cap, CHOWN]\nservices:\n  app:\n    image: x\n    cap_add: *caps'
+r4_warn no  deploy/compose.yaml $'x-c: &cap CHOWN\nx-l: &caps [*cap, KILL]\nservices:\n  app:\n    image: x\n    cap_add: *caps'
+r4_rec yes "Compose service" deploy/compose.yaml $'x-c: &cap SYS_ADMIN\nservices:\n  app:\n    image: x\n    cap_add: [*cap]'
+r4_rec yes "Value could not be read" deploy/compose.yaml $'x-v: &v {type: bind, source: /var/run/docker.sock, target: /s}\nservices:\n  app:\n    image: x\n    volumes: [*v]'
+r4_rec yes "Value could not be read" deploy/compose.yaml $'x-m: &mnt\n  type: bind\n  source: /var/run/docker.sock\nservices:\n  app:\n    image: x\n    volumes:\n      - <<: *mnt\n        target: /s'
+r4_rec yes "Value could not be read" deploy/compose.yaml $'x-m: &mnt\n  source: /var/run/docker.sock\nservices:\n  app:\n    image: x\n    volumes:\n      - type: bind\n        <<: *mnt\n        target: /s'
+r4_rec yes "Value could not be read" deploy/compose.yaml $'x-a: &p false\nservices:\n  app:\n    image: x\n    environment: [&p true]\n    privileged: *p'
+r4_rec yes "Value could not be read" deploy/compose.yaml $'x-a: &p false\nx-b: &p true\nservices:\n  app:\n    image: x\n    privileged: *p'
+r4_warn no  deploy/compose.yaml $'x-a: &p false\nservices:\n  app:\n    image: x\n    privileged: *p'
+r4_rec yes "Compose service" deploy/compose.yaml $'x-a: &p@q true\nservices:\n  app:\n    image: x\n    privileged: *p@q'
+r4_rec yes "Value could not be read" deploy/compose.yaml $'services:\n  app:\n    image: x\n    privileged: *a/b'
+r4_rec yes "Value could not be read" deploy/compose.yaml $'services:\n  app:\n    image: x\n    privileged: *nope'
+
+r4_out_selfref="$(r4_out deploy/compose.yaml $'x: &a [*a]\nservices:\n  app:\n    image: x\n    cap_add: *a')"
+assert "P-603 r4 an alias that contains itself ends in a bounded read (reported as unreadable, the parser does not run away)" "$(rg_has "$r4_out_selfref" WARN "Value could not be read")$(rg_has "$r4_out_selfref" WARN "Parser coverage")" "yesno"
+
+# C. An explicit key (? key) may carry an anchor, a tag and a comment; each is selected, counted and reported as not judged.
+for r4_f in '? &k user' '? user # note' '? !!str pid' '? "ipc"' '? !!str &k user # note' '? &k privileged' '? user'; do
+  ct_judge deploy/compose.yaml "${R4C}    $r4_f${r4_nl}    : root" 1 1
+done
+
+# D. One list for the runtimes and one for the run flags. A runtime or a flag added to a copy of the check is selected, counted and
+# judged at once; an emptied list is a failed parse; every name in CT_RUN_FLAGS has a weak example below and every example is in
+# the list, so the list and the judging cannot drift apart unnoticed.
+r4_d="$(rg_tree)"; r4_dd="$(rg_tree)"
+sed 's/^CT_RUNTIMES="/CT_RUNTIMES="buildah /' "$CT" > "$r4_d/603-rt.sh"
+printf 'buildah run --privileged img\n' | rg_put "$r4_dd" scripts/run.sh
+assert "P-603 r4 a runtime added to CT_RUNTIMES is read (buildah run --privileged)" "$(rg_has "$(rg_full "$r4_d/603-rt.sh" "$r4_dd")" WARN "Container run command")" "yes"
+assert "P-603 r4 ... and without it the same line is not read as a docker run" "$(rg_has "$(rg_full "$CT" "$r4_dd")" WARN "Container run command")" "no"
+sed 's/^CT_RUN_FLAGS="/CT_RUN_FLAGS="zzflag /' "$CT" > "$r4_d/603-fl.sh"
+printf '$RT run --zzflag img\n' | rg_put "$r4_dd" scripts/run.sh
+assert "P-603 r4 a flag added to CT_RUN_FLAGS is selected and counted (a copy with zzflag)" "$(rg_full "$r4_d/603-fl.sh" "$r4_dd" | grep -c '^REC:WARN|P-603 Candidates not judged|.*could not judge 1 of 1 ')" "1"
+assert "P-603 r4 ... and without it the line is not selected" "$(rg_full "$CT" "$r4_dd" | grep -c '^REC:WARN')" "0"
+sed 's/^CT_RUNTIMES=".*"$/CT_RUNTIMES=""/' "$CT" > "$r4_d/603-empty.sh"
+assert "P-603 r4 an emptied CT_RUNTIMES is a failed parse, not a clean file" "$(rg_has "$(rg_full "$r4_d/603-empty.sh" "$r4_dd")" WARN "Parser coverage")" "yes"
+rm -rf "$r4_d" "$r4_dd"
+r4_ex() { case "$1" in
+  privileged) echo '--privileged';; cap-add) echo '--cap-add=ALL';; security-opt) echo '--security-opt seccomp=unconfined';;
+  use-api-socket) echo '--use-api-socket';; pid) echo '--pid=host';; ipc) echo '--ipc=host';; net) echo '--net=host';;
+  network) echo '--network=host';; userns) echo '--userns=host';; uts) echo '--uts=host';;
+  volume) echo '-v /var/run/docker.sock:/s';; mount) echo '--mount type=bind,source=/var/run/docker.sock,target=/s';;
+  user) echo '--user root';; read-only) echo '--read-only=false';; *) echo '';; esac; }
+r4_list="$(ct_list CT_RUN_FLAGS)"
+for r4_f in $r4_list; do
+  r4_x="$(r4_ex "$r4_f")"
+  assert "P-603 r4 CT_RUN_FLAGS name [$r4_f] has a weak example in this table" "$([[ -n "$r4_x" ]] && echo yes || echo no)" "yes"
+  [[ -z "$r4_x" ]] || ct_judge scripts/run.sh "\$RT run $r4_x img" 1 1
+done
+for r4_f in privileged cap-add security-opt use-api-socket pid ipc net network userns uts volume mount user read-only; do
+  case " $r4_list " in *" $r4_f "*) r4_x=yes;; *) r4_x=no;; esac
+  assert "P-603 r4 the example table's [$r4_f] is in CT_RUN_FLAGS" "$r4_x" "yes"
+done
+
+# E. A quoted command word or flag is the same word to the shell; only quoted free text (it holds white space) is skipped.
+r4_rec yes "Container run command" scripts/run.sh '"docker" "run" --privileged x'
+r4_rec yes "Container run command" scripts/run.sh "'docker' 'run' --network=host x"
+ct_judge scripts/run.sh '$RT run "--privileged" x' 1 1
+ct_judge scripts/run.sh '$RT run --network="host" x' 1 1
+ct_judge scripts/run.sh '$RT "run" --privileged x' 1 1
+ct_judge scripts/run.sh '$RT run -v "/var/run/docker.sock:/s" x' 1 1
+r4_warn no scripts/run.sh '$RT run "--privileged mode is off" x'
+r4_warn no scripts/run.sh $'echo "docker" "run" --privileged x'
+
+# F. With a runtime this check cannot name, every option the audit judges makes the command a candidate; a value the audit would
+# call harmless does not.
+for r4_f in '-v/var/run/docker.sock:/s' '-itv/var/run/docker.sock:/s' '-v /var/run/docker.sock:/s' '--volume /var/run/docker.sock:/s' \
+  '--volume=/var/run/docker.sock:/s' '--mount type=bind,source=/var/run/docker.sock,target=/s' '--mount=type=bind,src=/run/podman/podman.sock,target=/s' \
+  '--user root' '--user=root' '--user 0' '-u root' '-u0' '-u=0' '-itu root' '--read-only=false' '-v /:/host' '-v /var/run:/r' \
+  '--security-opt label=disable' '--security-opt systempaths=unconfined' '--cap-add=ALL'; do
+  ct_judge scripts/run.sh "\$RT run $r4_f img" 1 1
+done
+for r4_f in '--user 1000' '-u 1000:1000' '--read-only' '--read-only=true' '-v data:/d' '-v ./x:/d' '-it' '--name web'; do
+  r4_warn no scripts/run.sh "\$RT run $r4_f img"
+done
+r4_warn no scripts/run.sh '# docker run --privileged img'
+
+# G. Per command: a command substitution that ends up after the image is an argument of the container; one before it is not readable.
+r4_warn no  scripts/run.sh 'docker run x `echo --privileged`'
+r4_warn no  scripts/run.sh 'docker run x --privileged'
+r4_rec yes "Command could not be read" scripts/run.sh 'docker run --name a $(echo --privileged) x'
+r4_rec yes "Command could not be read" scripts/run.sh 'docker run --name a `echo --privileged` x'
+ct_judge scripts/run.sh 'docker run -d a && $RT run --privileged b' 1 1
+ct_judge scripts/run.sh 'docker run a `foo` ; $RT run --privileged b' 1 1
+
+# H. The candidate rule: a widening flag with run or create, or a runtime, in any spelling of the runtime.
+ct_judge scripts/run.sh '$RUNTIME run --privileged x' 1 1
+ct_judge scripts/run.sh '"$ENGINE" run --privileged x' 1 1
+ct_judge scripts/run.sh 'docker.exe run --privileged x' 1 1
+ct_judge scripts/run.sh '$(which docker) run --privileged x' 1 1
+ct_judge scripts/run.sh 'podman.exe create --cap-add SYS_ADMIN x' 1 1
+r4_rec yes "Command could not be read" scripts/run.sh 'docker --context c run --privileged x'
+r4_rec yes "Command could not be read" scripts/run.sh 'sudo docker -H tcp://h run --privileged x'
+r4_warn no scripts/run.sh '$RT --privileged x'
