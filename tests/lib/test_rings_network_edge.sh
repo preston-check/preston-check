@@ -1655,6 +1655,23 @@ rg_nft_case "a quoted here-document word holding policy \"drop\" is not a drop" 
   $'nft -f - <<\'EOF\'\nadd table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy "drop"; }\nEOF'
 rg_nft_case "a <<- here-document with a tab-indented end word holding policy \"drop\"" "P-604 Base chain default policy," fw.sh \
   $'nft -f - <<-EOF\n\tadd table inet filter\n\tadd chain inet filter input { type filter hook input priority 0; policy "drop"; }\n\tEOF'
+# Review round 6: every spelling of "nft reads this here-document" makes its body nft text (quotes are nft syntax, so
+# policy "drop" is not a drop), and a here-document for any other consumer that holds a quoted chain statement cannot be
+# judged either way.
+rg_hd_forms=('nft --file - <<EOF' 'nft -nf - <<EOF' 'nft -f /dev/fd/0 <<EOF' 'nft -f /proc/self/fd/0 <<EOF'
+  'cat > /etc/nftables.conf <<EOF' 'cat >/etc/nftables.conf <<EOF' 'tee /etc/nftables.d/x.nft <<EOF' 'tee -a /etc/nftables.d/x.rules <<EOF')
+for rg_op in "${rg_hd_forms[@]}"; do
+  rg_nft_case "here-document opened by [$rg_op] holding policy \"drop\" is not a drop" "P-604 Base chain default policy," fw.sh \
+    "$rg_op"$'\nadd table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy "drop"; }\nEOF'
+  rg_nft_case "here-document opened by [$rg_op] holding a plain drop policy is clean" "" fw.sh \
+    "$rg_op"$'\nadd table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy drop; }\nEOF'
+done
+rg_nft_case "a here-document for another consumer holding a quoted chain statement is not judgeable" "P-604 Parser coverage," fw.sh \
+  $'cat <<EOF\nadd chain inet filter input { type filter hook input priority 0; policy "drop"; }\nEOF'
+rg_cmd_case "a # line that closes a multi-line XML comment does not hide an ACCEPT zone" yes firewalld/zones/open.xml \
+  $'<!--\n a note\n# -->\n<zone target="ACCEPT"></zone>'
+rg_cmd_case "a zone inside an XML comment whose lines start with # is still commented out" no firewalld/zones/open.xml \
+  $'<!--\n# <zone target="ACCEPT"></zone>\n-->'
 rg_nft_case "a shell line after a here-document is a shell line again (quotes removed, so a drop)" "" fw.sh \
   $'cat <<EOF >/dev/null\nnote\nEOF\nnft add chain inet filter input \'{ type filter hook input priority 0; policy drop; }\''
 rg_nft_case "a here-string is not a here-document: the shell removes its quotes (a drop)" "" fw.sh \
@@ -1846,11 +1863,11 @@ rg_nopass_case 606 "an egress protocol line over the length cap" "Unrestricted e
 rg_nopass_case 605 "an origin port line over the length cap" "Origin reachable without the edge" infra/a.tf "$RG_CF
 $(printf 'resource "aws_security_group" "o" {\n  ingress {\n    from_port   = 443%s// x\n    to_port     = 443\n    protocol    = "tcp"\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n' "$rg_sp")"
 rg_nopass_case 605 "more than 64 trust proxy settings on one line" "Forwarded client address" src/app.js \
-  "$(for rg_i in $(seq 1 70); do printf "app.set('trust proxy', 1); "; done)"
+  "$(for _ in $(seq 1 70); do printf "app.set('trust proxy', 1); "; done)"
 rg_nopass_case 605 "more than 64 forwarded-allow-ips settings on one line" "Forwarded client address" Dockerfile \
-  "CMD $(for rg_i in $(seq 1 70); do printf 'gunicorn --forwarded-allow-ips 10.0.0.1 app:app; '; done)"
+  "CMD $(for _ in $(seq 1 70); do printf 'gunicorn --forwarded-allow-ips 10.0.0.1 app:app; '; done)"
 rg_fwd_case "a hundred safe trust proxy settings are not read as safe: the line is reported, a later setting still is" yes src/app.js \
-  "$(for rg_i in $(seq 1 70); do printf "app.set('trust proxy', 1); "; done)
+  "$(for _ in $(seq 1 70); do printf "app.set('trust proxy', 1); "; done)
 app.set('trust proxy', true);"
 rg_cmd_case "legacy: a line over the length cap is read as written" yes scripts/fw.sh "iptables -P INPUT ACCEPT ${rg_sp}# x"
 

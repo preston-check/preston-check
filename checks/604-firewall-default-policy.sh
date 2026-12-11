@@ -454,10 +454,17 @@ FNR == 1 {
     nhd = substr(line, RSTART, RLENGTH); hdtab = (nhd ~ /^<<-/); sub(/^<<-?[ \t]*["\047\\]?/, "", nhd)
     # nft text only when the command that opens the here-document is nft reading it from stdin; for any other consumer
     # (cat into a script, bash, a heredoc into a file) the body is shell text and loses its quotes like any shell line.
-    nhn = (tolower(line) ~ /(^|[^a-z0-9_])nft([ \t]|$)/ && line ~ /(^|[ \t])-f[ \t]*(-|\/dev\/stdin)([ \t;|&<>]|$)/)
+    # Every spelling of nft reading it counts: -f/--file (alone or in a cluster such as -nf) naming stdin or its fd paths, or the
+    # body written to a file nft reads (a redirect or tee into *.nft, *.nftables, *.rules or nftables.conf).
+    nhn = (tolower(line) ~ /(^|[^a-z0-9_])nft([ \t]|$)/ && line ~ /(^|[ \t])(-[A-Za-z]*f|--file)[ \t=]*(-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)([ \t;|&<>]|$)/)
+    if (!nhn) nhn = (line ~ /(>>?[ \t]*|(^|[^A-Za-z0-9_])tee[ \t]+(-a[ \t]+)?)["\047]?[^ \t"\047;|&<>]*(\.nft|\.nftables|\.rules|nftables\.conf)["\047]?([ \t;|&<>]|$)/)
     hdline = FNR
   }
   innft = (nfile || (hdw != "" && hdn))
+  # Another consumer reads the body as shell, nft as nft text, and the two disagree about quotes: a quote or backslash
+  # touching a policy or verdict value (policy "drop" is a drop to a shell and an error to nft) cannot be judged either
+  # way, so the file is not judgeable. Quotes around the braces of an nft command line are read the same by both.
+  if (hdw != "" && !hdn && tolower(line) ~ /policy[ \t]*["\047\\]|["\047\\](accept|drop|reject)|(accept|drop|reject)["\047\\]/) bad_here()
   u = tolower(line)
   if (u ~ /^[ \t]*#/) u = ""
   else if (u !~ /["\047].*#/) sub(/[ \t]#.*$/, "", u)
@@ -523,7 +530,7 @@ FNR == 1 {
 END { if (xcm) print "UNJUDGED " pf ":" xopen }
 {
   line = $0; sub(/\r$/, "", line)
-  if (line ~ /^[ \t]*#/) next
+  if (!xml && line ~ /^[ \t]*#/) next
   # A line over the cap is not walked: it is read as written, and reported, so it can never be what made a file clean.
   if (length(line) > 4096) print "UNJUDGED " FILENAME ":" FNR
   # # is a comment in shell and rules files; <!-- --> is a comment in XML only (a zone file), never in a script.
