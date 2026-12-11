@@ -38,6 +38,14 @@ ROOT = Path(__file__).parent.parent
 QUEUE_DIR = ROOT / ".preston-check" / "queue"
 OUT_FILE = ROOT / ".preston-check" / "correlated.json"
 
+# A record with no CVE id is keyed by source:source_id, which no second source can ever share, so a proactive record
+# could never satisfy the two-source rule below. A curated, structured incident database (DeFiLlama) has no CVEs to
+# share and was dropped whole. Such a source marks its labelled records `standalone`: they may pass without
+# corroboration, they stay `proactive_only` (so they are quarantined as uncorroborated downstream), and no more than
+# this many reach synthesis per run, strongest first, so a burst cannot spend the synthesis budget.
+MAX_STANDALONE_PER_RUN = 25
+_SEVERITY_RANK = {"critical": 3, "high": 2, "medium": 1, "low": 0}
+
 
 _CVE_RE = re.compile(r"CVE-\d{4}-\d{4,7}")
 
@@ -94,7 +102,8 @@ def correlate(queue_dir: Path = QUEUE_DIR) -> list[dict]:
         proactive_only = all(r.get("proactive", False) for r in records)
         reactive_present = any(not r.get("proactive", False) for r in records)
 
-        if proactive_only and len(sources) < 2:
+        standalone_only = len(sources) < 2 and all(r.get("standalone", False) for r in records)
+        if proactive_only and len(sources) < 2 and not standalone_only:
             continue
 
         max_conf = max((r.get("confidence", 0.5) for r in records), default=0.5)
@@ -122,11 +131,20 @@ def correlate(queue_dir: Path = QUEUE_DIR) -> list[dict]:
                 "first_seen": min((r.get("fetched_at", "") for r in records), default=""),
                 "last_seen": max((r.get("fetched_at", "") for r in records), default=""),
                 "proactive_only": proactive_only,
+                "standalone_only": standalone_only and proactive_only,
                 "raw_records_count": len(records),
             }
         )
 
     correlated.sort(key=lambda x: x["composite_confidence"], reverse=True)
+    standalone = [c for c in correlated if c["standalone_only"]]
+    if len(standalone) > MAX_STANDALONE_PER_RUN:
+        standalone.sort(
+            key=lambda c: (c["composite_confidence"], _SEVERITY_RANK.get(c["severity"], 0), c["last_seen"]),
+            reverse=True,
+        )
+        dropped = {id(c) for c in standalone[MAX_STANDALONE_PER_RUN:]}
+        correlated = [c for c in correlated if id(c) not in dropped]
     return correlated
 
 

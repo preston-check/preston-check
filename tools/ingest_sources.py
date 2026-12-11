@@ -1656,6 +1656,7 @@ def _defillama_hacks_fetch(state: dict) -> tuple[list[CandidateRecord], dict]:
                                            "targetType", "bridgeHack", "returnedFunds")},
                 confidence=0.65 if (technique or classification) else 0.4,
                 proactive=True,
+                standalone=bool(technique or classification),
             )
         )
     state["last_successful_fetch"] = now_iso()

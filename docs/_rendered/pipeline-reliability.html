@@ -1138,5 +1138,25 @@ two real clones and includes the reproduction of the old behaviour, and
 the quality-gate invariant <code>inv.state-push-not-swallowed</code>
 fails any workflow that hides a failed push, proven on known-bad and
 known-good lines and against the old workflows.</p>
+<p>The same verification showed that a source can be fetched and still
+be inert. For a record with no CVE id the correlator’s key is
+<code>source:source_id</code>, which no second source can share, so a
+proactive record could never satisfy the two-source rule and was
+dropped: everything the new feeds publish without a CVE, and all 107
+DeFiLlama incidents the first run queued (DeFi exploits almost never
+have a CVE), would have gone nowhere. A source can now mark a record
+<code>standalone</code> when it is curated and structured and carries a
+label, the way DeFiLlama’s incidents carry a technique or a
+classification. Such a record passes the rule on its own, stays
+<code>proactive_only</code> so it is quarantined as uncorroborated
+downstream exactly like any other single-source signal, and at most 25
+reach synthesis per run, strongest first (confidence, then severity,
+then recency), so a burst cannot spend the synthesis budget. Blog posts
+and feed items without a label are unchanged: they still need a second
+source, which in practice means a shared CVE. Mechanism:
+<code>CorrelatorTests</code> (a standalone record passes, an unflagged
+one is still dropped, the cap keeps the strongest and spares
+corroborated records) and the DeFiLlama test that only a labelled
+incident is standalone.</p>
 </body>
 </html>
