@@ -177,6 +177,9 @@ FNR == 1 {
   # A Type that names one of the three resources is a candidate in any quoting or layout; only a plain YAML
   # layout is read, so a JSON template, a flow mapping or a trailing comma leaves a candidate unjudged.
   if (lq ~ /type[ \t]*:[ \t]*aws::(ec2::instance|ec2::launchtemplate|autoscaling::launchconfiguration)/) note_cand(FNR)
+  # Terraform written as JSON names the same resources as quoted keys, which this parser does not read.
+  if (json && lq ~ /aws_(instance|launch_template|launch_configuration)/) note_cand(FNR)
+  if (l ~ /^[ \t]*resource[ \t]+["\047]?aws_(instance|launch_template|launch_configuration)/) note_cand(FNR)
   if (json) next
   if (lq ~ /^[ \t]*type:[ \t]*aws::(ec2::instance|ec2::launchtemplate|autoscaling::launchconfiguration)[ \t]*$/) {
     if (yres) judge()
@@ -203,6 +206,7 @@ function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
 function note_cand(n) { cn[curf]++; if (!(curf in cfl)) cfl[curf] = n }
 function reset_rule() { r_dir = ""; r_proto = ""; r_world = 0; r_wline = 0; r_unk = 0; incidr = 0 }
 function eval_rule() {
+  if (hcl) jn[curf]++
   if (r_dir == "egress" && r_world && !r_unk && (r_proto == "-1" || r_proto == "all")) print "EGRESS " curf ":" r_wline
   reset_rule()
 }
@@ -226,7 +230,7 @@ function yaml_attr(l,   v) {
 }
 FNR == 1 {
   if (started && yitem) eval_rule()
-  started = 1; curf = FILENAME; hcl = (FILENAME ~ /\.tf$/); json = (FILENAME ~ /\.json$/); depth = 0; res_type = ""; in_nested = 0; hd = ""; yitem = 0; ydir = ""; ylist_ind = -1
+  started = 1; curf = FILENAME; hcl = (FILENAME ~ /\.tf$/); json = (FILENAME ~ /\.json$/); depth = 0; res_type = ""; in_nested = 0; hd = ""; yitem = 0; ydir = ""; ylist_ind = -1; loose_sg = 0
   reset_rule()
 }
 {
@@ -238,11 +242,14 @@ FNR == 1 {
   if (hcl) {
     t = line; gsub(/"[^"]*"/, "\"\"", t); sub(/[ \t]*#.*$/, "", t)
     if (t ~ /<<[-~]?[A-Za-z_][A-Za-z0-9_]*[ \t]*$/) { hd = t; sub(/^.*<<[-~]?/, "", hd); hd = trim(hd) }
-    if (depth == 0 && l ~ /^[ \t]*resource[ \t]+["\047]?aws_(security_group|security_group_rule|vpc_security_group_ingress_rule|vpc_security_group_egress_rule)["\047]?([ \t]|$)/) note_cand(FNR)
+    # A candidate is a rule, in any quoting or layout: a standalone rule resource, and inside a security group an
+    # ingress or egress block, a list assignment or a dynamic block. Only a rule that is read counts as judged.
+    if (depth == 0 && l ~ /^[ \t]*resource[ \t]/) loose_sg = (l ~ /^[ \t]*resource[ \t]+["\047]?aws_security_group["\047]?([ \t]|$)/)
+    if (depth == 0 && l ~ /^[ \t]*resource[ \t]+["\047]?aws_(security_group_rule|vpc_security_group_egress_rule)["\047]?([ \t]|$)/) note_cand(FNR)
+    if (loose_sg && depth == 1 && l ~ /^[ \t]*(dynamic[ \t]+)?["\047]?(ingress|egress)["\047]?[ \t]*([={]|$)/) note_cand(FNR)
     if (depth == 0 && line ~ /^[ \t]*resource[ \t]+"[A-Za-z0-9_]+"/) {
       res_type = line; sub(/^[ \t]*resource[ \t]+"/, "", res_type); sub(/".*$/, "", res_type)
       reset_rule(); in_nested = 0
-      if (res_type ~ /^aws_(security_group|security_group_rule|vpc_security_group_ingress_rule|vpc_security_group_egress_rule)$/) jn[curf]++
       if (res_type == "aws_vpc_security_group_egress_rule") r_dir = "egress"
     } else if (depth >= 1) {
       if (res_type == "aws_security_group" && depth == 1 && line ~ /^[ \t]*(ingress|egress)[ \t]*\{/) {
@@ -254,13 +261,16 @@ FNR == 1 {
     if (in_nested && depth == 1 && prev == 2) { eval_rule(); in_nested = 0 }
     if (depth <= 0) {
       if (res_type == "aws_security_group_rule" || res_type == "aws_vpc_security_group_egress_rule") eval_rule()
-      depth = 0; res_type = ""; in_nested = 0
+      depth = 0; res_type = ""; in_nested = 0; loose_sg = 0
     }
     next
   }
   # A SecurityGroupIngress or SecurityGroupEgress key, or a Type naming a standalone rule, is a candidate in any
   # quoting or layout; only a plain YAML layout is read (JSON, an inline flow list, a trailing comma are not).
   if (lq ~ /securitygroup(ingress|egress)[ \t]*:/ || lq ~ /type[ \t]*:[ \t]*aws::ec2::securitygroup(ingress|egress)/) note_cand(FNR)
+  # Terraform written as JSON names the same resources as quoted keys, which this parser does not read.
+  if (json && lq ~ /aws_(security_group|vpc_security_group_egress_rule)/) note_cand(FNR)
+  if (l ~ /^[ \t]*resource[ \t]+["\047]?aws_(security_group|vpc_security_group_egress_rule)/) note_cand(FNR)
   if (json) next
   if (lq ~ /^[ \t]*securitygroupegress[ \t]*:[ \t]*$/) { if (yitem) { eval_rule(); yitem = 0 }; jn[curf]++; ydir = "egress"; ylist_ind = ind(line); next }
   if (lq ~ /^[ \t]*securitygroupingress[ \t]*:[ \t]*$/) { if (yitem) { eval_rule(); yitem = 0 }; jn[curf]++; ydir = "ingress"; ylist_ind = ind(line); next }

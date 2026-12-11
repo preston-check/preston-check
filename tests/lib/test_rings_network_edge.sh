@@ -1060,6 +1060,301 @@ rg_fwd_case "Traefik YAML flow mapping with insecure false is clean"            
 rg_fwd_case "Traefik TOML with a quoted table segment"                              yes traefik.toml $'[entryPoints."web".forwardedHeaders]\n  insecure = true'
 
 # ---------------------------------------------------------------------------
+# Second review round, P-604. (1) A chain mentioned again is merged, never overwritten: a later command that names the
+# chain without a hook keeps the hook, one without a policy keeps the policy, and a chain defined in a block is the
+# same chain as one named by a command. (2) A line holds several commands (; && || | and redirections) and a rule
+# carries decorations (position, index, handle, a trailing comment or counter). (3) Every `hook input` or
+# `hook forward` outside a comment is a candidate; more candidates than chains judged is Parser coverage, never a pass.
+# (6) A JSON ruleset is not parsed: it is not judgeable.
+# ---------------------------------------------------------------------------
+RG_CMD_IN="nft add chain inet filter input '{ type filter hook input priority 0; policy drop; }'"
+RG_CMD_FW="nft add chain inet filter forward '{ type filter hook forward priority 0; policy drop; }'"
+RG_BLK_IN='table inet filter {
+  chain input { type filter hook input priority filter; policy drop; }
+}'
+rg_nft_case "a later command naming the chain without a hook keeps the hook: its policy accept is judged" "P-604 Base chain default policy," fw.sh \
+  "$RG_CMD_IN
+nft chain inet filter input '{ policy accept; }'"
+rg_nft_case "a later command that only sets policy drop keeps the hook and makes the chain clean" "" fw.sh \
+  "nft add chain inet filter input '{ type filter hook input priority 0; policy accept; }'
+nft chain inet filter input '{ policy drop; }'"
+rg_nft_case "a later command that restates the hook without a policy keeps policy drop" "" fw.sh \
+  "$RG_CMD_IN
+nft chain inet filter input '{ type filter hook input priority 0; }'"
+rg_nft_case "a chain defined in a block and changed to policy accept by a later command is judged as accept" "P-604 Base chain default policy," rules.sh \
+  "$RG_BLK_IN
+nft chain inet filter input '{ policy accept; }'"
+rg_nft_case "a chain defined in a block with policy accept and set to drop by a later command is clean" "" rules.sh \
+  "table inet filter {
+  chain input { type filter hook input priority filter; policy accept; }
+}
+nft chain inet filter input '{ policy drop; }'"
+rg_nochain_case "a policy change naming a chain whose hook is unknown" chg.sh "$RG_CMD_FW
+nft chain inet filter input '{ policy accept; }'"
+
+rg_nft_case "a chain command and a rule command joined by && are both read" "P-604 Unconditional accept," fw.sh \
+  "$RG_CMD_IN && nft add rule inet filter input accept"
+rg_nft_case "a chain command and a rule command joined by ; are both read" "P-604 Unconditional accept," fw.sh \
+  "$RG_CMD_IN; nft add rule inet filter input accept"
+rg_nft_case "a rule followed by || true is still a bare accept" "P-604 Unconditional accept," fw.sh \
+  "$RG_CMD_IN
+nft add rule inet filter input accept || true"
+rg_nft_case "a rule piped to a reader is still a bare accept" "P-604 Unconditional accept," fw.sh \
+  "$RG_CMD_IN
+nft add rule inet filter input accept | tee /dev/null"
+rg_nft_case "a rule with its output redirected is still a bare accept" "P-604 Unconditional accept," fw.sh \
+  "$RG_CMD_IN
+nft add rule inet filter input accept > /dev/null 2>&1"
+rg_nft_case "position N before a bare accept does not hide it" "P-604 Unconditional accept," fw.sh \
+  "$RG_CMD_IN
+nft insert rule inet filter input position 3 accept"
+rg_nft_case "index N before a bare accept does not hide it" "P-604 Unconditional accept," fw.sh \
+  "$RG_CMD_IN
+nft insert rule inet filter input index 0 accept"
+rg_nft_case "handle N before a bare accept does not hide it" "P-604 Unconditional accept," fw.sh \
+  "$RG_CMD_IN
+nft replace rule inet filter input handle 7 accept"
+rg_nft_case "a trailing comment after a bare accept does not hide it (command form)" "P-604 Unconditional accept," fw.sh \
+  "$RG_CMD_IN
+nft add rule inet filter input accept comment \"open\""
+rg_nft_case "a trailing counter after a bare accept does not hide it (command form)" "P-604 Unconditional accept," fw.sh \
+  "$RG_CMD_IN
+nft add rule inet filter input accept counter"
+rg_nft_case "a trailing comment after a bare accept does not hide it (block form)" "P-604 Unconditional accept," ring2.nft \
+  'table inet ring2 {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    accept comment "temporary"
+  }
+}'
+rg_nft_case "notrack before a bare accept does not hide it" "P-604 Unconditional accept," ring2.nft \
+  'table inet ring2 {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    notrack accept
+  }
+}'
+rg_nft_case "meta mark set before a bare accept does not hide it" "P-604 Unconditional accept," ring2.nft \
+  'table inet ring2 {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    meta mark set 0x1 accept
+  }
+}'
+rg_nft_case "a named counter before a bare accept does not hide it" "P-604 Unconditional accept," ring2.nft \
+  'table inet ring2 {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    counter name seen accept
+  }
+}'
+rg_nft_case "meta mark set after a match is still conditional" "" ring2.nft \
+  'table inet ring2 {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    ip saddr 192.0.2.1 meta mark set 0x1 accept
+  }
+}'
+rg_nft_case "a conditional accept with position and a comment is still conditional" "" fw.sh \
+  "$RG_CMD_IN
+nft insert rule inet filter input position 3 tcp dport 22 accept comment \"ssh\""
+rg_nft_case "a bare accept added by command to a block-defined chain is judged" "P-604 Unconditional accept," rules.sh \
+  "$RG_BLK_IN
+nft add rule inet filter input accept"
+rg_nft_case "a rule added by command to a regular chain is not an input accept" "" fw.sh \
+  "$RG_CMD_IN
+nft add chain inet filter mychain '{ }'
+nft add rule inet filter mychain accept"
+rg_nochain_case "a bare accept added to a chain this file never defines" acc.sh "$RG_CMD_FW
+nft add rule inet filter input accept"
+
+rg_nochain_case "a stray hook line beside a good chain (judged 1 of 2)" stray2.nft "$RG_BLK_IN
+type filter hook forward priority 0; policy accept;"
+rg_nochain_case "a command whose family is a shell variable beside a good chain" var.sh "$RG_CMD_IN
+nft add chain \"\$FAM\" filter forward '{ type filter hook forward priority 0; policy drop; }'"
+rg_nft_case "a hook named only in a comment is not a candidate" "" ring2.nft \
+  "# type filter hook forward priority 0; policy accept;
+$(rg_nft_wrap inet "$RG_COOKBOOK_INPUT")
+# chain forward { type filter hook forward priority 0; }"
+rg_nft_case "the same chain's hook restated by a later command is one chain, not an unjudged one" "" fw.sh \
+  "$RG_CMD_IN
+nft chain inet filter input '{ type filter hook input priority 0; policy drop; }'"
+
+RG_NFT_JSON='{"nftables":[{"chain":{"family":"inet","table":"filter","name":"input","type":"filter","hook":"input","prio":0,"policy":"accept"}}]}'
+rg_nochain_case "an nft JSON ruleset (compact) is not judgeable" ruleset.json "$RG_NFT_JSON"
+rg_nochain_case "an nft JSON ruleset (pretty-printed forward hook) is not judgeable" ruleset.json \
+'{
+  "nftables": [
+    {
+      "chain": {
+        "family": "inet",
+        "name": "forward",
+        "hook": "forward",
+        "policy": "drop"
+      }
+    }
+  ]
+}'
+rg_json_none="$(mktemp -d)"
+printf '%s\n' '{"name":"x","scripts":{"hook":"run"}}' | rg_put "$rg_json_none" firewall/package.json
+assert "P-604 a JSON file with no hook input or forward is not selected (no Parser coverage)" \
+  "$(rg_has "$(run_check_output "$(rg 604)" "$rg_json_none")" WARN "Parser coverage")" "no"
+rm -rf "$rg_json_none"
+
+# ---------------------------------------------------------------------------
+# Second review round, P-605 and P-606. (4) What is counted as judged is a rule that was read, never a resource header:
+# a security group whose rules sit in a list assignment or a dynamic block has candidates and no judged rule, so it is
+# Parser coverage. (5) A Traefik flow mapping is read whatever it holds and wherever it closes. (6) A JSON file that
+# names a resource the parser cannot read in JSON is not judgeable, Terraform JSON as much as CloudFormation JSON.
+# ---------------------------------------------------------------------------
+rg_noparse_case() {   # <check id> <description> <file> <content>: no Parser coverage WARN
+  local d out; d="$(mktemp -d)"; printf '%s\n' "$4" | rg_put "$d" "$3"
+  out="$(run_check_output "$(rg "$1")" "$d")"
+  assert "P-$1 $2: no Parser coverage" "$(rg_has "$out" WARN "Parser coverage")" "no"
+  rm -rf "$d"
+}
+RG_EDGE_HDR='resource "aws_cloudfront_distribution" "d" {
+  enabled = true
+}'
+RG_SG_LIST='resource "aws_security_group" "origin" {
+  name = "origin"
+  %s = [
+    {
+      from_port   = 443
+      to_port     = 443
+      protocol    = "%s"
+      cidr_blocks = ["0.0.0.0/0"]
+    }
+  ]
+}'
+RG_SG_DYN='resource "aws_security_group" "origin" {
+  name = "origin"
+  dynamic "%s" {
+    for_each = var.rules
+    content {
+      from_port   = ingress.value
+      to_port     = ingress.value
+      protocol    = "tcp"
+      cidr_blocks = ["0.0.0.0/0"]
+    }
+  }
+}'
+rg_nopass_case 605 "ingress as a list assignment on a security group is not judgeable" "Origin reachable without the edge" infra/main.tf \
+  "$RG_EDGE_HDR
+$(printf "$RG_SG_LIST" ingress tcp)"
+rg_nopass_case 605 "a dynamic ingress block is not judgeable" "Origin reachable without the edge" infra/main.tf \
+  "$RG_EDGE_HDR
+$(printf "$RG_SG_DYN" ingress)"
+rg_nopass_case 606 "egress as a list assignment on a security group is not judgeable" "Unrestricted egress" infra/main.tf \
+  "$(printf "$RG_SG_LIST" egress -1)"
+rg_nopass_case 606 "a dynamic egress block is not judgeable" "Unrestricted egress" infra/main.tf \
+  "$(printf "$RG_SG_DYN" egress)"
+rg_noparse_case 605 "a readable nested ingress block is judged" infra/main.tf "$RG_EDGE_HDR
+resource \"aws_security_group\" \"origin\" {
+  ingress {
+    from_port   = 443
+    to_port     = 443
+    protocol    = \"tcp\"
+    cidr_blocks = [\"10.0.0.0/8\"]
+  }
+}"
+rg_noparse_case 605 "a security group with no rules is judged (nothing to judge)" infra/main.tf "$RG_EDGE_HDR
+resource \"aws_security_group\" \"origin\" {
+  name = \"origin\"
+}"
+rg_noparse_case 605 "a network ACL with ingress blocks is not a security group" infra/main.tf "$RG_EDGE_HDR
+resource \"aws_network_acl\" \"n\" {
+  ingress {
+    rule_no = 100
+    action  = \"allow\"
+  }
+}"
+rg_noparse_case 606 "a readable nested egress block is judged" infra/main.tf \
+'resource "aws_security_group" "a" {
+  egress {
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["10.0.0.0/8"]
+  }
+}'
+rg_noparse_case 606 "a standalone rule resource that is read is judged" infra/main.tf \
+'resource "aws_security_group_rule" "r" {
+  type        = "egress"
+  from_port   = 443
+  to_port     = 443
+  protocol    = "tcp"
+  cidr_blocks = ["10.0.0.0/8"]
+}'
+
+# (5) Traefik flow mappings: any key inside the braces, and a mapping that spans lines.
+rg_fwd_case "Traefik YAML flow mapping with trustedIPs 0.0.0.0/0"                    yes traefik.yml $'entryPoints:\n  web:\n    forwardedHeaders: {trustedIPs: ["0.0.0.0/0"]}'
+rg_fwd_case "Traefik YAML flow mapping with trustedIPs ::/0"                         yes traefik.yml $'entryPoints:\n  web:\n    forwardedHeaders: { trustedIPs: [::/0] }'
+rg_fwd_case "Traefik YAML flow mapping with insecure true after another key"         yes traefik.yml $'entryPoints:\n  web:\n    forwardedHeaders: { trustedIPs: [], insecure: true }'
+rg_fwd_case "Traefik YAML flow mapping that spans lines, insecure true"              yes traefik.yml $'entryPoints:\n  web:\n    forwardedHeaders: {\n      insecure: true\n    }'
+rg_fwd_case "Traefik YAML flow mapping that spans lines, trustedIPs 0.0.0.0/0"       yes traefik.yml $'entryPoints:\n  web:\n    forwardedHeaders: {\n      trustedIPs: [\n        "0.0.0.0/0"\n      ]\n    }'
+rg_fwd_case "Traefik YAML flow mapping that spans lines, flush-left closing brace"   yes traefik.yml $'forwardedHeaders: {\ninsecure: true\n}'
+rg_fwd_case "Traefik JSON forwardedHeaders object that spans lines"                  yes traefik.json $'{\n  "entryPoints": {\n    "web": {\n      "forwardedHeaders": {\n        "insecure": true\n      }\n    }\n  }\n}'
+rg_fwd_case "Traefik TOML inline table forwardedHeaders"                             yes traefik.toml $'[entryPoints.web]\n  forwardedHeaders = { insecure = true }'
+rg_fwd_case "Traefik YAML flow mapping with private trustedIPs and insecure false"   no  traefik.yml $'entryPoints:\n  web:\n    forwardedHeaders: {insecure: false, trustedIPs: ["10.0.0.0/8"]}'
+rg_fwd_case "Traefik YAML spanning flow mapping with insecure false is clean"        no  traefik.yml $'entryPoints:\n  web:\n    forwardedHeaders: {\n      insecure: false\n    }'
+rg_fwd_case "an insecure true after the flow mapping closes is not read"             no  traefik.yml $'entryPoints:\n  web:\n    forwardedHeaders: {\n      insecure: false\n    }\ntls:\n  options:\n    insecure: true'
+
+# (6) Terraform JSON and the other JSON shapes.
+rg_nopass_case 606 "Terraform JSON aws_instance with no metadata_options is not judgeable" "Instance metadata service" infra/main.tf.json \
+'{"resource":{"aws_instance":{"web":{"ami":"ami-1"}}}}'
+rg_nopass_case 606 "Terraform JSON aws_launch_template is not judgeable" "Instance metadata service" infra/main.tf.json \
+$'{\n  "resource": {\n    "aws_launch_template": {\n      "lt": { "image_id": "ami-1" }\n    }\n  }\n}'
+rg_nopass_case 606 "Terraform JSON aws_launch_configuration is not judgeable" "Instance metadata service" infra/main.tf.json \
+'{"resource":{"aws_launch_configuration":{"lc":{"image_id":"ami-1"}}}}'
+rg_nopass_case 606 "Terraform JSON security group with an open egress is not judgeable" "Unrestricted egress" infra/main.tf.json \
+'{"resource":{"aws_security_group":{"a":{"egress":[{"protocol":"-1","from_port":0,"to_port":0,"cidr_blocks":["0.0.0.0/0"]}]}}}}'
+rg_nopass_case 606 "Terraform JSON security group rule is not judgeable" "Unrestricted egress" infra/main.tf.json \
+'{"resource":{"aws_security_group_rule":{"r":{"type":"egress","protocol":"-1","cidr_blocks":["0.0.0.0/0"]}}}}'
+rg_nopass_case 605 "Terraform JSON security group with an open ingress is not judgeable" "Origin reachable without the edge" infra/main.tf.json \
+'{"resource":{"aws_cloudfront_distribution":{"d":{"enabled":true}},"aws_security_group":{"o":{"ingress":[{"from_port":443,"to_port":443,"protocol":"tcp","cidr_blocks":["0.0.0.0/0"]}]}}}}'
+rg_nopass_case 605 "Terraform JSON CloudFront distribution alone is not judgeable" "Origin reachable without the edge" infra/edge.tf.json \
+'{"resource":{"aws_cloudfront_distribution":{"d":{"enabled":true}}}}'
+# A Terraform resource declaration in a file that is not .tf (Terragrunt, a template, a heredoc in a script) is named
+# but not read, so it is a candidate with nothing judged.
+rg_nopass_case 606 "an aws_instance declaration in a .hcl file is not judgeable" "Instance metadata service" infra/stack.hcl \
+'resource "aws_instance" "web" {
+  ami = "ami-1"
+}'
+rg_nopass_case 606 "a security group declaration in a .template file is not judgeable" "Unrestricted egress" infra/sg.template \
+'resource "aws_security_group" "a" {
+  egress {
+    protocol = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}'
+rg_nopass_case 605 "a CloudFront declaration in a .hcl file is not judgeable" "Origin reachable without the edge" infra/stack.hcl \
+'resource "aws_cloudfront_distribution" "d" {
+  enabled = true
+}'
+rg_nopass_case 605 "a security group declaration in a shell heredoc is not judgeable" "Origin reachable without the edge" infra/gen.sh \
+"cat > main.tf <<'EOF'
+resource \"aws_cloudfront_distribution\" \"d\" {}
+resource \"aws_security_group\" \"o\" {
+  ingress {
+    from_port = 443
+    to_port = 443
+    protocol = \"tcp\"
+    cidr_blocks = [\"0.0.0.0/0\"]
+  }
+}
+EOF"
+rg_noparse_case 606 "a script that only names aws_instance in a command is not a declaration" infra/show.sh \
+'terraform state show aws_instance.web'
+rg_json_k="$(mktemp -d)"
+printf '%s\n' '{"name":"x","version":"1.0.0","scripts":{"build":"tsc"}}' | rg_put "$rg_json_k" infra/package.json
+assert "P-605 a JSON file with no selector keyword is not selected (no Parser coverage)" \
+  "$(rg_has "$(run_check_output "$(rg 605)" "$rg_json_k")" WARN "Parser coverage")" "no"
+assert "P-606 a JSON file with no selector keyword is not selected (no Parser coverage)" \
+  "$(rg_has "$(run_check_output "$(rg 606)" "$rg_json_k")" WARN "Parser coverage")" "no"
+rm -rf "$rg_json_k"
+
+# ---------------------------------------------------------------------------
 # Findings must not carry text from scanned files. A flagged line can hold a credential, and reports go to CI
 # artifacts. Two guards, as in the other incident families: every WARN findings argument is routed through
 # _pq_show (static), and a marker planted on a flagged line of each bad tree never reaches any output

@@ -124,12 +124,31 @@ _fin_parse_report() {
 # header) file:line pairs; an NGXW line only counts when some file reads the address from such a header.
 AWK_FWD='
 function ind(s,  m) { m = s; sub(/[^ \t].*$/, "", m); return length(m) }
-FNR == 1 { hdr = 0; hdr_ind = 0; toml = 0 }
+# The position of the brace that closes a mapping which is open at depth d just before fl, or 0 when fl does not
+# close it (fdep then holds the depth still open at the end of fl).
+function flow_end(fl, d,   i, n, ch) {
+  n = length(fl)
+  for (i = 1; i <= n; i++) {
+    ch = substr(fl, i, 1)
+    if (ch == "{") d++
+    else if (ch == "}") { d--; if (d == 0) return i }
+  }
+  fdep = d; return 0
+}
+function flow_scan(s) {
+  if (s ~ /insecure[ \t]*[:=][ \t]*true/ || s ~ /0\.0\.0\.0\/0|::\/0/) print "TRUST " FILENAME ":" FNR
+}
+FNR == 1 { hdr = 0; hdr_ind = 0; toml = 0; hflow = 0; hfd = 0 }
 {
   line = $0; sub(/\r$/, "", line)
   if (line ~ /^[ \t]*(#|\/\/|\*|\/\*)/) next
   l = tolower(line)
   lq = l; gsub(/["\047]/, "", lq)
+  if (hflow) {
+    e = flow_end(lq, hfd)
+    if (e > 0) { flow_scan(substr(lq, 1, e - 1)); hflow = 0 } else { flow_scan(lq); hfd = fdep }
+    next
+  }
   if (l ~ /trust[ \t_]*proxy[\047"]?[ \t]*[,:=][ \t]*[\[\047"]*(true|0\.0\.0\.0\/0|::\/0)([^a-z0-9_.]|$)/) { print "TRUST " FILENAME ":" FNR; next }
   if (l ~ /app\.proxy[ \t]*=[ \t]*true([^a-z0-9_]|$)/) { print "TRUST " FILENAME ":" FNR; next }
   if (l ~ /enable\([\047"]trust[ \t_]*proxy[\047"]\)/) { print "TRUST " FILENAME ":" FNR; next }
@@ -140,7 +159,12 @@ FNR == 1 { hdr = 0; hdr_ind = 0; toml = 0 }
   if (l ~ /^[ \t]*real_ip_header[ \t]+(x-forwarded-for|x-real-ip)[ \t]*;/) { print "NGXH " FILENAME ":" FNR; next }
   if (l ~ /^\[.*forwardedheaders\][ \t]*$/) { toml = 1; hdr = 0; next }
   if (l ~ /^\[/) toml = 0
-  if (lq ~ /forwardedheaders[ \t]*:[ \t]*\{[^}]*insecure[ \t]*:[ \t]*true/) { print "TRUST " FILENAME ":" FNR; next }
+  if (lq ~ /forwardedheaders[ \t]*[:=][ \t]*[{]/) {
+    fl = lq; sub(/^.*forwardedheaders[ \t]*[:=][ \t]*[{]/, "", fl)
+    e = flow_end(fl, 1)
+    if (e > 0) flow_scan(substr(fl, 1, e - 1)); else { flow_scan(fl); hflow = 1; hfd = fdep }
+    next
+  }
   if (lq ~ /^[ \t]*forwardedheaders[ \t]*:[ \t]*$/) { hdr = 1; hdr_ind = ind(line); next }
   if (hdr && l !~ /^[ \t]*$/ && ind(line) <= hdr_ind) hdr = 0
   if (hdr || toml) {
@@ -161,6 +185,7 @@ function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
 function note_cand(n) { cn[curf]++; if (!(curf in cfl)) cfl[curf] = n }
 function reset_rule() { r_dir = ""; r_from = ""; r_to = ""; r_proto = ""; r_world = 0; r_wline = 0; r_unk = 0; incidr = 0; r_bind = 0 }
 function eval_rule(   f, t) {
+  if (hcl) jn[curf]++
   if (r_dir == "ingress" && r_bind) print "BIND " curf ":" r_bind
   if (r_dir == "ingress" && r_world && !r_unk) {
     if (r_proto == "-1" || r_proto == "all") print "OPEN " curf ":" r_wline
@@ -204,7 +229,7 @@ function yaml_attr(l,   v) {
 }
 FNR == 1 {
   if (started && yitem) eval_rule()
-  started = 1; curf = FILENAME; hcl = (FILENAME ~ /\.tf$/); json = (FILENAME ~ /\.json$/); depth = 0; res_type = ""; in_nested = 0; hd = ""; yitem = 0; ydir = ""; ylist_ind = -1; ylr = 0; ylr_ind = 0
+  started = 1; curf = FILENAME; hcl = (FILENAME ~ /\.tf$/); json = (FILENAME ~ /\.json$/); depth = 0; res_type = ""; in_nested = 0; hd = ""; yitem = 0; ydir = ""; ylist_ind = -1; ylr = 0; ylr_ind = 0; loose_sg = 0
   reset_rule()
 }
 {
@@ -217,11 +242,14 @@ FNR == 1 {
   if (hcl) {
     t = line; gsub(/"[^"]*"/, "\"\"", t); sub(/[ \t]*#.*$/, "", t)
     if (t ~ /<<[-~]?[A-Za-z_][A-Za-z0-9_]*[ \t]*$/) { hd = t; sub(/^.*<<[-~]?/, "", hd); hd = trim(hd) }
-    if (depth == 0 && l ~ /^[ \t]*resource[ \t]+["\047]?aws_(security_group|security_group_rule|vpc_security_group_ingress_rule|vpc_security_group_egress_rule)["\047]?([ \t]|$)/) note_cand(FNR)
+    # A candidate is a rule, in any quoting or layout: a standalone rule resource, and inside a security group an
+    # ingress or egress block, a list assignment or a dynamic block. Only a rule that is read counts as judged.
+    if (depth == 0 && l ~ /^[ \t]*resource[ \t]/) loose_sg = (l ~ /^[ \t]*resource[ \t]+["\047]?aws_security_group["\047]?([ \t]|$)/)
+    if (depth == 0 && l ~ /^[ \t]*resource[ \t]+["\047]?aws_(security_group_rule|vpc_security_group_ingress_rule)["\047]?([ \t]|$)/) note_cand(FNR)
+    if (loose_sg && depth == 1 && l ~ /^[ \t]*(dynamic[ \t]+)?["\047]?(ingress|egress)["\047]?[ \t]*([={]|$)/) note_cand(FNR)
     if (depth == 0 && line ~ /^[ \t]*resource[ \t]+"[A-Za-z0-9_]+"/) {
       res_type = line; sub(/^[ \t]*resource[ \t]+"/, "", res_type); sub(/".*$/, "", res_type)
       reset_rule(); in_nested = 0
-      if (res_type ~ /^aws_(security_group|security_group_rule|vpc_security_group_ingress_rule|vpc_security_group_egress_rule)$/) jn[curf]++
       if (res_type == "aws_cloudfront_distribution" || res_type ~ /^cloudflare_(zero_trust_)?tunnel(_cloudflared)?(_config)?$/) print "EDGE " FILENAME ":" FNR
       if (res_type == "aws_vpc_security_group_ingress_rule") r_dir = "ingress"
     } else if (depth >= 1) {
@@ -236,7 +264,7 @@ FNR == 1 {
     if (in_nested && depth == 1 && prev == 2) { eval_rule(); in_nested = 0 }
     if (depth <= 0) {
       if (res_type == "aws_security_group_rule" || res_type == "aws_vpc_security_group_ingress_rule") eval_rule()
-      depth = 0; res_type = ""; in_nested = 0
+      depth = 0; res_type = ""; in_nested = 0; loose_sg = 0
     }
     next
   }
@@ -244,6 +272,9 @@ FNR == 1 {
   # A SecurityGroupIngress or SecurityGroupEgress key, or a Type naming a standalone rule, is a candidate in any
   # quoting or layout; only a plain YAML layout is read (JSON, an inline flow list, a trailing comma are not).
   if (lq ~ /securitygroup(ingress|egress)[ \t]*:/ || lq ~ /type[ \t]*:[ \t]*aws::ec2::securitygroup(ingress|egress)/) note_cand(FNR)
+  # Terraform written as JSON names the same resources as quoted keys, which this parser does not read.
+  if (json && lq ~ /aws_(cloudfront_distribution|security_group|vpc_security_group_(ingress|egress)_rule|lb_listener_rule|alb_listener_rule)|cloudflare_(zero_trust_)?(tunnel|record|dns_record)/) note_cand(FNR)
+  if (l ~ /^[ \t]*resource[ \t]+["\047]?(aws_(cloudfront_distribution|security_group|vpc_security_group_ingress_rule|lb_listener_rule|alb_listener_rule)|cloudflare_[a-z_]*(tunnel|record))/) note_cand(FNR)
   if (json) next
   # A header check in a listener rule is the only YAML place a secret origin header binds the origin.
   if (lq ~ /^[ \t]*type:[ \t]*aws::/) { ylr = (lq ~ /aws::elasticloadbalancingv2::listenerrule[ \t]*$/) ? 1 : 0; ylr_ind = ind(line) }
