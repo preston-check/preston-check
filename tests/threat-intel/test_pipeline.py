@@ -2719,7 +2719,7 @@ def _headers_with_hidden_line_boundary(paths: list[Path]) -> list[Path]:
     block = re.compile(r": <<'PRESTON_META'\n(.*?)\nPRESTON_META\n", re.S)
     found = []
     for p in paths:
-        m = block.search(p.read_text(encoding="utf-8", errors="replace", newline=""))
+        m = block.search(p.read_bytes().decode("utf-8", errors="replace"))
         if m and hidden.search(m.group(1)):
             found.append(p)
     return found
