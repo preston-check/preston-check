@@ -133,6 +133,8 @@ function ind(s,  m) { m = s; sub(/[^ \t].*$/, "", m); return length(m) }
 # anywhere outside a string and /* */ blocks that run across lines (cmt_blk is carried to the next line, cmt_open is
 # the line that opened it); every other format has # at the start of a word and // after whitespace. A quote opens a
 # string unless a letter or digit comes right before it (an apostrophe), and a backslash escapes inside "...".
+# Limits, stated and not guessed at: quotes nested inside an HCL ${ } interpolation, backtick template strings, and
+# /* */ outside HCL (a glob such as dist/* is not a comment) are not tracked.
 function uncomment(s, hclf,   i, n, ch, nx, pv, q, out, e) {
   n = length(s); out = ""; q = ""; i = 1
   if (cmt_blk) {
@@ -259,7 +261,8 @@ FNR == 1 {
   while (match(rest, /forwarded[-_]allow[-_]ips[ \t=:,\047"]+/)) {
     fsep = substr(rest, RSTART, RLENGTH); fv = substr(rest, RSTART + RLENGTH); rest = fv
     sub(/[ \t]#.*$/, "", fv); sub(/[\047"].*$/, "", fv)
-    if (fsep ~ /[\047"]/ ? (fv ~ /(^|,)[ \t]*\*[ \t]*(,|$)/) : (fv ~ /(^|,)[ \t]*\*([ \t]|,|$)/)) { emit(); next }
+    qd = (fsep ~ /[\047"]/)
+    if (qd ? (fv ~ /(^|,)[ \t]*\*[ \t]*(,|$)/) : (fv ~ /(^|,)[ \t]*\*([ \t]|,|$)/)) { emit(); next }
   }
   if (l ~ /forwardedheaders\.insecure[ \t]*[=:][ \t]*true/) { emit(); next }
   if (l ~ /trusted_proxies[^#]*(0\.0\.0\.0\/0|::\/0)/) { emit(); next }
@@ -294,6 +297,8 @@ function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
 # anywhere outside a string and /* */ blocks that run across lines (cmt_blk is carried to the next line, cmt_open is
 # the line that opened it); every other format has # at the start of a word and // after whitespace. A quote opens a
 # string unless a letter or digit comes right before it (an apostrophe), and a backslash escapes inside "...".
+# Limits, stated and not guessed at: quotes nested inside an HCL ${ } interpolation, backtick template strings, and
+# /* */ outside HCL (a glob such as dist/* is not a comment) are not tracked.
 function uncomment(s, hclf,   i, n, ch, nx, pv, q, out, e) {
   n = length(s); out = ""; q = ""; i = 1
   if (cmt_blk) {

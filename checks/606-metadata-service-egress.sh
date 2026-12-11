@@ -132,6 +132,8 @@ function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
 # anywhere outside a string and /* */ blocks that run across lines (cmt_blk is carried to the next line, cmt_open is
 # the line that opened it); every other format has # at the start of a word and // after whitespace. A quote opens a
 # string unless a letter or digit comes right before it (an apostrophe), and a backslash escapes inside "...".
+# Limits, stated and not guessed at: quotes nested inside an HCL ${ } interpolation, backtick template strings, and
+# /* */ outside HCL (a glob such as dist/* is not a comment) are not tracked.
 function uncomment(s, hclf,   i, n, ch, nx, pv, q, out, e) {
   n = length(s); out = ""; q = ""; i = 1
   if (cmt_blk) {
@@ -260,6 +262,8 @@ function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
 # anywhere outside a string and /* */ blocks that run across lines (cmt_blk is carried to the next line, cmt_open is
 # the line that opened it); every other format has # at the start of a word and // after whitespace. A quote opens a
 # string unless a letter or digit comes right before it (an apostrophe), and a backslash escapes inside "...".
+# Limits, stated and not guessed at: quotes nested inside an HCL ${ } interpolation, backtick template strings, and
+# /* */ outside HCL (a glob such as dist/* is not a comment) are not tracked.
 function uncomment(s, hclf,   i, n, ch, nx, pv, q, out, e) {
   n = length(s); out = ""; q = ""; i = 1
   if (cmt_blk) {

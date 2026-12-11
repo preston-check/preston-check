@@ -427,7 +427,7 @@ function file_end() {
 }
 FNR == 1 {
   if (inf) file_end(); reset_file(); inf = 1; pf = FILENAME; json = (FILENAME ~ /\.json$/)
-  nfile = (FILENAME ~ /\.(nft|nftables|rules)$/ || FILENAME ~ /(^|\/)nftables\.conf$/ || $0 ~ /^#![^\n]*nft/)
+  nfile = (FILENAME ~ /\.(nft|nftables|rules)$/ || FILENAME ~ /(^|\/)nftables\.conf$/ || $0 ~ /^#!.*nft/)
   hdw = ""; nhd = ""
 }
 {
