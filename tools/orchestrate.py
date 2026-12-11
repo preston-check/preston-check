@@ -41,6 +41,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from corroboration import is_corroborated
+
 ROOT = Path(__file__).parent.parent
 TOOLS = ROOT / "tools"
 ATTESTATIONS = ROOT / "attestations"
@@ -51,15 +53,15 @@ SUMMARY_FILE = ROOT / ".preston-check" / "orchestrate-summary.json"
 
 # Source-corroboration policy. A candidate is auto-merged and SHIPPED
 # (checks/community/accepted/) only when at least one of its sources is a
-# reactive authoritative feed. Candidates synthesised only from attacker-
-# influenceable proactive text (Reddit, Mastodon, mailing lists, RSS, GitHub
-# trending, conference/newsletter) are routed to the unverified tier
+# reactive authoritative feed (see corroboration.py, the one definition shared
+# with synthesize.py). Candidates synthesised only from attacker-influenceable
+# proactive text (Reddit, Mastodon, mailing lists, RSS, GitHub trending,
+# conference/newsletter) are routed to the unverified tier
 # (checks/community/proposed/): committed and attested as an audit trail and
 # available to users via --include-proposed as labelled early warnings, but
 # not shipped as verified and not triggering a version release. The wall stops
 # malicious CODE regardless; this stops uncorroborated (possibly misleading)
 # detections from shipping as verified. See docs/pipeline-reliability.md.
-AUTHORITATIVE_SOURCES: frozenset[str] = frozenset({"kev", "ghsa", "nvd", "osv"})
 
 CANDIDATES_DIR = ROOT / ".preston-check" / "candidates"
 
@@ -249,9 +251,7 @@ def process_candidate(
     sources = set(candidate_meta.get("merged_sources", []))
     if not sources and candidate_meta.get("source"):
         sources = {candidate_meta["source"]}
-    # A record that nothing else corroborates is never verified, whatever sources are named on it.
-    uncorroborated_record = bool(candidate_meta.get("standalone_only") or candidate_meta.get("proactive_only"))
-    corroborated = bool(sources & AUTHORITATIVE_SOURCES) and not uncorroborated_record
+    corroborated = is_corroborated(candidate_meta)
     summary["corroborated"] = corroborated
     summary["sources"] = sorted(sources)
 

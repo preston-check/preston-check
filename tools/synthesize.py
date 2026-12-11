@@ -44,6 +44,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from corroboration import is_corroborated, is_single_signal
+
 ROOT = Path(__file__).parent.parent
 CORRELATED = ROOT / ".preston-check" / "correlated.json"
 CANDIDATES_DIR = ROOT / ".preston-check" / "candidates"
@@ -135,23 +137,29 @@ SCRIPT STRUCTURE — always follow this skeleton:
   fi"""
 
 
-def _sanitize_meta_field(value: str) -> str:
-    """Strip characters that could escape the PRESTON_META heredoc.
+_HEADER_BREAKS = re.compile(r"[\x00-\x08\x0a-\x1f\x7f\x85\u2028\u2029]")
 
-    Removes CR/LF so crafted input cannot inject new lines that the heredoc
-    parser would treat as the end-of-heredoc marker, and replaces the literal
+
+def _sanitize_meta_field(value: str) -> str:
+    """Strip characters that could escape the PRESTON_META heredoc or start a header line of their own.
+
+    Removes every line boundary a reader might honour, not only CR/LF: Python's str.splitlines() (used by several
+    tools that read these headers) also splits on VT, FF, FS, GS, RS, NEL, U+2028 and U+2029, which bash does not, so
+    a title carrying one could forge a `description:` line for the readers that split on it. Replaces the literal
     terminator string so it cannot appear verbatim inside a field value.
     """
-    sanitized = value.replace("\r", " ").replace("\n", " ")
+    sanitized = _HEADER_BREAKS.sub(" ", value)
     sanitized = sanitized.replace("PRESTON_META", "PRESTON-META")
     return sanitized
 
 
-# Records nothing else corroborates (correlator `standalone_only`) may take at most one slot in this many of a run's
-# --max slots (never fewer than one), after every corroborated record has been served.
-STANDALONE_SLOT_DIVISOR = 5
+# Records that rest on one proactive signal (see corroboration.is_single_signal) may take at most one slot in this many
+# of a run's --max slots (never fewer than one), after every other record has been served.
+SINGLE_SIGNAL_SLOT_DIVISOR = 5
 
-_HELD_ID_RE = re.compile(r"canonical_id=([^;]*);")
+# The machine-written prefix of the description line (see _render_check_file). Anchoring on it means a header line
+# that merely begins with "description:" is not read as ours.
+_HELD_ID_RE = re.compile(r"^description: Auto-synthesized \d{4}-\d{2}-\d{2}; canonical_id=([^;]*);")
 
 
 def _held_key(canonical_id: str) -> str:
@@ -159,37 +167,37 @@ def _held_key(canonical_id: str) -> str:
     return _sanitize_meta_field(canonical_id).split(";")[0].strip().casefold()
 
 
-def _header_description(path: Path) -> str:
-    """The description line of the first PRESTON_META block. The generated body after the block is never read:
-    it is model output and must not be able to claim an incident id."""
+def _header_canonical_id(path: Path) -> str | None:
+    """The canonical id in the first PRESTON_META block of a check, read the way bash reads it: lines end at "\n"
+    and nowhere else, and the block ends at a line that is exactly PRESTON_META. The generated body after the block
+    is model output and is never read."""
     try:
-        lines = path.read_text(errors="replace").splitlines()
+        text = path.read_bytes().decode("utf-8", errors="replace")
     except OSError:
-        return ""
+        return None
     in_meta = False
-    for line in lines:
+    for line in text.split("\n"):
         if not in_meta:
             in_meta = line.startswith(": <<'PRESTON_META'")
             continue
-        if line.strip() == "PRESTON_META":
-            break
-        if line.startswith("description:"):
-            return line
-    return ""
+        if line == "PRESTON_META":
+            return None
+        m = _HELD_ID_RE.match(line)
+        if m:
+            return m.group(1)
+    return None
 
 
 def _held_canonical_ids(*tiers: Path) -> set[str]:
-    """Canonical ids already turned into checks in these tiers, read from the headers this module renders. The
-    accepted tier ships; the proposed tier holds uncorroborated early warnings. A record in either has been
-    synthesized and must not be paid for again."""
+    """Canonical ids already turned into checks in these tiers, read from the headers this module renders."""
     held: set[str] = set()
     for tier in tiers:
         if not tier.is_dir():
             continue
         for f in tier.glob("*.sh"):
-            m = _HELD_ID_RE.search(_header_description(f))
-            if m:
-                held.add(m.group(1).strip().casefold())
+            cid = _header_canonical_id(f)
+            if cid is not None:
+                held.add(cid.strip().casefold())
     return held
 
 
@@ -511,19 +519,26 @@ def main() -> int:
     candidates = data.get("candidates", [])
 
     community = ROOT / "checks" / "community"
-    held = _held_canonical_ids(community / "accepted", community / "proposed")
+    held_accepted = _held_canonical_ids(community / "accepted")
+    held_proposed = _held_canonical_ids(community / "proposed")
+
+    def _already_synthesized(c: dict) -> bool:
+        # A shipped check is final. A check held in the unverified tier is only final for a record that is still
+        # uncorroborated: once an authoritative source vouches for it, it must be synthesized again to ship as
+        # verified, or an id seeded from proactive text could keep a real vulnerability unverified forever.
+        key = _held_key(str(c.get("canonical_id", "")))
+        return key in held_accepted or (key in held_proposed and not is_corroborated(c))
 
     fresh = [
         c for c in candidates
-        if c.get("composite_confidence", 0.0) >= args.min_confidence
-        and _held_key(str(c.get("canonical_id", ""))) not in held
+        if c.get("composite_confidence", 0.0) >= args.min_confidence and not _already_synthesized(c)
     ]
-    corroborated = [c for c in fresh if not c.get("standalone_only")]
-    standalone = [c for c in fresh if c.get("standalone_only")]
-    eligible = corroborated[: args.max]
-    quota = min(max(1, args.max // STANDALONE_SLOT_DIVISOR), args.max - len(eligible))
-    eligible += standalone[: max(0, quota)]
-    deferred_standalone = len(standalone) - max(0, quota)
+    first_call = [c for c in fresh if not is_single_signal(c)]
+    single_signal = [c for c in fresh if is_single_signal(c)]
+    eligible = first_call[: args.max]
+    quota = max(0, min(max(1, args.max // SINGLE_SIGNAL_SLOT_DIVISOR), args.max - len(eligible)))
+    eligible += single_signal[:quota]
+    deferred_single_signal = len(single_signal) - quota
 
     summaries: list[dict] = []
     for c in eligible:
@@ -534,7 +549,7 @@ def main() -> int:
         "model": DEFAULT_MODEL,
         "considered": len(candidates),
         "eligible": len(eligible),
-        "deferred_standalone": max(0, deferred_standalone),
+        "deferred_single_signal": deferred_single_signal,
         "processed": len(summaries),
         "summaries": summaries,
     }
@@ -543,8 +558,8 @@ def main() -> int:
         print(json.dumps(out, indent=2))
     else:
         print(f"Synthesized {len(summaries)} candidates (model={DEFAULT_MODEL})")
-        if deferred_standalone > 0:
-            print(f"Deferred {deferred_standalone} uncorroborated standalone records to later runs (quota {max(0, quota)})")
+        if deferred_single_signal > 0:
+            print(f"Deferred {deferred_single_signal} single-signal records to later runs (quota {quota} per run)")
         for s in summaries:
             ok = "OK" if s["ok"] else "FAIL"
             note = " (placeholder)" if s.get("placeholder") else ""

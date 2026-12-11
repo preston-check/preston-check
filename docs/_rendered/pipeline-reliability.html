@@ -1190,21 +1190,70 @@ standalone records would have taken the same top five slots every six
 hours. Synthesize now skips any id that already has a check in either
 tier, read from the header it renders (exact and case-insensitive, never
 the generated body and never a substring of a filename), serves every
-corroborated record first, gives standalone records one slot in five
-(never fewer than one) and prints how many it deferred. The correlator’s
-cap stays at 25 because lowering it would discard a burst where the
-quota defers it. The CVE id pattern now has one definition, in
-<code>ingest_common.py</code>, used by the four ingest sources that
-record a linked CVE and by the correlator: case-insensitive, normalised
-to upper case, and bounded so a longer number is not cut into a
-different id. Mechanisms: <code>ProvenanceTests</code> (the bypass
-reproduced with the filenames synthesize actually writes, the prefix
-collision, a missing and a corrupt sidecar, both flags),
-<code>SynthesisBudgetTests</code> (held in either tier, prefix, case, a
-body that spells another id, the quota and its scaling, ordering) and
-<code>CorrelatorIdentifierTests</code>; 17 of the 19 fail on the
-previous code and the other two pin behaviour that must not change. The
-65 existing duplicates in the proposed tier are not touched by this
-change.</p>
+corroborated record first, gives records that rest on one proactive
+signal one slot in five (never fewer than one, refined below) and prints
+how many it deferred. The correlator’s cap stays at 25 because lowering
+it would discard a burst where the quota defers it. The CVE id pattern
+now has one definition, in <code>ingest_common.py</code>, used by the
+four ingest sources that record a linked CVE and by the correlator:
+case-insensitive, normalised to upper case, and bounded so a longer
+number is not cut into a different id. Mechanisms:
+<code>ProvenanceTests</code> (the bypass reproduced with the filenames
+synthesize actually writes, the prefix collision, a missing and a
+corrupt sidecar, both flags), <code>SynthesisBudgetTests</code> (held in
+either tier, prefix, case, a body that spells another id, the quota and
+its scaling, ordering) and <code>CorrelatorIdentifierTests</code>; 17 of
+the 19 fail on the previous code and the other two pin behaviour that
+must not change. The 65 existing duplicates in the proposed tier are not
+touched by this change.</p>
+<p>The review of that fix then found three defects in the fix itself,
+all corrected. Treating a record held in the proposed tier as finished
+was wrong: a record seeded from proactive text alone would stay
+unverified forever, even after KEV or NVD corroborated it, and anyone
+able to publish a post could pre-seed an id that way to keep a real
+vulnerability out of the verified tier. Synthesize now keeps the tiers
+apart: an id in the accepted tier is always skipped, an id in the
+proposed tier is skipped only while the record is still uncorroborated,
+and a record that has since gained an authoritative source is
+synthesized again so that it ships as verified. Second, the quota keyed
+on one flag, <code>standalone_only</code>, so the single-source
+proactive records the Reddit workflow appends directly to
+<code>correlated.json</code> never reached it. Records are now
+classified by what they rest on
+(<code>corroboration.is_single_signal</code>: a standalone record, or
+proactive text from fewer than two distinct sources), and the function
+that decides whether a record counts as corroborated is the one
+orchestrate uses to route a check to the shipped or the unverified tier
+(<code>tools/corroboration.py</code>), so what synthesize skips and what
+orchestrate ships cannot drift apart. Third, the id was read from the
+header with <code>str.splitlines()</code>, which also breaks lines at
+U+2028, U+2029, NEL, vertical tab, form feed and the file, group and
+record separators, where bash breaks only at newline, and
+<code>_sanitize_meta_field</code> removed only CR and LF. A title
+containing one of them could forge a <code>description:</code> line and
+make synthesize believe a chosen incident was already held, so it was
+never synthesized. The renderer now replaces every one of those
+characters, the reader splits on newline only, anchors on the
+machine-written prefix and ends the block only at a line that is exactly
+the terminator.</p>
+<p>Other Python tools read the same header (the promotion notifier, the
+AI add-on’s <code>parse_meta</code>, the candidate validator) and also
+use <code>splitlines()</code>. They are left unchanged on purpose:
+removing the characters where the header is written closes the vector
+for all of them at once, whereas editing a gate’s reader risks changing
+what it accepts. What makes that safe is checked, not assumed:
+<code>HeaderIntegrityTests</code> fails if any committed check header
+(1,434 today) contains a character that readers could disagree about,
+and its guard is shown to detect a forged header.
+<code>sandbox_validate</code> strips the block with a regex whose
+<code>\s</code> is wider than bash’s idea of whitespace, but the
+difference makes it parse more of the file as code, not less, so it
+fails in the safe direction. Mechanisms:
+<code>SynthesisBudgetTests</code> (tiers, corroboration, the quota
+classification, the forged line, every separator in the reader and the
+renderer), <code>CorroborationTests</code> (one definition, both
+predicates over a table) and <code>HeaderIntegrityTests</code>; nine of
+the new tests fail on the previous code and the rest pin behaviour that
+must not change.</p>
 </body>
 </html>

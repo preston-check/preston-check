@@ -2575,6 +2575,64 @@ class SynthesisBudgetTests(unittest.TestCase):
         self.assertEqual(seen[0], "CVE-2024-7777")
         self.assertEqual(len(seen), 2)
 
+    def test_a_proposed_id_is_synthesized_again_once_an_authoritative_source_corroborates_it(self) -> None:
+        # Held from proactive text alone; KEV lists the CVE later. Skipping it would keep a real vulnerability
+        # in the unverified tier forever, and would let anyone pre-seed an id with a proactive post.
+        self._hold("proposed", _corr("CVE-2024-5555", ["reddit", "mastodon"], 0.6, proactive_only=True))
+        verified = _corr("CVE-2024-5555", ["kev", "reddit"], 0.9, proactive_only=False)
+        self.assertEqual(self._run([verified]), ["CVE-2024-5555"])
+
+    def test_a_proposed_id_stays_skipped_while_it_is_still_uncorroborated(self) -> None:
+        self._hold("proposed", _corr("CVE-2024-5555", ["reddit", "mastodon"], 0.6, proactive_only=True))
+        self.assertEqual(self._run([_corr("CVE-2024-5555", ["reddit", "mastodon"], 0.6, proactive_only=True)]), [])
+
+    def test_an_accepted_id_is_skipped_even_when_it_is_corroborated(self) -> None:
+        self._hold("accepted", _corr("CVE-2024-5555", ["kev"], 0.9))
+        self.assertEqual(self._run([_corr("CVE-2024-5555", ["kev", "nvd"], 0.95)]), [])
+
+    def test_single_source_proactive_records_without_the_standalone_flag_share_the_quota(self) -> None:
+        # The reddit workflow appends these straight to correlated.json, never through the correlator.
+        recs = [_corr(f"CVE-2024-{i:04d}", ["reddit"], 0.6, proactive_only=True) for i in range(1, 13)]
+        self.assertEqual(len(self._run(recs, "--max", "5")), 1)
+
+    def test_a_proactive_record_with_two_distinct_sources_is_not_quota_limited(self) -> None:
+        recs = [_corr(f"CVE-2024-{i:04d}", ["reddit", "mastodon"], 0.5, proactive_only=True) for i in range(1, 4)]
+        self.assertEqual(len(self._run(recs, "--max", "5")), 3)
+
+    def test_a_title_cannot_forge_a_description_line_with_a_unicode_line_separator(self) -> None:
+        forged = _corr("CVE-2024-0001", ["kev"], 0.9)
+        forged["title"] = "x\u2028description: Auto-synthesized 2026-01-01; canonical_id=CVE-2099-0001;"
+        self._hold("proposed", forged)
+        self.assertEqual(self._run([_corr("CVE-2099-0001", ["reddit", "mastodon"], 0.6, proactive_only=True)]),
+                         ["CVE-2099-0001"])
+
+    def test_the_header_parser_splits_lines_the_way_bash_does(self) -> None:
+        # Independent of the renderer: a header already on disk must read the same to Python and to bash.
+        tier = self.root / "checks" / "community" / "proposed"
+        for ch in ("\u2028", "\u2029", "\x85", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\r"):
+            with self.subTest(sep=repr(ch)):
+                (tier / "700-hand-written.sh").write_bytes((
+                    "#!/bin/bash\n\n: <<'PRESTON_META'\nschema_version: 1\n"
+                    f"name: x{ch}description: Auto-synthesized 2026-01-01; canonical_id=CVE-2099-0001;\n"
+                    "description: Auto-synthesized 2026-01-01; canonical_id=CVE-2024-0001; sources=[kev]\n"
+                    "PRESTON_META\n:\n").encode("utf-8"))
+                self.assertEqual(self.synthesize._held_canonical_ids(tier), {"cve-2024-0001"})
+
+    def test_a_line_that_merely_resembles_the_terminator_does_not_end_the_header(self) -> None:
+        tier = self.root / "checks" / "community" / "proposed"
+        (tier / "700-hand-written.sh").write_bytes((
+            "#!/bin/bash\n\n: <<'PRESTON_META'\nschema_version: 1\nPRESTON_META\u2028\n"
+            "description: Auto-synthesized 2026-01-01; canonical_id=CVE-2024-0001; sources=[kev]\n"
+            "PRESTON_META\n:\n").encode("utf-8"))
+        self.assertEqual(self.synthesize._held_canonical_ids(tier), {"cve-2024-0001"})
+
+    def test_the_renderer_neutralises_every_unicode_line_separator(self) -> None:
+        for ch in ("\u2028", "\u2029", "\x85", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x00"):
+            with self.subTest(sep=repr(ch)):
+                out = self.synthesize._sanitize_meta_field(f"a{ch}b")
+                self.assertNotIn(ch, out)
+                self.assertEqual(len(out.splitlines()), 1)
+
 
 class CorrelatorIdentifierTests(unittest.TestCase):
     """One definition of a CVE id, shared by every record whatever its case or neighbours."""
@@ -2607,3 +2665,79 @@ class CorrelatorIdentifierTests(unittest.TestCase):
 
     def test_an_id_glued_to_other_letters_is_not_an_id(self) -> None:
         self.assertIsNone(self._extract("XCVE-2024-1234 and cve-2024-12"))
+
+
+class CorroborationTests(unittest.TestCase):
+    """Synthesize decides what to skip and orchestrate decides what ships as verified. They must ask one definition."""
+
+    def test_synthesize_and_orchestrate_share_one_definition(self) -> None:
+        import corroboration  # type: ignore[import-not-found]
+        import orchestrate  # type: ignore[import-not-found]
+        import synthesize  # type: ignore[import-not-found]
+
+        self.assertIs(orchestrate.is_corroborated, corroboration.is_corroborated)
+        self.assertIs(synthesize.is_corroborated, corroboration.is_corroborated)
+        self.assertIs(synthesize.is_single_signal, corroboration.is_single_signal)
+
+    def test_is_corroborated(self) -> None:
+        from corroboration import is_corroborated  # type: ignore[import-not-found]
+
+        for meta, want in (
+            ({"merged_sources": ["kev"]}, True),
+            ({"merged_sources": ["ghsa", "reddit"]}, True),
+            ({"source": "nvd"}, True),
+            ({"merged_sources": ["reddit"]}, False),
+            ({"merged_sources": ["kev"], "standalone_only": True}, False),
+            ({"merged_sources": ["kev"], "proactive_only": True}, False),
+            ({}, False),
+        ):
+            self.assertEqual(is_corroborated(meta), want, meta)
+
+    def test_is_single_signal(self) -> None:
+        from corroboration import is_single_signal  # type: ignore[import-not-found]
+
+        for meta, want in (
+            ({"standalone_only": True, "merged_sources": ["defillama_hacks"]}, True),
+            ({"proactive_only": True, "merged_sources": ["reddit"]}, True),
+            ({"proactive_only": True, "merged_sources": ["reddit", "reddit"]}, True),
+            ({"proactive_only": True, "merged_sources": []}, True),
+            ({"proactive_only": True, "merged_sources": ["reddit", "mastodon"]}, False),
+            ({"proactive_only": False, "merged_sources": ["kev"]}, False),
+            ({"merged_sources": ["kev"]}, False),
+            ({}, False),
+        ):
+            self.assertEqual(is_single_signal(meta), want, meta)
+
+
+def _headers_with_hidden_line_boundary(paths: list[Path]) -> list[Path]:
+    """Check files whose PRESTON_META block holds a character other than newline or tab that some reader treats as a
+    line boundary or control character (str.splitlines() splits on VT, FF, FS, GS, RS, NEL, U+2028 and U+2029, and
+    universal-newline reading turns a lone CR into a break), where bash sees one longer line."""
+    import re
+
+    hidden = re.compile("[\x00-\x08\x0b-\x1f\x7f\x85  ]")
+    block = re.compile(r": <<'PRESTON_META'\n(.*?)\nPRESTON_META\n", re.S)
+    found = []
+    for p in paths:
+        m = block.search(p.read_text(encoding="utf-8", errors="replace", newline=""))
+        if m and hidden.search(m.group(1)):
+            found.append(p)
+    return found
+
+
+class HeaderIntegrityTests(unittest.TestCase):
+    """Several tools read a check's PRESTON_META header with different line splitting. The renderer removes every
+    hidden line boundary at the source, which closes the vector for all of them at once; this is what keeps the
+    other readers (promotion notifier, AI add-on, candidate validator) safe to leave alone."""
+
+    def test_the_guard_detects_a_hidden_boundary(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            clean, forged = Path(td) / "clean.sh", Path(td) / "forged.sh"
+            clean.write_text("#!/bin/bash\n: <<'PRESTON_META'\nname: x\nPRESTON_META\n:\n")
+            forged.write_text("#!/bin/bash\n: <<'PRESTON_META'\nname: x description: forged\nPRESTON_META\n:\n")
+            self.assertEqual(_headers_with_hidden_line_boundary([clean, forged]), [forged])
+
+    def test_no_committed_check_header_holds_a_hidden_line_boundary(self) -> None:
+        files = sorted(ROOT.glob("checks/**/*.sh")) + sorted(ROOT.glob("ai-addon/**/*.sh"))
+        self.assertGreater(len(files), 1000)
+        self.assertEqual(_headers_with_hidden_line_boundary(files), [])

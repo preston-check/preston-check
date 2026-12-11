@@ -42,6 +42,13 @@ CVE had accumulated): it now skips ids held in either tier, reads them from the 
 first and gives standalone records one slot in five. The CVE id pattern has one definition (case-insensitive, upper-cased,
 bounded) shared by ingest and the correlator.
 
+Review of that fix found three defects in it, also fixed. A record held in the proposed tier is now synthesized again once an
+authoritative source corroborates it (skipping it would have kept it unverified forever and let a proactive post pre-seed an
+id); the synthesis quota applies to every record resting on one proactive signal, not only the `standalone_only` flag; and the
+check header is written and read with one idea of a line (no Unicode line separator or control character survives rendering, so
+a title can no longer forge a `description:` line), guarded by a test over every committed header. "Corroborated" now has a
+single definition, `tools/corroboration.py`, shared by synthesize and orchestrate.
+
 ### Fixed — Ingest state could silently fail to reach master; a new feed flooded the queue
 
 Four workflows ended with `git push origin HEAD:master || true`; when two runs overlapped, the second push was rejected and its
