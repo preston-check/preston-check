@@ -132,6 +132,9 @@ _rg_list_awk() {
   printf -v "$1" '%s' "$_o"
 }
 
+# Reviewed alongside P-603 for the same failure classes (attached short-flag values, prefix allowlists, YAML flow style,
+# YAML anchors and comments). None applies: a unit is INI, not YAML or a command line, there is no expansion allowlist, and
+# comments are handled by systemd's own rule below (a full-line # or ; is skipped, a trailing comment invalidates the value).
 # systemd's own rules, which the cookbook measured and this check re-ran on systemd 257.13:
 #  - only the [Service] section counts (a User=root under [Install] is ignored); section and directive names are
 #    case-sensitive ([service] and nonewprivileges= are ignored); an assignment before any section is ignored;

@@ -662,3 +662,212 @@ if command -v docker >/dev/null 2>&1 && docker run --help >/dev/null 2>&1; then
 else
   echo "  SKIPPED: docker CLI not available; the option table was not compared with docker run --help"
 fi
+
+# ---------------------------------------------------------------------------
+# P-603 review round: attached short-flag values and expansion prefixes (docker run)
+# ---------------------------------------------------------------------------
+# RAN, 2026-12-11, docker 29.9.2 (Docker Desktop daemon, debian:stable-slim):
+#   docker run -u=0 ... id            -> uid=0(root)      an attached short value loses ONE leading "="
+#   docker run -u0 ... id             -> uid=0(root)
+#   docker run -iu=root ... id        -> uid=0(root)      the same inside a cluster of short flags
+#   docker run -iv=/tmp:/mnt ... ls   -> /mnt exists      -v=SRC:DST mounts SRC
+#   docker run -u '=0' ... id         -> "unable to find user =0"   a separate word keeps its "=" literally
+# so -u=0 is a root container and -u '=0' is not: only the attached form is stripped.
+ct_any() { # <expect yes|no> <relative file> <content>: a finding (R) or an unreadable warning (U), never a clean pass
+  local d out got
+  d="$(rg_tree)"; printf '%s\n' "$3" | rg_put "$d" "$2"
+  out="$(rg_full "$CT" "$d")"
+  got=no; { [[ "$(rg_has "$out" WARN "Container run command")" == yes || "$(rg_has "$out" WARN "could not be read")" == yes ]]; } && got=yes
+  assert "P-603 R-or-U $1: $(printf '%s' "$3" | tr '\n' ' ' | cut -c1-100)" "$got" "$1"
+  rm -rf "$d"
+}
+run R yes 'docker run -u=0 img'
+run R yes 'docker run -u=root img'
+run R yes 'docker run -u=0:0 img'
+run R yes 'docker run -itu=root img'
+run R yes 'docker run -iu=0 img'
+run R yes 'docker run -u0 img'
+run R yes 'docker run -u0:0 img'
+run R yes 'docker run -v=/var/run/docker.sock:/s img'
+run R yes 'docker run -itv=/run/docker.sock:/x img'
+run R yes 'docker run -iv=/var/run:/var/run img'
+run R yes 'docker run -v/var/run/docker.sock:/s img'
+run R no  'docker run -u=1000 img'
+run R no  'docker run -u=10001:10001 img'
+run R no  'docker run -itu=1000 img'
+run R no  'docker run -v=/data:/data img'
+run R no  'docker run -itv=/srv/app:/app img'
+run R no  "docker run -u '=0' img"
+run R yes 'docker run -u 0 img'
+
+# An expansion in a mount source is safe only when what follows it is: $PWD/../../var/run/docker.sock is the host's.
+run R yes 'docker run -v "$PWD/var/run/docker.sock:/s" img'
+run R yes 'docker run --mount type=bind,source="$PWD"/docker.sock,target=/s img'
+run R no  'docker run -v "$PWD/data:/data" img'
+run R no  'docker run -v "${HOME}/.cache:/c" img'
+run R no  'docker run --mount type=bind,source="$PWD"/data,target=/d img'
+run R no  'docker run -v "$PWD:/work" img'
+ct_any yes scripts/run.sh 'docker run -v "$PWD/../../var/run/docker.sock:/s" img'
+ct_any yes scripts/run.sh 'docker run -v "${HOME}/../../../run/docker.sock:/s" img'
+ct_any yes scripts/run.sh 'docker run -v "$(pwd)/../..:/mnt" img'
+ct_any yes scripts/run.sh 'docker run -v "$PWD/../x:/x" img'
+ct_any yes scripts/run.sh 'docker run --mount type=bind,source="$PWD"/../..,target=/h img'
+ct_any yes scripts/run.sh 'docker run -v "$PWD/$X:/x" img'
+ct_any yes scripts/run.sh 'docker run -v "$PWD/`echo x`:/x" img'
+ct_any yes scripts/run.sh 'docker run -v "$PWD/$(id):/x" img'
+ct_any no  scripts/run.sh 'docker run -v "$PWD/a/../data:/data" img'
+ct_any no  scripts/run.sh 'docker run -v "$PWD/./data//sub:/d" img'
+
+# ---------------------------------------------------------------------------
+# P-603 review round: YAML comments, anchors and tags
+# ---------------------------------------------------------------------------
+# A value that is only a comment is empty, and its real value is on a following, deeper line; an anchor (&name) or a tag
+# (!tag, !!str) in front of a value is not part of it.
+ctc2() { ct_case C "$1" deploy/compose.yaml "services:
+  app:
+    image: x
+$2"; }
+ctc2 yes '    privileged: true # note'
+ctc2 yes '    privileged: true   #note'
+ctc2 yes $'    privileged: # why\n      true'
+ctc2 yes $'    privileged: #comment\n      &p true'
+ctc2 yes '    privileged: &p true'
+ctc2 yes '    privileged: !!bool true'
+ctc2 yes '    user: &u root'
+ctc2 yes '    user: !!str root'
+ctc2 yes '    user: &u "0"'
+ctc2 yes '    network_mode: !!str host'
+ctc2 yes '    network_mode: &n host # shared'
+ctc2 yes $'    pid: # note\n      host'
+ctc2 yes $'    cap_add: # note\n      - &c SYS_ADMIN'
+ctc2 yes $'    cap_add:\n      - !!str ALL # all of them'
+ctc2 yes $'    security_opt:\n      - &s "seccomp=unconfined"'
+ctc2 yes $'    volumes:\n      - &v /var/run/docker.sock:/s'
+ctc2 yes $'    volumes:\n      - type: bind\n        source: &src /var/run/docker.sock\n        target: /s'
+ctc2 no  '    privileged: false # why'
+ctc2 no  '    privileged: &p false'
+ctc2 no  '    privileged: "true # not a comment"'
+ctc2 no  $'    privileged: # note\n      false'
+ctc2 no  '    user: "root # not a comment"'
+ctc2 no  '    user: &u app'
+ctc2 no  '    network_mode: "ho#st"'
+ctc2 no  $'    cap_add:\n      - &c NET_RAW'
+ctc2 no  '    command: "echo privileged: true # x"'
+ctk2() { ct_case K "$1" deploy/pod.yaml "apiVersion: v1
+kind: Pod
+spec:
+  containers:
+    - name: app
+$2"; }
+ctk2 yes '      securityContext:
+        privileged: true # needed'
+ctk2 yes '      securityContext:
+        privileged: !!bool true'
+ctk2 yes '      securityContext:
+        runAsUser: &u 0'
+ctk2 yes '      securityContext:
+        runAsUser: # note
+          0'
+ctk2 yes '      securityContext:
+        runAsNonRoot: &r false'
+ctk2 yes '  hostNetwork: &h true'
+ctk2 no  '      securityContext:
+        privileged: false # why'
+ctk2 no  '      securityContext:
+        runAsUser: &u 10001'
+
+# ---------------------------------------------------------------------------
+# P-603 review round: YAML flow style ({...} and [...]) in Compose and Kubernetes
+# ---------------------------------------------------------------------------
+# A flow collection is the same data as a block one. A flow value the reader cannot parse under an audited key
+# (securityContext, capabilities, hostPath, volumes, a volume item, a service) is reported as unreadable, never judged
+# clean: the Compose and Kubernetes PASS records are withheld while one exists.
+ctf() { ct_case C "$1" deploy/compose.yaml "services:
+  app:
+    image: x
+$2"; }
+ctf yes '    volumes: [/var/run/docker.sock:/s]'
+ctf yes '    volumes: ["/data:/d", "/var/run/docker.sock:/var/run/docker.sock"]'
+ctf yes '    volumes: [{type: bind, source: /var/run/docker.sock, target: /s}]'
+ctf yes '    volumes: [ {source: /var/run/docker.sock, target: /s, type: bind} ]'
+ctf yes $'    volumes:\n      - {type: bind, source: /var/run/docker.sock, target: /s}'
+ctf yes $'    volumes:\n      - {source: /run/docker.sock, target: /s, type: bind}'
+ctf yes $'    volumes: [\n      "/var/run/docker.sock:/s",\n      "/data:/d"\n    ]'
+ctf yes '    cap_add: ["NET_RAW", ALL]'
+ctf yes '    security_opt: ["seccomp=unconfined"]'
+ctf no  '    volumes: ["/data:/d", "/srv/dockers:/x"]'
+ctf no  '    volumes: [{type: volume, source: data, target: /d}]'
+ctf no  '    volumes: [{type: bind, source: /srv/data, target: /d}]'
+ctf no  $'    volumes:\n      - {type: bind, source: /srv/data, target: /d}'
+ctf no  '    cap_add: [NET_RAW]'
+ctf no  '    command: ["sh", "-c", "echo privileged: true"]'
+ctf no  '    environment: {privileged: "true", user: root}'
+ctf no  '    labels: {privileged: "true"}'
+ctf no  '    healthcheck: {test: ["CMD", "true"], interval: 5s}'
+ct_case C yes deploy/compose.yaml 'services: {app: {image: x, privileged: true}}'
+ct_case C yes deploy/compose.yaml $'services:\n  app: {image: x, network_mode: host}'
+ct_case C yes deploy/compose.yaml $'services:\n  app: {image: x, user: root}'
+ct_case C yes deploy/compose.yaml 'services: {app: {image: x, cap_add: [SYS_ADMIN], volumes: ["/var/run/docker.sock:/s"]}}'
+ct_case C no  deploy/compose.yaml 'services: {app: {image: x, privileged: false, user: "10001"}}'
+ct_case C no  deploy/compose.yaml 'services: {app: {image: x, volumes: ["/data:/d"], cap_add: [NET_RAW]}}'
+ctk3() { ct_case K "$1" deploy/pod.yaml "apiVersion: v1
+kind: Pod
+spec:
+  containers:
+    - name: app
+$2"; }
+ctk3 yes '      securityContext: {privileged: true}'
+ctk3 yes '      securityContext: {runAsUser: 0}'
+ctk3 yes '      securityContext: {runAsNonRoot: false}'
+ctk3 yes '      securityContext: {allowPrivilegeEscalation: true}'
+ctk3 yes '      securityContext: {capabilities: {add: [SYS_ADMIN]}}'
+ctk3 yes '      securityContext: {capabilities: {add: ["ALL"], drop: [NET_RAW]}}'
+ctk3 yes $'      securityContext:\n        capabilities: {add: [SYS_ADMIN]}'
+ctk3 no  '      securityContext: {privileged: false, runAsNonRoot: true}'
+ctk3 no  '      securityContext: {runAsUser: 10001}'
+ctk3 no  '      securityContext: {capabilities: {drop: [ALL]}}'
+ct_case K yes deploy/pod.yaml $'apiVersion: v1\nkind: Pod\nspec:\n  volumes: [{name: s, hostPath: {path: /var/run/docker.sock}}]\n  containers: []'
+ct_case K yes deploy/pod.yaml $'apiVersion: v1\nkind: Pod\nspec:\n  volumes:\n    - name: s\n      hostPath: {path: /var/run/docker.sock, type: Socket}'
+ct_case K yes deploy/pod.yaml $'apiVersion: v1\nkind: Pod\nspec:\n  volumes:\n    - {name: s, hostPath: {path: /run/containerd/containerd.sock}}'
+ct_case K no  deploy/pod.yaml $'apiVersion: v1\nkind: Pod\nspec:\n  volumes: [{name: d, emptyDir: {}}]\n  containers: []'
+ct_case K no  deploy/pod.yaml $'apiVersion: v1\nkind: Pod\nspec:\n  volumes: [{name: d, hostPath: {path: /srv/data}}]\n  containers: []'
+
+# Unparseable flow values: unreadable, and no Compose or Kubernetes PASS while one exists.
+ct_unread() { # <relative file> <content>
+  local d out
+  d="$(rg_tree)"; printf '%s\n' "$2" | rg_put "$d" "$1"
+  out="$(rg_full "$CT" "$d")"
+  assert "P-603 unreadable flow value is reported: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-90)" "$(rg_has "$out" WARN "could not be read")" "yes"
+  assert "P-603 unreadable flow value: no Compose or Kubernetes PASS is recorded" "$(printf '%s\n' "$out" | grep -cE '^REC:PASS\|P-603 (Compose|Kubernetes)' | tr -d ' ')" "0"
+  rm -rf "$d"
+}
+ct_unread deploy/compose.yaml $'services:\n  app:\n    image: x\n    volumes: [/var/run/docker.sock:/s'
+ct_unread deploy/compose.yaml $'services:\n  app:\n    image: x\n    volumes: {'
+ct_unread deploy/compose.yaml 'services: {app: {image: x, privileged: true}'
+ct_unread deploy/compose.yaml $'services:\n  app:\n    image: x\n    volumes: [[[[[[[[[[[[[[[[[[[[a]]]]]]]]]]]]]]]]]]]]'
+ct_unread deploy/pod.yaml $'apiVersion: v1\nkind: Pod\nspec:\n  containers:\n    - name: a\n      securityContext: {privileged: true'
+ct_unread deploy/pod.yaml $'apiVersion: v1\nkind: Pod\nspec:\n  containers:\n    - name: a\n      securityContext: {capabilities: {add: [SYS_ADMIN}]}'
+
+# Hostile flow input is bounded: depth over 12, a value over 4096 characters, and an unterminated multi-line value are
+# unreadable (never a PASS) and finish promptly.
+ct_unread deploy/compose.yaml "services:
+  app:
+    image: x
+    volumes: $(printf '[%.0s' $(seq 1 13))a$(printf ']%.0s' $(seq 1 13))"
+ct_unread deploy/compose.yaml "services:
+  app:
+    image: x
+    volumes: [\"$(printf 'a%.0s' $(seq 1 4200))\"]"
+ct_unread deploy/pod.yaml "apiVersion: v1
+kind: Pod
+spec:
+  containers:
+    - name: a
+      securityContext: {privileged: true,
+$(for i in $(seq 1 205); do printf '        x%d: 1,\n' "$i"; done)"
+ct_case C no deploy/compose.yaml "services:
+  app:
+    image: x
+    volumes: $(printf '[%.0s' $(seq 1 12))a$(printf ']%.0s' $(seq 1 12))"
+# A tests/ copy of a bad flow value is excluded like every other path in the family.
+ct_case C no tests/compose.yaml 'services: {app: {image: x, privileged: true}}'
