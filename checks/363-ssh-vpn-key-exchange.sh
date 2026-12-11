@@ -87,9 +87,35 @@ if [[ -n "$kex" ]]; then
   if [[ -n "$kex_classical" ]]; then
     n=$(printf '%s\n' "$kex_classical" | wc -l | tr -d ' ')
     record "WARN" "P-363 SSH key exchange" "$n KexAlgorithms pin(s) with no post-quantum hybrid (mlkem768x25519-sha256, sntrup761x25519-sha512)" "$(printf '%s\n' "$kex_classical" | _pq_show)"
-  else
-    record "PASS" "P-363 SSH key exchange" "KexAlgorithms includes a post-quantum hybrid"
   fi
+  # The client sends its list in order and the first algorithm the server also supports wins, so a hybrid listed
+  # after a classical group is never chosen. A leading + (append), ^ (prepend) or - (remove) modifies the default
+  # list, whose first entry is already a hybrid, and is not an ordering claim.
+  kex_order="$(printf '%s\n' "$kex" | grep -iE 'mlkem|sntrup761' | awk '{
+      t = $0; sub(/^[^:]*:[^:]*:/, "", t); t = tolower(t)
+      if (!match(t, /kexalgorithms[ \t=]+/)) next
+      v = substr(t, RSTART + RLENGTH); sub(/^[ \t]+/, "", v)
+      if (v ~ /^[+^-]/) next
+      split(v, a, /[, \t]+/)
+      if (a[1] !~ /mlkem|sntrup761/) { split($0, f, ":"); print f[1] ":" f[2] }
+    }' || true)"
+  if [[ -n "$kex_order" ]]; then
+    n=$(printf '%s\n' "$kex_order" | wc -l | tr -d ' ')
+    record "WARN" "P-363 SSH key-exchange order" "$n KexAlgorithms list(s) put a classical group before the post-quantum hybrid: the first group both sides support is negotiated, so the hybrid is never used" "$(printf '%s\n' "$kex_order" | _pq_show)"
+  fi
+  if [[ -z "$kex_classical" && -z "$kex_order" ]]; then
+    record "PASS" "P-363 SSH key exchange" "KexAlgorithms lists a post-quantum hybrid first"
+  fi
+fi
+
+# ssh-keygen in scripts, workflows and Makefiles. OpenSSH has no post-quantum signature key type yet, so every key
+# generated here is a forgery-class exposure to record in the inventory; fingerprinting (-l), known_hosts edits (-R)
+# and public-key extraction (-y) generate nothing.
+sshgen="$(_pq_scan 'ssh-keygen[^#]*[[:space:]]-t[[:space:]]*(rsa|dsa|ecdsa|ed25519)(-sk)?([^A-Za-z0-9-]|$)' "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
+if [[ -n "$sshgen" ]]; then
+  emitted=1
+  n=$(printf '%s\n' "$sshgen" | wc -l | tr -d ' ')
+  record "WARN" "P-363 SSH key generation" "$n ssh-keygen command(s) generate a classical key (rsa, dsa, ecdsa or ed25519): OpenSSH has no post-quantum signature key type yet, so these keys are a forgery-class exposure; record them in the crypto inventory and keep them short-lived" "$(printf '%s\n' "$sshgen" | _pq_show)"
 fi
 
 # RSA and DSA host and user keys.

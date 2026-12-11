@@ -76,16 +76,57 @@ _pq_show() {
 }
 # --- pqc-common:end
 
-FIELD_RE='(signature|public_?key|pubkey|certificate|cert|jwt|ciphertext|encapsulat[a-z]*)[a-z_]*[[:space:]]+(var)?(char|binary)\([[:space:]]*([0-9]{1,2}|[1-4][0-9]{2}|50[0-9]|51[0-2])[[:space:]]*\)|(signature|public_?key|certificate|jwt|ciphertext)[a-z_]*[[:space:]]*=[[:space:]]*models\.(Char|Binary)Field\([^)]*max_length[[:space:]]*=[[:space:]]*([0-9]{1,2}|[1-4][0-9]{2}|50[0-9]|51[0-2])([^0-9]|$)|(signature|publickey|certificate|jwt|ciphertext)[a-z]*[[:space:]]+String.*@db\.VarChar\(([0-9]{1,2}|[1-4][0-9]{2}|50[0-9]|51[0-2])\)|length[[:space:]]*=[[:space:]]*([0-9]{1,2}|[1-4][0-9]{2}|50[0-9]|51[0-2])\)[^;]*(signature|publicKey|certificate|jwt|ciphertext)'
+FIELD_RE='(signature|public_?key|pubkey|certificate|cert|jwt|ciphertext|encapsulat[a-z]*)[a-z_]*[[:space:]]+(var)?(char|binary)\([[:space:]]*[0-9]{1,5}[[:space:]]*\)|(signature|public_?key|certificate|jwt|ciphertext)[a-z_]*[[:space:]]*=[[:space:]]*models\.(Char|Binary)Field\([^)]*max_length[[:space:]]*=[[:space:]]*[0-9]{1,5}([^0-9]|$)|(signature|publickey|certificate|jwt|ciphertext)[a-z]*[[:space:]]+String.*@db\.VarChar\([0-9]{1,5}\)|length[[:space:]]*=[[:space:]]*[0-9]{1,5}\)[^;]*(signature|publicKey|certificate|jwt|ciphertext)'
+# A column is flagged when it cannot hold the smallest post-quantum artefact of its kind. Raw sizes in bytes: signature
+# ML-DSA-44 2420; public key and ciphertext ML-KEM-512 800 and 768; certificate ML-DSA-44 3932 (minimal). A text column
+# holds the same bytes as unpadded base64, 4/3 as many characters; a token is a 216-byte header and payload plus that
+# signature. Sizes: FIPS 203, 204 and the Post-Quantum Cookbook chapter 2, "Sizes, exactly". One finding per column,
+# printed as file:line and never the line itself.
+AWK_COLS='
+function chk(kind, bin, n,   raw, lim) {
+  raw["sig"] = 2420; raw["key"] = 800; raw["cert"] = 3932; raw["ct"] = 768
+  if (kind == "jwt") lim = 216 + int((8 * raw["sig"] + 5) / 6)
+  else lim = bin ? raw[kind] : int((8 * raw[kind] + 5) / 6)
+  return (n < lim)
+}
+function kind_of(name) {
+  if (name ~ /signature/) return "sig"
+  if (name ~ /public_?key|pubkey/) return "key"
+  if (name ~ /certificate|cert/) return "cert"
+  if (name ~ /jwt/) return "jwt"
+  if (name ~ /ciphertext|encapsulat/) return "ct"
+  return ""
+}
+{
+  t = $0; sub(/^[^:]*:[^:]*:/, "", t); t = tolower(t); hit = 0; u = t
+  while (match(u, /(signature|public_?key|pubkey|certificate|cert|jwt|ciphertext|encapsulat[a-z]*)[a-z_]*[ \t]+(var)?(char|binary)\([ \t]*[0-9]+/)) {
+    m = substr(u, RSTART, RLENGTH); u = substr(u, RSTART + RLENGTH)
+    n = m; sub(/^.*\([ \t]*/, "", n)
+    k = kind_of(m); if (k != "" && chk(k, m ~ /binary/, n + 0)) hit = 1
+  }
+  if (match(t, /(signature|public_?key|certificate|jwt|ciphertext)[a-z_]*[ \t]*=[ \t]*models\.(char|binary)field\([^)]*max_length[ \t]*=[ \t]*[0-9]+/)) {
+    m = substr(t, RSTART, RLENGTH); n = m; sub(/^.*=[ \t]*/, "", n)
+    k = kind_of(m); if (k != "" && chk(k, m ~ /binaryfield/, n + 0)) hit = 1
+  }
+  if (match(t, /(signature|publickey|certificate|jwt|ciphertext)[a-z]*[ \t]+string.*@db\.varchar\([ \t]*[0-9]+/)) {
+    m = substr(t, RSTART, RLENGTH); n = m; sub(/^.*\([ \t]*/, "", n)
+    k = kind_of(m); if (k != "" && chk(k, 0, n + 0)) hit = 1
+  }
+  if (match(t, /length[ \t]*=[ \t]*[0-9]+\)[^;]*(signature|publickey|certificate|jwt|ciphertext)/)) {
+    m = substr(t, RSTART, RLENGTH); n = m; sub(/^[^=]*=[ \t]*/, "", n); sub(/[^0-9].*$/, "", n)
+    k = kind_of(m); if (k != "" && chk(k, 0, n + 0)) hit = 1
+  }
+  if (hit) { split($0, f, ":"); print f[1] ":" f[2] }
+}'
 CONST_RE='(signature|sig|public_?key|pubkey|pk|cert(ificate)?|ciphertext)_(length|len|size|bytes)[[:space:]]*[:=][[:space:]]*(32|33|48|64|65|66|70|71|72|96|128)([^0-9]|$)|Buffer\.alloc\((64|65)\)[^;]*sig|new[[:space:]]+byte\[(64|65)\][^;]*sig|(sig|signature|pubkey|public_?key)[A-Za-z_]*:[[:space:]]*\[u8;[[:space:]]*(32|33|64|65)\]|(sig|signature|pubkey|publicKey)[A-Za-z]*[[:space:]]+\[(32|33|64|65)\]byte|bytes(32|33|64|65)[[:space:]]+(public[[:space:]]+)?(signature|sig|pubkey|publicKey)'
 
 emitted=0
 
-fields="$(_pq_scan -i "$FIELD_RE" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" --include='*.prisma')"
+fields="$(_pq_scan -i "$FIELD_RE" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" --include='*.prisma' | LC_ALL=C awk "$AWK_COLS" | sort -u)"
 if [[ -n "$fields" ]]; then
   emitted=1
   n=$(printf '%s\n' "$fields" | wc -l | tr -d ' ')
-  record "WARN" "P-376 Storage column sizes" "$n signature, key, certificate or token column(s) of 512 characters or fewer: an ML-DSA-65 signature is 3,309 bytes and its public key 1,952" "$(printf '%s\n' "$fields" | _pq_show)"
+  record "WARN" "P-376 Storage column sizes" "$n signature, key, certificate or token column(s) too small for the smallest post-quantum artefact of their kind (ML-DSA-44 signature 2,420 bytes, ML-KEM-512 key 800; a base64 text column needs 4/3 of that): an ML-DSA-65 signature is 3,309 bytes and its public key 1,952" "$(printf '%s\n' "$fields" | _pq_show)"
 fi
 
 consts="$(_pq_scan -i "$CONST_RE" "${_PQ_CODE[@]}")"

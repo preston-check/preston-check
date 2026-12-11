@@ -47,9 +47,13 @@ NIST published the first three post-quantum standards in August 2024: FIPS 203
 (SLH-DSA, hash-based signatures). A fourth, FN-DSA (Falcon), is in draft as
 FIPS 206, and NIST selected HQC in March 2025 as a backup key-encapsulation
 mechanism. NIST SP 800-208 covers the stateful hash-based signatures LMS and
-XMSS. The NIST transition report IR 8547 (draft) proposes deprecating
-quantum-vulnerable algorithms at the 112-bit security level by 2030 and
-disallowing all of them by 2035. The NSA's CNSA 2.0 sets earlier dates for
+XMSS. The NIST transition report IR 8547 is final (published 27 October 2026):
+quantum-vulnerable public-key algorithms (RSA, ECDSA, EdDSA, finite-field and
+elliptic-curve Diffie-Hellman) are deprecated after 2030 and disallowed after
+2035, with earlier dates for federal high-value assets and high-impact systems.
+The report expects hybrids to be temporary, which is why the checks also look
+for agility (an algorithm identifier on every key and envelope) and not only
+for a hybrid. The NSA's CNSA 2.0 sets earlier dates for
 national security systems (software and firmware signing first) and requires
 AES-256, SHA-384 or stronger, ML-KEM-1024 and ML-DSA-87. The EU coordinated
 roadmap and the UK NCSC timeline both put discovery and planning in the next
@@ -87,21 +91,21 @@ codebase without a blockchain component is not penalised by the wallet checks.
 | ID | Name | Severity | Flags | PASS means |
 |---|---|---|---|---|
 | P-361 | Post-Quantum Key Exchange Readiness | high | ECDH, DH, X25519 and sealed-box key agreement in application code | A post-quantum or hybrid KEM (ML-KEM, X25519MLKEM768, FrodoKEM, liboqs) is present in code, configuration or dependencies |
-| P-362 | TLS Hybrid-KEM Compatibility | high | TLS capped at 1.2, key-exchange groups pinned to classical curves (FAIL for static RSA key exchange) | No ceiling, no classical-only pin (or a hybrid group is configured), no static RSA suites |
-| P-363 | SSH, VPN and IPsec Key Exchange | medium | `KexAlgorithms` pins without a PQ hybrid, RSA/DSA host keys, IKE without an additional key exchange, WireGuard peers without a preshared key | A PQ hybrid KEX, an IKE additional exchange, or a preshared key on every peer |
+| P-362 | TLS Hybrid-KEM Compatibility | high | TLS capped at 1.2, key-exchange groups pinned to classical curves (including OpenSSL `SSL_CTX_set1_groups_list`), Go's `GODEBUG=tlsmlkem=0` / `tlssecpmlkem=0` switches, the rustls `ring` provider or a `kx_groups` list without a hybrid (FAIL for static RSA key exchange) | No ceiling, no classical-only pin (or a hybrid group is configured), no runtime switch, no static RSA suites |
+| P-363 | SSH, VPN and IPsec Key Exchange | medium | `KexAlgorithms` pins without a PQ hybrid or with a classical group listed before it (the first group both sides support wins), `ssh-keygen` commands that generate classical keys (forgery class; OpenSSH has no post-quantum key type yet), RSA/DSA host keys, IKE without an additional key exchange, WireGuard peers without a preshared key | A PQ hybrid KEX, an IKE additional exchange, or a preshared key on every peer |
 | P-364 | Signature Algorithm Agility | medium | RSA, ECDSA and EdDSA signing in JWT, JCA, Go, Python, Rust, .NET and WebCrypto code | ML-DSA, SLH-DSA, FN-DSA or LMS/XMSS is present alongside |
 | P-365 | Release and Code-Signing Chain | medium | Release, container and package signing steps (cosign, gpg, jarsigner, signtool, codesign) | A PQ or hash-based signing path is configured |
 | P-366 | Long-Lived Certificates and Private PKI | medium | Classical CA and certificate key generation; certificate lifetimes of five years or more (always reported) | PQ or composite certificate generation is also present |
-| P-367 | Asymmetric Key Wrapping of Stored Data | high | RSA-OAEP, ECIES, ECDH-ES, sealed boxes, PGP and age recipients, KMS RSA wrapping | A post-quantum KEM is present alongside (SKIP when nothing is wrapped asymmetrically) |
+| P-367 | Asymmetric Key Wrapping of Stored Data | high | RSA-OAEP, ECIES, ECDH-ES, sealed boxes, PGP and classical age recipients, KMS RSA wrapping; one command or recipients file addressed to both a post-quantum (`age1pq1`) and a classical age recipient; a pin of age older than 1.3.0, the first release with post-quantum recipients | A post-quantum KEM or `age1pq1` recipient is present alongside (SKIP when nothing is wrapped asymmetrically; a post-quantum-only age recipient is not a finding) |
 | P-368 | Symmetric Key Strength After Grover | low | AES-128 for long-lived data | Never passes: reports AES-128 where found, SKIP otherwise |
 | P-369 | Wallet and Custody Signing Lock-In | high | Raw `ecrecover`, secp256k1 and Ed25519 wallet keys, threshold-ECDSA stacks (always reported) | Signature validation is pluggable (EIP-1271, ERC-4337) or a PQ signing path is present |
 | P-370 | Public-Key Exposure and Address Reuse | medium | Fixed deposit and hot-wallet address constants; Taproot and P2PK outputs (always reported) | Per-deposit HD derivation is present alongside the constants |
 | P-371 | Pairing-Based Cryptography and zk Proof Systems | medium | BN254 and BLS12-381 pairings, Groth16, PLONK, KZG, BLS signatures | A hash-based proof system (STARK/FRI) is present alongside |
 | P-372 | Broken and Pre-Standard PQ Algorithms | critical | SIKE/SIDH and Rainbow (FAIL); round-3 Kyber, Dilithium, SPHINCS+ and the X25519Kyber768Draft00 hybrid | Only final FIPS 203/204/205 algorithm names appear |
-| P-373 | PQ Implementation Hygiene | high | Hand-written lattice arithmetic in application code; derandomised encapsulation outside tests (FAIL) | Vetted libraries only |
+| P-373 | PQ Implementation Hygiene | high | Hand-written lattice arithmetic in application code; derandomised encapsulation outside tests (FAIL); a file that combines a classical key agreement with ML-KEM by hand and names no published hybrid construction (X-Wing, HPKE) | Vetted libraries only |
 | P-374 | Stateful Hash-Signature State Safety | high | LMS, HSS and XMSS in files with no sign of durable, atomic state handling | Every such file persists state atomically or uses an HSM |
 | P-375 | Crypto-Agility: Hard-Coded Algorithms | medium | Five or more hard-coded algorithm sites across three or more files with no configuration or registry indirection | Algorithms come from configuration or a registry, or there are few enough sites to migrate by hand |
-| P-376 | PQ Size-Assumption Blast Radius | medium | Signature, key, certificate and token columns of 512 characters or fewer; constants and buffers sized for 64-byte signatures and 32 or 33-byte keys | Never passes: SKIP when no small fixed sizes are found |
+| P-376 | PQ Size-Assumption Blast Radius | medium | Signature, key, ciphertext, certificate and token columns too small for the smallest post-quantum artefact of their kind (signature 2,420 bytes, lattice key 800, certificate 3,932, token 3,443 characters; a text column needs 4/3 of the bytes); constants and buffers sized for 64-byte signatures and 32 or 33-byte keys | Never passes: SKIP when no small fixed sizes are found |
 | P-377 | Crypto Inventory (CBOM) and PQC Migration Plan | medium | Classical public-key crypto in use with no CBOM and no written migration plan with a timeline | A CBOM and a plan both exist |
 | P-378 | KMS and HSM Key-Spec PQ Readiness | medium | RSA and EC key specs in Terraform, CloudFormation, CLI and PKCS#11 configuration | PQ key specs are provisioned, or keys are symmetric-only |
 
@@ -120,7 +124,11 @@ SLH-DSA signatures are 7,856 bytes. A 64-byte Ed25519 signature fits in almost
 anything; these do not. Migrations stall on this more often than on the
 cryptography: a `VARCHAR(255)` signature column, a 4 KB cookie carrying a JWT,
 a message format with a fixed field, calldata gas on a blockchain. P-376 finds
-the places where today's sizes are baked in.
+the places where today's sizes are baked in. A column is flagged when it cannot
+hold the smallest post-quantum artefact of its kind: a signature of 2,420 bytes
+(ML-DSA-44), a lattice public key of 800 (ML-KEM-512), a ciphertext of 768, a
+minimal certificate of 3,932, or a token of 3,443 characters; a text column
+needs four thirds of the bytes because the same data is base64.
 
 ## Design decisions
 
@@ -207,6 +215,53 @@ PCI DSS requirement 12.3.3 is worth noting for payments teams: it already
 requires an inventory of the cipher suites and protocols in use and a
 documented plan to respond to anticipated changes in cryptographic
 vulnerabilities, which is what P-377 looks for evidence of.
+
+## Cross-check against the Post-Quantum Cookbook
+
+The checks were measured against the Post-Quantum Cookbook, a reference written
+on 2026-12-10 in which every example was compiled and run and every claim is
+labelled RAN, READ or JUDGEMENT. `tests/lib/test_pqc_cookbook.sh` encodes its
+tables as data and fails when a check disagrees with a row, so the reference is
+a test and not a paragraph to paraphrase. It pins the sizes quoted here and in
+P-376 (and the cookbook's own token arithmetic: a 302-byte token with an
+Ed25519 signature is 3,443 bytes with ML-DSA-44 and 4,628 with ML-DSA-65, which
+no longer fits the 4,096-byte cookie floor), and it found these disagreements:
+
+- A post-quantum-only `age` recipient (`age1pq1…`) was reported by P-367 as a
+  classical wrapping site. The cookbook's lesson 11 names this exact defect. A
+  post-quantum recipient is now recognised as the migrated state, a file
+  addressed to both kinds is reported (the age specification says they should
+  not share a file), and a pin of age older than 1.3.0, the first release with
+  post-quantum recipients, is reported as the largest exposure within the
+  team's control.
+- P-362 did not look for what silently turns the hybrid off: Go's
+  `GODEBUG=tlsmlkem=0` and `tlssecpmlkem=0` (also as `//go:debug` and a
+  `godebug` line in `go.mod`), the rustls `ring` provider and a custom
+  `kx_groups` list, and OpenSSL `SSL_CTX_set1_groups_list`. P-363 passed a
+  `KexAlgorithms` list that names the hybrid but puts a classical group first,
+  although the client negotiates the first group both sides support.
+- P-376 flagged only columns of 512 characters or fewer, so a
+  `signature VARCHAR(2048)` column, which cannot hold any ML-DSA signature,
+  passed.
+- This document and P-364 described NIST IR 8547 as a draft. It was finalised
+  on 2026-10-27: quantum-vulnerable public-key algorithms are deprecated after
+  2030 and disallowed after 2035.
+- Nothing looked for `ssh-keygen` key generation in scripts and workflows, or
+  for a hybrid whose combiner is written by hand (lesson 2: a hybrid is only as
+  good as its combiner).
+
+Cookbook items that no source scan can verify, and which these checks therefore
+do not claim to: the negotiated group of a live connection and the edge, origin
+and tunnel legs behind it; whether an algorithm identifier is carried on every
+key and envelope and the algorithm is named rather than inferred from a length
+(lesson 4); whether a key loader refuses a classical-only key (lesson 3); who
+holds a hybrid recipient key and where the unlock material lives (custody beats
+algorithm, lesson 13); a claims register and drills; and the WebAuthn and COSE
+algorithm lists, which have no deployable post-quantum alternative to move to
+yet. The cookbook's other point about proportion applies to how these results
+are used: none of the large 2026 losses involved broken cryptography, so this
+family answers captured data being opened later and belongs beside signing
+policy and endpoint hygiene, not ahead of them (see `docs/incident-coverage.md`).
 
 ## Limitations
 
