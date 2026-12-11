@@ -313,9 +313,18 @@ function precheck(cs, i,   k, tk, prev) {
   }
   return 0
 }
-function scan(s,   i, j, k, cs, w, pc, loc) {
+# Accounting: a line that names docker or podman with run or create (or with --privileged) is a candidate (M); one on
+# which no command was parsed, refused as unreadable or dismissed on purpose is reported as not judged (N).
+function scan(s,   ls, cand) {
+  ls = tolower(s)
+  cand = (ls ~ /(docker|podman)[ \t]+(container[ \t]+)?(run|create)([ \t]|$)/ || (ls ~ /(docker|podman)/ && ls ~ /--privileged/))
+  jd = 0
+  scan1(s)
+  if (cand) { print "M " locof(0); if (!jd) print "N " locof(0) }
+}
+function scan1(s,   i, j, k, cs, w, pc, loc) {
   if (s !~ /(docker|podman)/) return
-  if (s ~ /(\$\(|`)[ \t]*(sudo[ \t]+)?(docker|podman)[ \t]+(container[ \t]+)?(run|create)/) { print "U " locof(0); return }
+  if (s ~ /(\$\(|`)[ \t]*(sudo[ \t]+)?(docker|podman)[ \t]+(container[ \t]+)?(run|create)/) { jd = 1; print "U " locof(0); return }
   tokenise(s)
   cs = 1; i = 1
   while (i <= nt) {
@@ -326,16 +335,17 @@ function scan(s,   i, j, k, cs, w, pc, loc) {
       j = i + 1
       if (j <= nt && !TS[j] && T[j] == "container") j++
       if (j <= nt && !TS[j] && (T[j] == "run" || T[j] == "create")) {
+        jd = 1
         pc = precheck(cs, i)
         if (pc == 2) { i = j + 1; continue }
         if (pc == 1) { print "U " loc; i = j + 1; continue }
         i = parseopts(j + 1, loc); continue
       }
       if (i + 1 <= nt && !TS[i + 1] && substr(T[i + 1], 1, 1) == "-") {
-        for (k = i + 1; k <= nt && !TS[k]; k++) if (T[k] == "run" || T[k] == "create") { print "U " loc; break }
+        for (k = i + 1; k <= nt && !TS[k]; k++) if (T[k] == "run" || T[k] == "create") { jd = 1; print "U " loc; break }
       }
     }
-    if (TQ[i] && T[i] ~ /(docker|podman)[ \t]+(container[ \t]+)?(run|create)/ && precheck(cs, i) != 2) print "U " loc
+    if (TQ[i] && T[i] ~ /(docker|podman)[ \t]+(container[ \t]+)?(run|create)/) { jd = 1; if (precheck(cs, i) != 2) print "U " loc }
     i++
   }
 }
@@ -389,7 +399,7 @@ function unq(v,   t) {
   while (v ~ /^[&!]/) { t = v; sub(/^[&!][^ \t]*/, "", t); sub(/^[ \t]+/, "", t); if (t == v) break; v = t }
   if (v ~ /^"/) { sub(/^"/, "", v); sub(/".*$/, "", v) }
   else if (v ~ /^\047/) { sub(/^\047/, "", v); sub(/\047.*$/, "", v) }
-  else { sub(/(^|[ \t]+)#.*$/, "", v); sub(/[ \t]+$/, "", v) }
+  else { sub(/(^|[ \t]+)#.*$/, "", v); sub(/[ \t]+$/, "", v); if (TOL) sub(/[ \t]*,$/, "", v) }
   return v
 }
 function yt(v,   w) { w = tolower(v); return (w == "true" || w == "yes" || w == "on") }
@@ -425,11 +435,9 @@ function inlinelist(rv, kind, loc,   a, na, i, x) {
 }
 # Flow collections ({...} and [...]) are the same data as block ones. They are read by an iterative parser with an
 # explicit stack: depth is capped at 12, a value at 4096 characters and a multi-line value at 200 lines, and a value it
-# cannot parse under an audited key (securityContext, capabilities, hostPath, volumes, a volume item, a service, a
-# container list, cap_add, security_opt) is reported as unreadable (U), never judged clean. Keys under environment, labels,
-# command and the like are data, not settings, and are not audited.
+# cannot parse, under any key, is reported as unreadable (U) and never judged clean. Keys under environment, labels,
+# command and the like are data, not settings: their contents are read for structure and are not judged.
 function noaudit(k) { return (k == "environment" || k == "env" || k == "labels" || k == "annotations" || k == "command" || k == "args" || k == "entrypoint" || k == "healthcheck" || k == "extra_hosts" || k == "sysctls") }
-function flowaudited(k) { return (k == "securityContext" || k == "capabilities" || k == "hostPath" || k == "volumes" || k == "services" || k == "containers" || k == "initContainers" || k == "ephemeralContainers" || k == "cap_add" || k == "security_opt") }
 function flowtext(raw,   t) {
   t = raw; sub(/^[ \t]+/, "", t)
   while (t ~ /^[&!]/) sub(/^[&!][^ \t]*[ \t]*/, "", t)
@@ -493,7 +501,7 @@ function flowparse(t, ck, loc, asitem, par0,   n, i, c, d, r, cx, isvi, j, k) {
       else { cx = FC[d]; isvi = (FC[d] == "volumes" && c == "{") }
       d++; FK[d] = (c == "{") ? "m" : "s"; FC[d] = cx; FP[d] = ""; FX[d] = 1; FVI[d] = isvi; FVT[d] = ""; FVS[d] = ""
       FN[d] = ((d > 1 && FN[d - 1]) || noaudit(cx)) ? 1 : 0
-      if (d == 1 && cx == "services" && FIND0) sawsvc = 1
+      if (cx == "services" && FIND0 && (d == 1 || (d == 2 && FC[1] == ""))) sawsvc = 1
       i++; continue
     }
     if (c == "}" || c == "]") {
@@ -520,110 +528,197 @@ function flowparse(t, ck, loc, asitem, par0,   n, i, c, d, r, cx, isvi, j, k) {
   }
   return (d == 0) ? 0 : 2
 }
-function flowstart(raw, ck, loc, asitem, par0, aud,   r) {
-  r = flowparse(raw, ck, loc, asitem, par0)
-  if (r == 2) { fmode = 1; fbuf = raw; fck = ck; floc = loc; fitem = asitem; fpar = par0; fn = 1; faud = aud; return }
-  if (r == 1 && aud) print "U " loc
-}
-BEGIN { SQ = "\047"; DQ = "\042" }
-FNR == 1 {
-  if (fmode && faud) print "U " floc
-  fmode = 0
-  if (mode == "vol") evalvol()
-  for (m in K) delete K[m]
-  mode = ""; modeind = -1; k8s = 0; sawsvc = 0; vtype = ""; vsrc = ""; vloc = ""; pk = ""
-}
-{
-  line = $0; sub(/\r$/, "", line)
-  st = line; sub(/^[ \t]+/, "", st)
-  if (st == "" || substr(st, 1, 1) == "#") next
-  if (fmode) {
-    fbuf = fbuf " " st; fn++
-    r = flowparse(fbuf, fck, floc, fitem, fpar)
-    if (r == 2 && fn < 200) next
-    if (r != 0 && faud) print "U " floc
-    fmode = 0; next
+# A comment is removed from each physical line before the lines of a multi-line flow value are joined, because after the
+# join a "#" would swallow everything after it. FQS is the quote state carried from line to line (1 single, 2 double);
+# FPV is the last significant character, which decides whether a quote starts a scalar or is text inside a plain one.
+# A "#" is a comment only outside quotes and at the start of the line or after a space or tab.
+function stripc(s,   i, n, c, nx, out) {
+  n = length(s); out = ""
+  for (i = 1; i <= n; i++) {
+    c = substr(s, i, 1)
+    if (FQS == 2) {
+      out = out c
+      if (c == "\\") { i++; out = out substr(s, i, 1) }
+      else if (c == DQ) { FQS = 0; FPV = c }
+      continue
+    }
+    if (FQS == 1) {
+      out = out c
+      if (c == SQ) { if (substr(s, i + 1, 1) == SQ) { i++; out = out SQ } else { FQS = 0; FPV = c } }
+      continue
+    }
+    if (c == "#" && (i == 1 || substr(s, i - 1, 1) == " " || substr(s, i - 1, 1) == "\t")) break
+    if ((c == DQ || c == SQ) && (FPV == "" || index("[{,:]}", FPV) > 0)) { FQS = (c == DQ) ? 2 : 1; out = out c; continue }
+    if ((c == "&" || c == "!") && (FPV == "" || index("[{,:", FPV) > 0)) {
+      while (i <= n && substr(s, i, 1) != " " && substr(s, i, 1) != "\t") { out = out substr(s, i, 1); i++ }
+      i--; FPV = ","; continue
+    }
+    out = out c
+    if (c == ":") { nx = substr(s, i + 1, 1); FPV = (nx == "" || nx == " " || nx == "\t" || FPV == DQ || FPV == SQ) ? ":" : "x" }
+    else if (c != " " && c != "\t") FPV = c
   }
+  sub(/[ \t]+$/, "", out)
+  return out
+}
+# A block scalar header (| or >, with indentation and chomping indicators, an anchor or tag, a comment) ends a line.
+function bsind(x) {
+  sub(/^[ \t]+/, "", x)
+  while (x ~ /^[&!]/) sub(/^[&!][^ \t]*[ \t]*/, "", x)
+  return (x ~ /^[|>]([0-9][+-]?|[+-][0-9]?)?([ \t]+#.*)?[ \t]*$/)
+}
+# Items under a key that holds data (environment, labels, command, ...) are not settings, wherever they are indented.
+function indata(n,   m) {
+  for (m = n; m >= 0; m--) if ((m in K) && noaudit(K[m])) return 1
+  return 0
+}
+# A flow value that cannot be parsed is always reported (U). A value that needs more text is buffered for at most 200
+# lines, 4096 characters and, across a file, 20000 lines; when it fails, the lines it had buffered are read again as block
+# YAML (fqs is the first of them), so a setting after a malformed value is still found.
+function flowstart(raw, ck, loc, asitem, par0,   r, t) {
+  FQS = 0; FPV = ""
+  t = stripc(raw)
+  r = flowparse(t, ck, loc, asitem, par0)
+  if (r == 0) return
+  if (r == 1 || fbud <= 0) { TOL = 1; print "U " loc; return }
+  fmode = 1; fbuf = t; fck = ck; floc = loc; fitem = asitem; fpar = par0; fn = 1; fqs = curq + 1
+}
+BEGIN { SQ = "\047"; DQ = "\042"; qh = 1; qt = 0; qlo = 1; bsi = -1; lkn = -1; fbud = 20000; TOL = 0 }
+# Lines are fed through a queue so that the lines a failed flow value had buffered can be read again as block YAML.
+function drain(   q) {
+  while (qh <= qt) {
+    q = qh++; curq = q
+    step(QL[q], QC[q])
+    if (!fmode) while (qlo < qh) { delete QL[qlo]; delete QC[qlo]; qlo++ }
+  }
+}
+function eofflush() {
+  drain()
+  while (fmode) { fmode = 0; TOL = 1; print "U " floc; qh = fqs; drain() }
+}
+# Accounting: a line that mentions a keyword this check audits (a loose test, deliberately wider than the rules) is a
+# candidate (M); a candidate that no rule judged, and that is not data on purpose, is reported as not judged (N).
+function step(raw, loc,   line, st, r, cand) {
+  line = raw; sub(/\r$/, "", line)
+  st = line; sub(/^[ \t]+/, "", st)
+  if (fmode) {
+    if (st == "" || (FQS == 0 && substr(st, 1, 1) == "#")) return
+    fbuf = fbuf " " stripc(st); fn++
+    r = flowparse(fbuf, fck, floc, fitem, fpar)
+    if (r == 2 && fn < 200 && --fbud > 0) return
+    fmode = 0
+    if (r != 0) { TOL = 1; print "U " floc; qh = fqs }
+    return
+  }
+  if (st == "") return
+  if (bsi >= 0) { if (length(line) - length(st) > bsi) return; bsi = -1 }
+  if (substr(st, 1, 1) == "#") return
+  cand = (tolower(line) ~ /privileged|hostpath|docker\.sock|podman\.sock|containerd\.sock|network_mode|hostnetwork|hostpid|hostipc|securitycontext|capabilities|cap_add|runasuser|runasnonroot|allowprivilegeescalation/)
+  jd = 0
+  blk(line, st, loc)
+  if (cand) { print "M " loc; if (!jd) print "N " loc }
+}
+function blk(line, st, loc,   n, item, body, n2, b2, x, ci, kk, rv, raw, m) {
   n = length(line) - length(st)
-  loc = FILENAME ":" FNR
   item = 0; body = st; n2 = n
   if (body ~ /^-([ \t]|$)/) { item = 1; b2 = body; sub(/^-[ \t]*/, "", b2); n2 = n + (length(body) - length(b2)); body = b2 }
   if (pk != "") {
-    if (n > pind && !item && body !~ /:([ \t]|$)/) { scalarkv(pk, unq(body), ploc); pk = ""; next }
+    if (n > pind && !item && body !~ /:([ \t]|$)/) { jd = 1; scalarkv(pk, unq(body), ploc); pk = ""; return }
     pk = ""
   }
   if (mode != "" && ((item && n < modeind) || (!item && n <= modeind))) { if (mode == "vol") evalvol(); mode = "" }
+  if (item && bsind(body)) { jd = 1; bsi = n; return }
   if ((mode == "cap" || mode == "sec") && item) {
-    x = unq(body)
+    jd = 1; x = unq(body)
     if (mode == "cap" && capbad(x)) emit("", loc)
     if (mode == "sec" && secbad(x)) emit("", loc)
-    next
+    return
   }
   if (item && flowtext(body) != "") {
+    jd = 1
     if (mode == "vol") evalvol()
     FIND0 = 0
-    flowstart(flowtext(body), (mode == "vol" ? "volumes" : parent(n)), loc, 1, parent(n), (mode == "vol" || flowaudited(parent(n))))
-    next
+    flowstart(flowtext(body), (mode == "vol" ? "volumes" : parent(n)), loc, 1, parent(n))
+    return
   }
   if (!item && flowtext(body) != "" && body ~ /^[\[{]/) {
+    jd = 1
     FIND0 = (n2 == 0)
-    flowstart(flowtext(body), "", loc, 0, "", 1)
-    next
+    flowstart(flowtext(body), "", loc, 0, "")
+    return
   }
   if (mode == "vol" && item) {
+    jd = 1
     evalvol()
-    if (body !~ /^(type|source|src|target|read_only|bind|volume|tmpfs|consistency)[ \t]*:([ \t]|$)/ && body !~ /^[A-Za-z0-9_.-]+[ \t]*:([ \t]|$)/ || body ~ /^[A-Za-z0-9_.-]+:[^ \t]/) {
+    if (body !~ /^["\047]?(type|source|src|target|read_only|bind|volume|tmpfs|consistency)["\047]?[ \t]*:([ \t]|$)/ && body !~ /^["\047]?[A-Za-z0-9_.-]+["\047]?[ \t]*:([ \t]|$)/ || body ~ /^[A-Za-z0-9_.-]+:[^ \t]/) {
       x = unq(body); sub(/:.*$/, "", x)
       if (sockbad(x)) emit("", loc)
-      next
+      return
     }
   }
-  if (!match(body, /^([A-Za-z0-9_.-]+|"[^"]*"|\047[^\047]*\047)[ \t]*:([ \t]|$)/)) next
+  if (!match(body, /^([A-Za-z0-9_.-]+|"[^"]*"|\047[^\047]*\047)[ \t]*:([ \t]|$)/)) {
+    if (item ? indata(n) : (mode == "" && lkn >= 0 && n > lkn && body !~ /^[?:]([ \t]|$)/)) jd = 1
+    return
+  }
+  jd = 1
   ci = index(body, ":")
   kk = substr(body, 1, ci - 1); sub(/[ \t]+$/, "", kk); gsub(/["\047]/, "", kk)
   rv = unq(substr(body, ci + 1))
   K[n2] = kk
   for (m in K) if (m + 0 > n2) delete K[m]
+  lkn = n2
   raw = substr(body, ci + 1)
+  if (bsind(raw)) { bsi = n2; return }
   if (flowtext(raw) != "") {
-    FIND0 = (n2 == 0)
-    flowstart(flowtext(raw), kk, loc, 0, parent(n2), (flowaudited(kk) || parent(n2) == "services"))
-    next
+    FIND0 = (n2 == 0 || TOL)
+    flowstart(flowtext(raw), kk, loc, 0, parent(n2))
+    return
   }
   if (n2 == 0 && kk == "services") sawsvc = 1
   if (n2 == 0 && (kk == "apiVersion" || kk == "kind")) k8s = 1
-  if (isscalarkey(kk)) { if (rv == "") { pk = kk; pind = n2; ploc = loc } else scalarkv(kk, rv, loc); next }
+  if (isscalarkey(kk)) { if (rv == "") { pk = kk; pind = n2; ploc = loc } else scalarkv(kk, rv, loc); return }
   if (kk == "cap_add" || (kk == "add" && parent(n2) == "capabilities")) {
     if (rv == "") { mode = "cap"; modeind = n2 } else inlinelist(rv, "cap", loc)
-    next
+    return
   }
   if (kk == "security_opt") {
     if (rv == "") { mode = "sec"; modeind = n2 } else inlinelist(rv, "sec", loc)
-    next
+    return
   }
-  if (kk == "volumes" && rv == "") { mode = "vol"; modeind = n2; vtype = ""; vsrc = ""; vloc = ""; next }
-  if (mode == "vol" && kk == "type") { vtype = rv; next }
-  if (mode == "vol" && (kk == "source" || kk == "src")) { vsrc = rv; vloc = loc; next }
-  if (kk == "path" && parent(n2) == "hostPath") { if (sockbad(rv)) emit("K", loc); next }
+  if (kk == "volumes" && rv == "") { mode = "vol"; modeind = n2; vtype = ""; vsrc = ""; vloc = ""; return }
+  if (mode == "vol" && kk == "type") { vtype = rv; return }
+  if (mode == "vol" && (kk == "source" || kk == "src")) { vsrc = rv; vloc = loc; return }
+  if (kk == "path" && parent(n2) == "hostPath") { if (sockbad(rv)) emit("K", loc); return }
 }
-END { if (fmode && faud) print "U " floc; if (mode == "vol") evalvol() }
+FNR == 1 {
+  eofflush()
+  if (mode == "vol") evalvol()
+  for (m in K) delete K[m]
+  mode = ""; modeind = -1; k8s = 0; sawsvc = 0; vtype = ""; vsrc = ""; vloc = ""; pk = ""
+  bsi = -1; lkn = -1; fbud = 20000; TOL = 0; qh = 1; qt = 0; qlo = 1; fmode = 0
+  split("", QL); split("", QC)
+}
+{ qt++; QL[qt] = $0; QC[qt] = FILENAME ":" FNR; drain() }
+END { eofflush(); if (mode == "vol") evalvol() }
 '
 
 RUN_FILES="$(_pq_files -i '(docker|podman)[^#]*[[:space:]](run|create)([[:space:]]|$)' "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" --include='*.mk' | grep -vE '(^|/)Dockerfile[^/]*$' || true)"
-YAML_FILES="$(_pq_files -i 'privileged|network_mode|cap_add|security_opt|hostnetwork|hostpid|hostipc|hostpath|runasuser|runasnonroot|allowprivilegeescalation|capabilities|use_api_socket|(^|[[:space:]{,])(pid|ipc|user|volumes)[[:space:]]*:' --include='*.yml' --include='*.yaml')"
+YAML_FILES="$(_pq_files -i 'privileged|network_mode|cap_add|security_opt|hostnetwork|hostpid|hostipc|hostpath|runasuser|runasnonroot|allowprivilegeescalation|capabilities|use_api_socket|docker\.sock|podman\.sock|containerd\.sock|(^|[^[:alnum:]_.-])(pid|ipc|user|volumes)[^[:alnum:]_.:-]{0,3}:' --include='*.yml' --include='*.yaml')"
 
 if [[ -z "$RUN_FILES" && -z "$YAML_FILES" ]]; then
   record "SKIP" "P-603 Container privilege" "No docker or podman run command, Compose file or Kubernetes pod spec found"
 fi
 
+run_m=""; run_n=""; yaml_m=""; yaml_n=""
 if [[ -n "$RUN_FILES" ]]; then
   run_out=""; _fin_awk run_out "$RUN_FILES" "$AWK_RUN"
+  run_m="$(printf '%s\n' "$run_out" | sed -n 's/^M //p' | LC_ALL=C sort -u)"
+  run_n="$(printf '%s\n' "$run_out" | sed -n 's/^N //p' | LC_ALL=C sort -u)"
   run_hits="$(printf '%s\n' "$run_out" | sed -n 's/^R //p' | LC_ALL=C sort -u)"
   run_unread="$(printf '%s\n' "$run_out" | sed -n 's/^U //p' | LC_ALL=C sort -u)"
   if [[ -n "$run_hits" ]]; then
     n=$(printf '%s\n' "$run_hits" | wc -l | tr -d ' ')
     record "WARN" "P-603 Container run command" "$n docker or podman run command(s) grant explicit privilege: privileged mode, a container runtime socket (docker.sock, podman.sock, containerd.sock or a directory that holds one, or --use-api-socket), the host network, process or IPC namespace, an explicit root user, SYS_ADMIN, ALL, NET_ADMIN, SYS_PTRACE or SYS_MODULE added, or a security option that switches a default off" "$(printf '%s\n' "$run_hits" | _pq_show)"
-  elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
+  elif [[ "$_FIN_SITE_OK" -eq 1 && -z "$run_n" ]]; then
     record "PASS" "P-603 Container run command" "No docker or podman run command grants explicit privilege"
   fi
   if [[ -n "$run_unread" ]]; then
@@ -639,24 +734,33 @@ if [[ -n "$YAML_FILES" ]]; then
   yaml_c="$(printf '%s\n' "$yaml_out" | sed -n 's/^C //p' | LC_ALL=C sort -u)"
   yaml_k="$(printf '%s\n' "$yaml_out" | sed -n 's/^K //p' | LC_ALL=C sort -u)"
   yaml_u="$(printf '%s\n' "$yaml_out" | sed -n 's/^U //p' | LC_ALL=C sort -u)"
+  yaml_m="$(printf '%s\n' "$yaml_out" | sed -n 's/^M //p' | LC_ALL=C sort -u)"
+  yaml_n="$(printf '%s\n' "$yaml_out" | sed -n 's/^N //p' | LC_ALL=C sort -u)"
   if [[ -n "$yaml_c" ]]; then
     n=$(printf '%s\n' "$yaml_c" | wc -l | tr -d ' ')
     record "WARN" "P-603 Compose service" "$n Compose setting(s) grant explicit privilege: privileged, a runtime socket mounted, the host network, process or IPC namespace, an explicit root user, SYS_ADMIN, ALL, NET_ADMIN, SYS_PTRACE or SYS_MODULE added, or a security option that switches a default off" "$(printf '%s\n' "$yaml_c" | _pq_show)"
-  elif [[ "$_FIN_SITE_OK" -eq 1 && -z "$yaml_u" ]]; then
+  elif [[ "$_FIN_SITE_OK" -eq 1 && -z "$yaml_u" && -z "$yaml_n" ]]; then
     record "PASS" "P-603 Compose service" "No Compose service grants explicit privilege"
   fi
   if [[ -n "$yaml_k" ]]; then
     n=$(printf '%s\n' "$yaml_k" | wc -l | tr -d ' ')
     record "WARN" "P-603 Kubernetes pod spec" "$n Kubernetes setting(s) grant explicit privilege: privileged, hostNetwork, hostPID or hostIPC, a hostPath to a container runtime socket or a directory that holds one, runAsUser 0, runAsNonRoot false, allowPrivilegeEscalation true, or SYS_ADMIN, ALL, NET_ADMIN, SYS_PTRACE or SYS_MODULE added" "$(printf '%s\n' "$yaml_k" | _pq_show)"
-  elif [[ "$_FIN_SITE_OK" -eq 1 && -z "$yaml_u" ]]; then
+  elif [[ "$_FIN_SITE_OK" -eq 1 && -z "$yaml_u" && -z "$yaml_n" ]]; then
     record "PASS" "P-603 Kubernetes pod spec" "No Kubernetes pod spec grants explicit privilege"
   fi
   if [[ -n "$yaml_u" ]]; then
     n=$(printf '%s\n' "$yaml_u" | wc -l | tr -d ' ')
-    record "WARN" "P-603 Value could not be read" "$n Compose or Kubernetes flow value(s) ({...} or [...] under securityContext, capabilities, hostPath, volumes, a service or a container list) could not be parsed (unbalanced, nested deeper than 12 levels, or longer than 4096 characters or 200 lines): they are reported and not judged clean, and the Compose and Kubernetes results are withheld" "$(printf '%s\n' "$yaml_u" | _pq_show)"
+    record "WARN" "P-603 Value could not be read" "$n Compose or Kubernetes flow value(s) ({...} or [...], under any key) could not be parsed (unbalanced, nested deeper than 12 levels, or longer than 4096 characters, 200 lines or the 20000 lines a file may spend on multi-line values): they are reported and not judged clean, the lines they spanned are read again as block YAML, and the Compose and Kubernetes results are withheld" "$(printf '%s\n' "$yaml_u" | _pq_show)"
   elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
-    record "PASS" "P-603 Value could not be read" "Every flow value under an audited key was read in full"
+    record "PASS" "P-603 Value could not be read" "Every flow value was read in full"
   fi
+fi
+
+acc_m="$(printf '%s\n%s\n' "$run_m" "$yaml_m" | sed '/^$/d' | LC_ALL=C sort -u)"
+acc_n="$(printf '%s\n%s\n' "$run_n" "$yaml_n" | sed '/^$/d' | LC_ALL=C sort -u)"
+if [[ -n "$acc_n" ]]; then
+  n=$(printf '%s\n' "$acc_n" | wc -l | tr -d ' '); m=$(printf '%s\n' "$acc_m" | wc -l | tr -d ' ')
+  record "WARN" "P-603 Candidates not judged" "could not judge $n of $m candidate line(s): each names docker or podman with run or create, --privileged, a container runtime socket, or a key this check audits (privileged, hostPath, securityContext, capabilities, cap_add, hostNetwork, hostPID, hostIPC, network_mode, runAsUser, runAsNonRoot, allowPrivilegeEscalation), and no rule judged it and it is not data on purpose (a comment, a block scalar, a command, environment or label value): a construct this check does not model may carry privilege, so the line is reported and not assumed clean" "$(printf '%s\n' "$acc_n" | _pq_show)"
 fi
 
 _fin_parse_report "P-603"

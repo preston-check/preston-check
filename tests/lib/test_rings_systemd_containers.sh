@@ -871,3 +871,290 @@ ct_case C no deploy/compose.yaml "services:
     volumes: $(printf '[%.0s' $(seq 1 12))a$(printf ']%.0s' $(seq 1 12))"
 # A tests/ copy of a bad flow value is excluded like every other path in the family.
 ct_case C no tests/compose.yaml 'services: {app: {image: x, privileged: true}}'
+
+# ---------------------------------------------------------------------------
+# P-603 second review round: comments in multi-line flow values, every flow failure reported, block scalars,
+# quoted keys, and loose candidate accounting
+# ---------------------------------------------------------------------------
+# 1. A comment inside a multi-line flow value is removed line by line, with the quote state carried across lines, before
+#    the lines are joined. A "#" inside a quoted string is text, and "#" in a plain scalar without a space before it is text.
+ctk5() { # <yes|no> <body under "- name: app">; a "no" case must also have been read completely (no unreadable value)
+  ct_case K "$1" deploy/pod.yaml "apiVersion: v1
+kind: Pod
+spec:
+  containers:
+    - name: app
+$2"
+  [[ "$1" == yes ]] || ct_case U no deploy/pod.yaml "apiVersion: v1
+kind: Pod
+spec:
+  containers:
+    - name: app
+$2"
+}
+ctk5 yes '      securityContext: {
+        runAsUser: 10001, # keep unprivileged
+        privileged: true
+      }'
+ctk5 yes '      securityContext: { # a note
+        privileged: true
+      }'
+ctk5 yes "      securityContext: {
+        runAsUser: 10001, # it's {broken [ \"
+        privileged: true
+      }"
+ctk5 yes '      securityContext: {
+        # keep this unprivileged
+        runAsUser: 10001,
+        privileged: true
+      }'
+ctk5 yes '      securityContext: {
+        label: "a # b",
+        privileged: true
+      }'
+ctk5 yes "      securityContext: {
+        label: 'a # b, it''s',
+        privileged: true
+      }"
+ctk5 yes '      securityContext: {
+        label: "first line
+          # still inside the string",
+        privileged: true
+      }'
+ctk5 yes '      securityContext: {
+        label: a#b,
+        privileged: true
+      }'
+ctk5 no '      securityContext: {
+        runAsUser: 10001, # privileged: true
+        runAsNonRoot: true
+      }'
+ctk5 no '      securityContext: {
+        runAsUser: 10001,
+        # privileged: true,
+        runAsNonRoot: true
+      }'
+ctk5 no '      securityContext: {
+        label: "a # privileged: true",
+        runAsNonRoot: true
+      }'
+ctk5 no '      securityContext: { # {{{ [[[ " unbalanced in a comment
+        runAsNonRoot: true
+      }'
+ctf yes '    cap_add: [
+      NET_RAW, # drop it? "
+      SYS_ADMIN
+    ]'
+ctf yes '    cap_add: [ # note
+      SYS_ADMIN ]'
+ctf yes '    volumes: [
+      "/data#x:/d", # comment
+      "/var/run/docker.sock:/s"
+    ]'
+ctf yes '    cap_add: ["NET_RAW
+      # not a comment", SYS_ADMIN]'
+ctf no '    volumes: [
+      "/data:/d", # "/var/run/docker.sock:/s"
+      "/srv:/x"
+    ]'
+ct_unread deploy/compose.yaml $'services:\n  app:\n    image: x\n    cap_add: [ "abc # x\n      SYS_ADMIN ]'
+
+# 2. Every flow parse failure is reported, under any key, and the lines the failed flow had buffered are read again as
+#    block YAML, so a setting after a malformed or oversized value is still found.
+ct_unread deploy/compose.yaml $'services:\n  app:\n    image: x\n    privileged: false\n    foo: [a, b'
+ct_unread deploy/compose.yaml $'services:\n  app:\n    image: x\n    privileged: false\n    environment: {A: 1,'
+ct_unread deploy/compose.yaml $'services:\n  app:\n    image: x\n    privileged: false\n    command: ["sh", "-c"'
+ct_unread deploy/compose.yaml "services:
+  app:
+    image: x
+    privileged: false
+    x-data: {
+$(for i in $(seq 1 300); do printf '      a%d: 1,\n' "$i"; done)
+    }"
+ct_unread deploy/compose.yaml "services:
+  app:
+    image: x
+    privileged: false
+    x-big: {\"a\": \"$(printf 'a%.0s' $(seq 1 4200))\"}"
+ct_unread deploy/compose.yaml $'services:\n  app:\n    image: x\n    labels2: {a: 1\n    privileged: true'
+rg2_big="services:
+  app:
+    image: x
+    x-data: {
+$(for i in $(seq 1 250); do printf '      a%d: 1,\n' "$i"; done)
+      privileged: true,
+$(for i in $(seq 1 49); do printf '      b%d: 1,\n' "$i"; done)
+    }"
+ct_case C yes deploy/compose.yaml "$rg2_big"
+ct_unread deploy/compose.yaml "$rg2_big"
+ctf yes $'    labels2: {a: 1\n    privileged: true'
+ctf yes $'    x-opts: [a, b\n    network_mode: host'
+ctk5 yes '      resources: {limits: {cpu: 1
+      securityContext:
+        privileged: true'
+ctk5 yes '      securityContext: {runAsUser: 1000
+        privileged: true'
+ct_case K yes deploy/pod.yaml $'apiVersion: v1\nkind: Pod\nspec:\n  extra: [a\n  hostNetwork: true\n  containers: []'
+# A multi-line JSON document larger than the flow limits is read in pieces: the unreadable whole is reported, the small
+# objects inside it are read, and the one with privileged set is found.
+rg2_json="{
+  \"services\": {
+    \"bad\": {
+      \"image\": \"x\",
+      \"privileged\": true
+    },
+$(for i in $(seq 1 60); do printf '    "s%d": {\n      "image": "x",\n      "privileged": false\n    },\n' "$i"; done)
+    \"last\": {\"image\": \"x\"}
+  }
+}"
+ct_case C yes deploy/compose.yaml "$rg2_json"
+ct_unread deploy/compose.yaml "$rg2_json"
+rg2_json_ok="{
+  \"services\": {
+    \"a\": {\"image\": \"x\", \"privileged\": false},
+    \"b\": {
+      \"image\": \"x\",
+      \"user\": \"10001\"
+    }
+  }
+}"
+ct_case C no deploy/compose.yaml "$rg2_json_ok"
+ct_case U no deploy/compose.yaml "$rg2_json_ok"
+ct_case C yes deploy/compose.yaml '{"services": {"web": {"image": "x", "user": "root"}}}'
+ct_case C yes deploy/compose.yaml $'{\n  "services": {\n    "web": {\n      "image": "x",\n      "user": "0"\n    }\n  }\n}'
+ct_case C no deploy/compose.yaml '{"services": {"web": {"image": "x", "user": "10001"}}}'
+ct_case K yes deploy/pod.yaml '{"apiVersion": "v1", "kind": "Pod", "spec": {"hostNetwork": true}}'
+
+# Block scalars (| and >) are text: they cannot start a flow, and what is written inside them is not a setting.
+ctf yes $'    command: |\n      {\n      echo hi\n    privileged: true'
+ct_case U no deploy/compose.yaml $'services:\n  app:\n    image: x\n    command: |\n      {\n      echo hi\n    privileged: true'
+ctf no  $'    command: |\n      privileged: true'
+ctf no  $'    command: |\n      user: root\n      network_mode: host'
+ctf no  $'    command:\n      - |\n        privileged: true\n    image: y'
+ctf no  $'    environment:\n      SCRIPT: |\n        privileged: true\n      OTHER: x'
+ctf yes $'    environment:\n      SCRIPT: |\n        echo hi\n    privileged: true'
+for rg2_h in '|' '|-' '>' '>+' '|2' '>-2' '| # a comment' '!!str |' '&anchor >'; do
+  ctf no  "    command: $rg2_h
+      privileged: true
+      cap_add: [SYS_ADMIN]"
+  ctf yes "    command: $rg2_h
+      echo
+    privileged: true"
+done
+ctk5 no '      args: |
+        securityContext: {privileged: true}
+        hostNetwork: true'
+ctk5 yes '      args: |
+        echo
+      securityContext: {privileged: true}'
+
+# 3. Quoted keys are keys. Every key the check audits is found when it is quoted, in a file whose only mention of it is
+#    the quoted key (so the file selection must find it too).
+for rg2_kv in '"privileged": true' "'privileged': true" '"user": root' "'user': 0" '"pid": host' '"ipc": host' '"network_mode": host' '"use_api_socket": true'; do
+  ctf yes "    $rg2_kv"
+done
+for rg2_kv in '"privileged": false' '"user": "10001"' '"pid": "container:x"' '"network_mode": bridge'; do
+  ctf no "    $rg2_kv"
+done
+ctf yes $'    "volumes":\n      - /var/run/docker.sock:/s'
+ctf yes $'    "volumes":\n      - "/var/run/docker.sock:/s"'
+ctf yes $'    "cap_add":\n      - SYS_ADMIN'
+ctf yes $'    "security_opt":\n      - "seccomp=unconfined"'
+ctf yes $'    volumes:\n      - "type": bind\n        "source": /var/run/docker.sock\n        "target": /s'
+ctf yes $'    "volumes":\n      - \'type\': bind\n        source: /run/docker.sock'
+ctf no  $'    "volumes":\n      - "type": volume\n        "source": data\n        "target": /d'
+ctf no  $'    "volumes":\n      - "/data:/d"'
+ctk4() { ct_case K "$1" deploy/pod.yaml "apiVersion: v1
+kind: Pod
+spec:
+$2"; }
+for rg2_kv in '"hostNetwork": true' '"hostPID": true' '"hostIPC": true' "'hostNetwork': yes"; do ctk4 yes "  $rg2_kv"; done
+for rg2_kv in '"hostNetwork": false' '"hostPID": false'; do ctk4 no "  $rg2_kv"; done
+ctk4 yes '  "volumes":
+    - name: s
+      "hostPath":
+        "path": /var/run/docker.sock'
+ctk4 no '  "volumes":
+    - name: s
+      "hostPath":
+        "path": /srv/data'
+ctk4 yes '  "containers":
+    - name: a
+      "securityContext":
+        "privileged": true'
+ctk4 yes '  containers:
+    - name: a
+      securityContext:
+        "runAsUser": 0'
+ctk4 yes '  containers:
+    - name: a
+      securityContext:
+        "runAsNonRoot": false'
+ctk4 yes '  containers:
+    - name: a
+      securityContext:
+        "allowPrivilegeEscalation": true'
+ctk4 yes '  containers:
+    - name: a
+      securityContext:
+        "capabilities":
+          "add": [SYS_ADMIN]'
+ctk4 yes '  containers:
+    - name: a
+      securityContext:
+        capabilities:
+          "add":
+            - "SYS_ADMIN"'
+ctk4 no '  containers:
+    - name: a
+      "securityContext":
+        "runAsUser": 10001
+        "runAsNonRoot": true
+        "allowPrivilegeEscalation": false
+        "capabilities":
+          "drop": [ALL]'
+
+# 4. Loose candidate accounting: every line that mentions a keyword the check audits is either judged by a rule or
+#    reported as not judged, so a construct the parser does not model can never be silently clean.
+ct_judge() { # <file> <content> <N> <M>: the accounting record says "could not judge N of M"
+  local d out
+  d="$(rg_tree)"; printf '%s\n' "$2" | rg_put "$d" "$1"
+  out="$(rg_full "$CT" "$d")"
+  assert "P-603 accounting: could not judge $3 of $4: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-80)" \
+    "$(printf '%s\n' "$out" | grep -c "^REC:WARN|P-603 Candidates not judged|.*could not judge $3 of $4 ")" "1"
+  [[ "$1" == deploy/* ]] && assert "P-603 accounting: no Compose or Kubernetes PASS is recorded while a candidate was not judged: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-60)" \
+    "$(printf '%s\n' "$out" | grep -cE '^REC:PASS\|P-603 (Compose|Kubernetes)' | tr -d ' ')" "0"
+  rm -rf "$d"
+}
+ct_all_judged() { # <file> <content>: no candidate is left unjudged
+  local d out
+  d="$(rg_tree)"; printf '%s\n' "$2" | rg_put "$d" "$1"
+  out="$(rg_full "$CT" "$d")"
+  assert "P-603 accounting: every candidate judged: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-80)" \
+    "$(printf '%s\n' "$out" | grep -c '^REC:WARN|P-603 Candidates not judged')" "0"
+  rm -rf "$d"
+}
+ct_judge deploy/compose.yaml $'services:\n  app:\n    image: x\n    ? privileged\n    : true' 1 1
+ct_judge deploy/compose.yaml $'services:\n  app:\n    image: x\n    x-opts:\n      - --privileged' 1 1
+ct_judge deploy/compose.yaml $'services:\n  app:\n    image: x\n    devices:\n      - /var/run/docker.sock' 1 1
+ct_judge deploy/compose.yaml $'services:\n  app:\n    image: x\n    privileged: false\n    ? hostPID\n    : true\n    cap_add: [NET_RAW]' 1 3
+ct_judge deploy/pod.yaml $'apiVersion: v1\nkind: Pod\nspec:\n  ? hostNetwork\n  : true\n  containers: []' 1 1
+ct_judge scripts/run.sh $'DOCKER=docker\n$DOCKER run --privileged img' 1 1
+ct_judge scripts/run.sh $'DOCKER=docker\nDOCKER run --rm --privileged img' 1 1
+ct_judge scripts/run.sh $'"docker" run --rm --privileged img' 1 1
+ct_judge scripts/run.sh $'docker run --rm img\ndocker exec --privileged web sh' 1 2
+ct_judge scripts/run.sh $'docker run --rm img\npodman exec --privileged web sh' 1 2
+ct_judge ci/job.yml $'steps:\n  - run: docker run --rm img\n  - run: $DOCKER run --privileged img' 1 2
+# Judged by a rule, or data on purpose: nothing is reported.
+ct_all_judged deploy/compose.yaml $'services:\n  app:\n    image: x\n    privileged: false\n    cap_add: [NET_RAW]\n    volumes:\n      - /data:/d\n    security_opt:\n      - no-new-privileges:true'
+ct_all_judged deploy/compose.yaml $'services:\n  app:\n    image: ghcr.io/x/privileged:latest\n    command:\n      - docker\n      - run\n      - --privileged\n    labels:\n      - "capabilities=none"'
+ct_all_judged deploy/compose.yaml $'services:\n  app:\n    image: x\n    description: this note mentions privileged\n      and continues onto a second line about hostPath\n    labels: [privileged, capabilities]'
+ct_all_judged deploy/compose.yaml $'services:\n  app:\n    image: x\n    command: |\n      docker run --privileged -v /var/run/docker.sock:/s img\n    # privileged: true is commented out'
+ct_all_judged deploy/compose.yaml $'services:\n  app:\n    image: x\n    environment:\n      MODE: privileged\n    healthcheck:\n      test:\n        - CMD\n        - check-privileged'
+ct_all_judged deploy/compose.yaml $'services:\n  app:\n    image: x\n    volumes:\n      - type: bind\n        source: /var/run/docker.sock\n        target: /s\n      - "/var/run/docker.sock:/t"'
+ct_all_judged deploy/pod.yaml $'apiVersion: v1\nkind: Pod\nspec:\n  hostNetwork: false\n  containers:\n    - name: a\n      securityContext: {privileged: false, capabilities: {drop: [ALL]}}\n      args: ["--privileged"]'
+ct_all_judged scripts/run.sh $'docker run --rm --privileged img\necho "docker run --privileged img"\n# docker run --privileged img\ndocker run -d --name web -p 8080:80 nginx'
+ct_all_judged scripts/run.sh $'docker run --rm \\\n  --name x \\\n  --privileged \\\n  img'
+# The accounting never hides or replaces a real finding, and the findings survive it.
+ct_case C yes deploy/compose.yaml $'services:\n  app:\n    image: x\n    privileged: true\n    ? hostPID\n    : true'
+ct_case R yes scripts/run.sh $'docker run --rm --privileged img\n$DOCKER run --rm img'
