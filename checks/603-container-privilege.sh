@@ -856,12 +856,17 @@ function docreset(   m) {
   for (m in K) delete K[m]
   split("", ANK); split("", ANT)
 }
+# A dash with nothing after it once node properties (an anchor, a tag) and a comment are removed owns the next deeper line: that line
+# is the content of the list item, whether it is a scalar, a flow collection or an alias. A deeper line that is itself a key or a
+# nested dash is read as it always was.
+function bareitem(x) { x = vprops(x); sub(/^[ \t]*(#.*)?$/, "", x); return (x == "") }
+function barecontent(b) { return (b !~ /:([ \t]|$)/ && b !~ /^[?:]([ \t]|$)/ && b !~ /^-([ \t]|$)/ && b !~ /^#/) }
 function blk(line, st, loc,   n, item, body, n2, b2, x, kk, rv, raw, m, kb, rl, vv, an, wb) {
   n = length(line) - length(st)
   item = 0; body = st; n2 = n
   wb = bare; bare = -1
-  if (body ~ /^-([ \t]|$)/) { item = 1; b2 = body; sub(/^-[ \t]*/, "", b2); n2 = n + (length(body) - length(b2)); body = b2; lkv = 0; if (b2 == "") bare = n }
-  else if (wb >= 0 && n > wb && flowtext(body) != "") { item = 1; n = wb; n2 = length(line) - length(st) }
+  if (body ~ /^-([ \t]|$)/) { item = 1; b2 = body; sub(/^-[ \t]*/, "", b2); n2 = n + (length(body) - length(b2)); body = b2; lkv = 0; if (bareitem(b2)) bare = n }
+  else if (wb >= 0 && n > wb && (flowtext(body) != "" || barecontent(body))) { item = 1; n = wb; n2 = length(line) - length(st) }
   # A new item ends every key the previous item opened, so a flow collection in it is not read under a key left over from there.
   if (item) for (m in K) if (m + 0 > n) delete K[m]
   if (aopen != "") anchorbody(n, item, body)

@@ -1686,3 +1686,48 @@ ct_judge scripts/run.sh 'podman.exe create --cap-add SYS_ADMIN x' 1 1
 r4_rec yes "Command could not be read" scripts/run.sh 'docker --context c run --privileged x'
 r4_rec yes "Command could not be read" scripts/run.sh 'sudo docker -H tcp://h run --privileged x'
 r4_warn no scripts/run.sh '$RT --privileged x'
+
+# --- round 5: bare dash items, quoted and continued commands, alias breadth ---------------------------------------------------
+# r5_judged <expect yes|no> <relative file> <content>: yes when the check says something about the file (a finding of any kind,
+# an unreadable value or command, or a candidate not judged), no when it says nothing and may record its PASS lines.
+r5_judged() {
+  local d out got=no
+  d="$(rg_tree)"; printf '%s\n' "$3" | rg_put "$d" "$2"
+  out="$(rg_full "$CT" "$d")"
+  for lbl in "Container run command" "Compose service" "Kubernetes pod spec" "could not be read" "Command could not be read" "Value could not be read" "Candidates not judged"; do
+    [[ "$(rg_has "$out" WARN "$lbl")" == yes ]] && got=yes
+  done
+  assert "P-603 r5 $1: $(printf '%s' "$3" | tr '\n' '~' | cut -c1-110)" "$got" "$1"
+  rm -rf "$d"
+}
+# r5_finding <expect yes|no> <relative file> <content>: a finding (never only an unreadable warning).
+r5_finding() {
+  local d out got=no
+  d="$(rg_tree)"; printf '%s\n' "$3" | rg_put "$d" "$2"
+  out="$(rg_full "$CT" "$d")"
+  for lbl in "Container run command" "Compose service" "Kubernetes pod spec"; do
+    [[ "$(rg_has "$out" WARN "$lbl")" == yes ]] && got=yes
+  done
+  assert "P-603 r5 finding $1: $(printf '%s' "$3" | tr '\n' '~' | cut -c1-110)" "$got" "$1"
+  rm -rf "$d"
+}
+
+# 1. A bare dash owns the next deeper line, whatever sits after the dash (nothing, a comment, an anchor, a tag).
+r5_dash_forms=("" "# why" "&a" "!!str" "&a # why")
+for r5_f in "${r5_dash_forms[@]}"; do
+  r5_dash="      - $r5_f"
+  r5_judged yes deploy/compose.yml "$(printf 'services:\n  web:\n    image: x\n    cap_add:\n%s\n        SYS_ADMIN' "$r5_dash")"
+  r5_judged yes deploy/compose.yml "$(printf 'services:\n  web:\n    image: x\n    cap_add:\n%s\n        CAP_NET_ADMIN' "$r5_dash")"
+  r5_judged yes deploy/compose.yml "$(printf 'services:\n  web:\n    image: x\n    security_opt:\n%s\n        seccomp=unconfined' "$r5_dash")"
+  r5_judged yes deploy/compose.yml "$(printf 'services:\n  web:\n    image: x\n    volumes:\n%s\n        /var/run/docker.sock:/s' "$r5_dash")"
+  r5_judged yes deploy/pod.yaml "$(printf 'apiVersion: v1\nkind: Pod\nspec:\n  containers:\n    - name: a\n      securityContext:\n        capabilities:\n          add:\n            - %s\n                SYS_ADMIN' "$r5_f")"
+  r5_finding yes deploy/pod.yaml "$(printf 'apiVersion: v1\nkind: Pod\nspec:\n  containers:\n    - name: a\n      securityContext:\n        capabilities:\n          add:\n            - %s\n                SYS_ADMIN' "$r5_f")"
+  r5_judged no deploy/compose.yml "$(printf 'services:\n  web:\n    image: x\n    cap_add:\n%s\n        CHOWN' "$r5_dash")"
+  r5_judged no deploy/compose.yml "$(printf 'services:\n  web:\n    image: x\n    command:\n%s\n        SYS_ADMIN' "$r5_dash")"
+  r5_judged no deploy/compose.yml "$(printf 'services:\n  web:\n    image: x\n    environment:\n%s\n        SYS_ADMIN' "$r5_dash")"
+done
+r5_finding yes deploy/compose.yml $'services:\n  web:\n    image: x\n    cap_add:\n      -\n        SYS_ADMIN'
+r5_finding yes deploy/compose.yml $'services:\n  web:\n    image: x\n    security_opt:\n      - # why\n        seccomp=unconfined'
+r5_finding yes deploy/compose.yml $'services:\n  web:\n    image: x\n    volumes:\n      - !!str\n        /var/run/docker.sock:/s'
+r5_judged yes deploy/compose.yml $'x-cap: &cap SYS_ADMIN\nservices:\n  web:\n    image: x\n    cap_add:\n      -\n        *cap'
+
