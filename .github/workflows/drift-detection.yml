@@ -40,5 +40,5 @@ jobs:
           if [ -n "$(git status --porcelain docs/drift-report-*.md .preston-check/drift)" ]; then
             git add docs/drift-report-*.md .preston-check/drift 2>/dev/null || true
             git commit -m "drift: weekly catalog vs corpus check"
-            git push origin HEAD:master || true
+            bash tools/push-state.sh master
           fi

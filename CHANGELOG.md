@@ -24,6 +24,13 @@ payment credentials, OAuth token hygiene, phishing-resistant MFA, payment data i
 Incident narrative, incident-to-check matrix and what no source scan can see: `docs/incident-coverage.md`.
 The catalog is now 1,387 checks (335 main, 20 deep, 1,032 promoted).
 
+### Fixed — Ingest state could silently fail to reach master; a new feed flooded the queue
+
+Four workflows ended with `git push origin HEAD:master || true`; when two runs overlapped, the second push was rejected and its
+state (queue, per-feed health, drift report) was lost with a green run. They now push through `tools/push-state.sh` (rebases over
+concurrent pushes, fails loudly), guarded by `inv.state-push-not-swallowed`. A newly listed feed queues its newest ten items and marks
+its back catalogue seen (the first run had queued 2,203 candidates).
+
 ### Added — More threat-intelligence sources, and per-feed health
 
 The RSS source had 151 feeds, 31 of which (21 percent) produced nothing usable (closed, moved, or an HTML page served with HTTP 200),

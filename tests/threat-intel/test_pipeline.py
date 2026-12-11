@@ -2125,6 +2125,34 @@ class RssFeedHealthTests(unittest.TestCase):
         self.ic.note_fetch(True)
         return self.GOOD.format(n=9), ""
 
+    def _many(self, n: int, start: int = 0) -> str:
+        items = "".join(
+            f"<item><title>Critical RCE exploit in payment gateway {i}</title><link>https://x/{i}</link><guid>g{i}</guid>"
+            f"<description>A new exploit technique for ransomware</description></item>" for i in range(start, start + n))
+        return f'<?xml version="1.0"?><rss version="2.0"><channel>{items}</channel></rss>'
+
+    def test_a_newly_listed_feed_does_not_flood_the_queue_with_its_back_catalogue(self) -> None:
+        # The first run with 39 new feeds queued 2,203 candidates (one feed alone held 747 items). Raw volume is not
+        # a cost problem (the correlator drops a proactive-only record unless a second source corroborates it), but a
+        # years-old post can corroborate a new one by accident.
+        feeds = [("brandnew", "https://n/feed")]
+        records, st = self._run(feeds, {"https://n/feed": self._many(50)})
+        self.assertEqual(len(records), self.src._RSS_NEW_FEED_BACKFILL)
+        self.assertEqual({r["source_id"] for r in records}, {f"g{i}" for i in range(self.src._RSS_NEW_FEED_BACKFILL)})
+        self.assertGreaterEqual(len(st["processed_ids"]), 50, "the whole back catalogue is marked seen")
+
+    def test_after_the_first_run_every_new_item_is_emitted_not_just_the_first_few(self) -> None:
+        feeds = [("f", "https://n/feed")]
+        _, s1 = self._run(feeds, {"https://n/feed": self._many(50)})
+        records, _ = self._run(feeds, {"https://n/feed": self._many(25, start=40)}, s1)
+        self.assertEqual(len(records), 25 - 10, "g40..g49 were seen; g50..g64 are new")
+
+    def test_a_feed_with_a_health_record_is_never_capped(self) -> None:
+        feeds = [("known", "https://n/feed")]
+        prior = {"feeds": {"known": {"consecutive_failures": 0, "failing_since": None}}}
+        records, _ = self._run(feeds, {"https://n/feed": self._many(30)}, prior)
+        self.assertEqual(len(records), 30)
+
     def test_feeds_are_fetched_concurrently_without_losing_counts(self) -> None:
         feeds = [(f"f{i}", f"https://h/{i}") for i in range(40)]
         responses = {f"https://h/{i}": (None if i % 5 == 0 else self.GOOD.format(n=100 + i)) for i in range(40)}

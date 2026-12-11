@@ -31,5 +31,5 @@ jobs:
           if [ -n "$(git status --porcelain docs/security-scorecard.md docs/security-scorecard.json)" ]; then
             git add docs/security-scorecard.md docs/security-scorecard.json
             git commit -m "audit: daily dual-use audit scorecard"
-            git push origin HEAD:master || true
+            bash tools/push-state.sh master
           fi

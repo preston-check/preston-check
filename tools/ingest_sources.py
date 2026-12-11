@@ -1466,6 +1466,10 @@ def _parse_feed(xml_text: str) -> list[tuple[str, str, str, str]]:
 
 
 _RSS_WORKERS = 8
+# A feed with no health record is new to the list. Its newest items are queued and the rest of its back catalogue is
+# marked seen: queueing all of it put 2,203 candidates in the queue in one run, and a years-old post can corroborate a
+# new one by accident in the correlator. Feeds list newest first.
+_RSS_NEW_FEED_BACKFILL = 10
 
 
 def _fetch_one_feed(feed: tuple[str, str]) -> tuple[str, str, list[tuple[str, str, str, str]] | None, str]:
@@ -1525,8 +1529,12 @@ def _rss_feeds_fetch(state: dict) -> tuple[list[CandidateRecord], dict]:
     new_state["feeds_summary"] = {"configured": len(health), "ok": len(health) - failing, "failing": failing}
 
     for feed_name, _url, items, _error in results:
-        for guid, title, desc, link in items or []:
+        is_new_feed = feed_name not in previous
+        for position, (guid, title, desc, link) in enumerate(items or []):
             if not guid or guid in processed:
+                continue
+            if is_new_feed and position >= _RSS_NEW_FEED_BACKFILL:
+                new_processed.append(guid)
                 continue
             clean_desc = re.sub(r"<[^>]+>", " ", desc)
             clean_desc = html.unescape(clean_desc).strip()[:500]

@@ -1110,5 +1110,27 @@ notices if too many are not. Sources that need credentials (vendor
 feeds, paywalled trackers) and sources that cannot be fetched politely
 without a key are out of scope until someone provides the
 credential.</p>
+<p>Verifying the change in CI found two more defects, both fixed. A
+newly listed feed was treated as entirely new: the first run queued
+2,203 candidates (one feed alone held 747 items). Raw volume is not a
+cost problem, because the correlator drops a proactive-only record
+unless a second source corroborates it, but a years-old post can
+corroborate a new one by accident. A feed with no health record now
+queues its newest ten items and marks the rest of its back catalogue as
+seen. And the run’s state never reached master: two ingests dispatched
+together raced, the second push was rejected as non-fast-forward, and
+<code>git push origin HEAD:master || true</code> hid it, so the run
+reported success with its queue and per-feed health lost. Four workflows
+ended that way (the ingest, drift detection, the dual-use audit and the
+telemetry aggregation). They now push through
+<code>tools/push-state.sh</code>, which rebases over concurrent pushes,
+replaying the run’s own commit so its per-source state wins and the
+derived <code>correlated.json</code> is its own, and exits non-zero with
+a message that the state was not saved when it cannot push. Mechanisms:
+<code>tests/lib/test_push_state.sh</code> uses a real bare remote and
+two real clones and includes the reproduction of the old behaviour, and
+the quality-gate invariant <code>inv.state-push-not-swallowed</code>
+fails any workflow that hides a failed push, proven on known-bad and
+known-good lines and against the old workflows.</p>
 </body>
 </html>

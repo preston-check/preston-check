@@ -523,6 +523,10 @@
       "why": "A workflow that runs `bash <(curl ...)` or `curl ... | sh` executes whatever the URL serves at that moment, with the job's privileges; with a tag or branch in the URL that is mutable upstream code. Two workflows installed actionlint that way while the same release's CI-supply-chain checks flag the pattern in users' repositories. Download a release asset and verify a pinned sha256. The detector is proven on known-bad and known-good samples so a regex that can never match cannot pass."
     },
     {
+      "id": "inv.state-push-not-swallowed",
+      "why": "Four workflows ended with `git push origin HEAD:master || true`. When two runs overlap the second push is rejected as non-fast-forward and the `|| true` hides it: the run is green and its state (the ingest queue and per-feed health, the drift report) never reaches master. It happened on 2026-12-11 with two ingests dispatched together. State is pushed through tools/push-state.sh, which rebases over concurrent pushes and fails loudly; the detector is proven on known-bad and known-good lines."
+    },
+    {
       "id": "inv.orchestrate-sweeps-superseded-prs",
       "why": "Every orchestrate cycle regenerates the candidates not yet on master, so an unmerged promotion PR is superseded by the next. Nothing closed them: behind a broken gate 46 PRs (#1014-#1059) piled up over five weeks, many carrying the same check, with shadow-deploy windows lapsing while they waited. The sweep must exist, run after the new PR opens, and run before the checks wait that fails the run."
     },
