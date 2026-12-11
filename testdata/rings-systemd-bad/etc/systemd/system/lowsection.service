@@ -1,0 +1,4 @@
+[service]
+ExecStart=/usr/local/bin/lowsection
+User=app
+NoNewPrivileges=yes

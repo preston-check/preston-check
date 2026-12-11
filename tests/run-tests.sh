@@ -61,8 +61,14 @@ echo "  Preston-Check test suite"
 echo "============================================================================"
 echo ""
 
+# PRESTON_TEST_ONLY=<file> runs one lib test file. Files whose name starts with an underscore (the shared
+# harness) always load, so the single file sees exactly the helpers it sees in the full run.
+ONLY_FILE="$(basename "${PRESTON_TEST_ONLY:-}")"
+
 for test_file in "$SCRIPT_DIR/lib"/*.sh; do
   [[ -f "$test_file" ]] || continue
+  base_name="$(basename "$test_file")"
+  if [[ -n "$ONLY_FILE" && "$base_name" != _* && "$base_name" != "$ONLY_FILE" ]]; then continue; fi
   echo "Running $(basename "$test_file")..."
   source "$test_file"
   echo ""

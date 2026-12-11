@@ -52,7 +52,16 @@ export async function run(r, root) {
   const libTests = sh('bash', [join(root, 'tests', 'run-tests.sh')], { cwd: root, timeout: 600000 });
   r.equal('cli.lib-tests', 'tests/run-tests.sh passes', libTests.code, 0);
   if (libTests.code !== 0) {
-    info(libTests.out.split('\n').filter(l => /FAIL/.test(l)).slice(0, 10).join('\n'));
+    // Name the assertions that failed. Matching any line with the word FAIL also matches every "raises no WARN or FAIL" PASS
+    // line, which filled the report with ten irrelevant lines and hid the one assertion that had actually failed.
+    const lines = libTests.out.split('\n');
+    const failed = [];
+    lines.forEach((l, i) => {
+      if (!/^\s*FAIL: /.test(l)) return;
+      failed.push(l);
+      for (const next of lines.slice(i + 1, i + 3)) if (/^\s{4}(expected|actual):/.test(next)) failed.push(next);
+    });
+    info(failed.length ? failed.slice(0, 40).join('\n') : libTests.out.split('\n').slice(-20).join('\n'));
   }
 
   // --- every check carries valid metadata ---

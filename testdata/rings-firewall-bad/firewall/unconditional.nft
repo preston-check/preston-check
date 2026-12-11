@@ -1,0 +1,8 @@
+# Fixture: a drop policy that an unconditional accept makes unreachable.
+table ip guard {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    iif "lo" accept
+    counter accept
+  }
+}

@@ -1,0 +1,10 @@
+# Fixture: base chains that leave the default open. Never loaded.
+table inet filter {
+  chain input { # RINGSMARK604N policy accept below is the finding
+    type filter hook input priority filter; policy accept;
+    iif "lo" accept
+  }
+  chain forward {
+    type filter hook forward priority filter;
+  }
+}

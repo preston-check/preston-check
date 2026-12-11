@@ -76,7 +76,11 @@ _pq_show() {
 }
 # --- scan-common:end
 
-TRUST_RE='(req|request|body|payload|params|headers?|event|msg|message)(\.|\[)[[:space:]]*["'"'"']?(risk[A-Za-z_]*|approved|isApproved|approval[A-Za-z_]*|kyc[A-Za-z_]*|amlPassed|aml_passed|whitelisted|isWhitelisted|skip[A-Za-z_]*|bypass[A-Za-z_]*|override[A-Za-z_]*|limit[A-Za-z_]*)'
+# A caller-supplied field is read straight off the request (req.risk, body["approved"]) or through the accessor a web framework
+# puts in between (req.json.get("risk_score"), request.get_json().get(...), request.POST.get(...)). The second form is an
+# approval, approver, signer or device record that declares its own device class: an approval in a request is only data
+# the application assembled, and the class must come from the enrolment, never from the request.
+TRUST_RE='(req|request|body|payload|params|headers?|event|msg|message)(\.(get_)?(json|data|form|args|query|POST|GET|values)(\(\))?)?(\.get\(|\.|\[)[[:space:]]*["'"'"']?(risk[A-Za-z_]*|approved|isApproved|approval[A-Za-z_]*|kyc[A-Za-z_]*|amlPassed|aml_passed|whitelisted|isWhitelisted|skip[A-Za-z_]*|bypass[A-Za-z_]*|override[A-Za-z_]*|limit[A-Za-z_]*)|(approvals?|approver|signer|device|attestation)[A-Za-z_]*(\[[0-9a-z_]*\])?(\.|\[)[[:space:]]*["'"'"']?(device_?class|deviceClass|device_?type|deviceKind|is_?hardware|hardware[A-Za-z_]*|hw_?backed)'
 SIGN_RE='\.sign\(|signTransaction|signMessage|sign_transaction|keysign|signatureFor|createSignature'
 
 signers="$(_pq_files -i "$SIGN_RE" "${_PQ_CODE[@]}")"

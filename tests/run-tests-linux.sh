@@ -16,11 +16,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 command -v docker >/dev/null || { echo "docker is required" >&2; exit 2; }
 
 if [[ $# -gt 0 ]]; then
-  # shellcheck disable=SC2016  # expanded inside the container
-  inner='cd /repo && ROOT=/repo; export ROOT; PASS=0; FAIL=0; FAIL_NAMES=()
-assert() { if [[ "$2" == "$3" ]]; then PASS=$((PASS+1)); echo "  PASS: $1"; else FAIL=$((FAIL+1)); FAIL_NAMES+=("$1"); echo "  FAIL: $1"; echo "    expected: $3"; echo "    actual:   $2"; fi; }
-assert_contains() { if [[ "$2" == *"$3"* ]]; then PASS=$((PASS+1)); echo "  PASS: $1"; else FAIL=$((FAIL+1)); FAIL_NAMES+=("$1"); echo "  FAIL: $1"; fi; }
-source tests/lib/_check_harness.sh; source "$1"; echo "PASS=$PASS FAIL=$FAIL"; [[ "$FAIL" -eq 0 ]]'
+  # One lib test file, through the real runner, so it sees exactly the helpers it sees in the full run.
+  inner='cd /repo && PRESTON_TEST_ONLY="$1" bash tests/run-tests.sh'
 else
   inner='cd /repo && bash tests/run-tests.sh'
 fi

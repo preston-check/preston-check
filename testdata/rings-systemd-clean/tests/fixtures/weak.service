@@ -1,0 +1,6 @@
+[Service]
+ExecStart=/usr/local/bin/x
+NoNewPrivileges=no
+User="nobody"
+[service]
+PrivateTmp=no

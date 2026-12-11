@@ -1,0 +1,5 @@
+[Unit]
+Description=Dynamic user
+[Service]
+ExecStart=/usr/local/bin/dyn
+DynamicUser=yes

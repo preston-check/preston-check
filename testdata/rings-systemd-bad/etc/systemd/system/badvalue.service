@@ -1,0 +1,5 @@
+[Service]
+ExecStart=/usr/local/bin/badvalue
+User=app
+NoNewPrivileges=enabled
+PrivateTmp=
