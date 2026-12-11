@@ -1857,6 +1857,77 @@ rg_cmd_case "legacy: a line over the length cap is read as written" yes scripts/
 # round-4 cases end
 
 # ---------------------------------------------------------------------------
+# round-5 cases. Findings raised against intermediate round-4 commits, each written as a failing test first. Rule for every
+# fix here: no new parsing. What needs shell expansion, a here-document consumer, HCL interpolation or a multi-line
+# model to judge is reported as not judged (Parser coverage, never a PASS) and listed as a stated limit in the check.
+# ---------------------------------------------------------------------------
+# a. A block comment that closes on a line starting with # or // : the whole-line shortcut must not run while a block
+#    comment is open, or the closing */ is never seen and a later resource is swallowed as comment text.
+for rg_a in '# */' '// */'; do
+  rg_imds_case "a: a block comment closed on a [$rg_a] line, then an unhardened resource, then a block comment" "infra/a.tf:3 " infra/a.tf \
+    "$(printf '/*\n%s\nresource "aws_instance" "x" {\n  ami = "x"\n}\n/* tail */' "$rg_a")"
+  rg_egress_case "a: egress after a block comment closed on a [$rg_a] line is read" yes infra/a.tf \
+    "$(printf '/*\n%s\nresource "aws_security_group" "a" {\n  egress {\n    protocol = "-1"\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n/* tail */' "$rg_a")"
+  rg_org_case "a: an open ingress after a block comment closed on a [$rg_a] line is read" yes infra/a.tf "$RG_CF
+$(printf '/*\n%s\nresource "aws_security_group" "o" {\n  ingress {\n    from_port   = 443\n    to_port     = 443\n    protocol    = "tcp"\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n/* tail */' "$rg_a")"
+done
+# b. HCL interpolation nests quotes, so a /* inside ${ } opens a block comment that is not one. Not modelled: a
+#    multi-line block comment that opens on a line holding ${ or %{ makes the file not judgeable.
+rg_nopass_case 606 "b: a /* inside a \${ } interpolation opens a phantom block comment (IMDS)" "Instance metadata service" infra/a.tf \
+  $'locals {\n  p = "${replace(var.p, "/*", "")}"\n}\nresource "aws_instance" "x" {\n  ami = "x"\n}\n/* real comment */'
+rg_nopass_case 606 "b: the same with %{ (egress)" "Unrestricted egress" infra/a.tf \
+  $'locals {\n  p = "%{ if x }${a("/*")}%{ endif }"\n}\nresource "aws_security_group" "a" {\n  egress {\n    protocol = "-1"\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n/* real comment */'
+rg_nopass_case 605 "b: the same in the origin parser" "Origin reachable without the edge" infra/a.tf "$RG_CF
+$(printf 'locals {\n  p = "${replace(var.p, "/*", "")}"\n}\nresource "aws_security_group" "o" {\n  ingress {\n    from_port = 443\n    to_port = 443\n    protocol = "tcp"\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n/* real comment */')"
+rg_imds_case "b: a block comment that opens and closes on one line holding \${ is still read" "infra/a.tf:3 " infra/a.tf \
+  "$(rg_tf_mo '    http_tokens = "optional" /* ${x} */')"
+# c. // is a comment only where the language has it: a shell path or a URL-like token is not one.
+rg_fwd_case "c: a shell path starting with // before the setting does not hide it (Dockerfile)" yes Dockerfile 'RUN cd //app && gunicorn --forwarded-allow-ips="*" app:app'
+rg_fwd_case "c: a // path after a space in a shell script does not hide the setting" yes scripts/run.sh 'cd //srv; gunicorn --forwarded-allow-ips=* app:app'
+rg_fwd_case "c: in JavaScript a trailing // comment naming the wildcard is still a comment" no src/a.js "app.set('trust proxy', 1); // app.set('trust proxy', true)"
+rg_fwd_case "c: in Go a trailing // comment naming the wildcard is still a comment" no src/a.go 'x := 1 // trustedIPs = "0.0.0.0/0" forwardedHeaders.trustedIPs=*'
+rg_fwd_case "c: a line starting with // in a Dockerfile is not a comment" yes Dockerfile $'RUN true \\\n//usr/bin/gunicorn --forwarded-allow-ips="*" app:app'
+rg_imds_case "c: a YAML value holding // after a space does not hide the next attribute" "infra/t.yaml:6 " infra/t.yaml \
+  $'Resources:\n  Web:\n    Type: AWS::EC2::Instance\n    Properties:\n      ImageId: ami-1\n      MetadataOptions: {HttpPutResponseHopLimit: 5, Note: see //x, HttpTokens: optional}'
+# d. A line over the length cap is not walked: it must be reported (Parser coverage), never read as clean, in every caller.
+rg_nopass_case 605 "d: a forwarded-headers line over the length cap" "Forwarded client address" src/app.js \
+  "app.set('trust proxy', 1);${rg_sp}// x"
+rg_nopass_case 604 "d: a legacy defaults line over the length cap" "Legacy firewall defaults" scripts/fw.sh \
+  "iptables -P INPUT DROP${rg_sp}# x"
+rg_nopass_case 604 "d: an nft command line over the length cap" "nftables base chains" scripts/fw.sh \
+  "nft add chain inet filter input '{ type filter hook input priority 0; policy accept; }'${rg_sp}"
+rg_nopass_case 606 "d: an IMDS line over the length cap" "Instance metadata service" infra/a.tf \
+  "$(rg_tf_mo "    http_tokens = \"required\"${rg_sp}")"
+# e. A here-document is nft text only when the command that opens it is nft reading stdin; otherwise it is shell text.
+rg_nft_case "e: a here-document written to a file holds shell text (single-quoted body, drop)" "" fw.sh \
+  $'cat > /usr/local/bin/fw.sh <<\'EOF\'\nnft add table inet filter\nnft add chain inet filter input \'{ type filter hook input priority 0; policy drop; }\'\nEOF'
+rg_nft_case "e: a here-document handed to nft -f - is still nft text" "P-604 Base chain default policy," fw.sh \
+  $'nft -f - <<EOF\nadd table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy "drop"; }\nEOF'
+rg_nft_case "e: a pipe into nft -f - from cat is nft text" "P-604 Base chain default policy," fw.sh \
+  $'cat <<EOF | nft -f -\nadd table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy "drop"; }\nEOF'
+rg_nopass_case 604 "e: a here-document still open at the end of the file" "nftables base chains" fw.sh \
+  $'nft -f - <<EOF\nadd table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy drop; }'
+# f. A # inside a parameter expansion is not a comment: the command is not judgeable.
+rg_nft_case "f: \${VAR#x} in an add rule line hides the accept after it" "P-604 Ruleset not judgeable," fw.sh \
+  $'nft add table inet filter\nnft add chain inet filter input \'{ type filter hook input priority 0; policy drop; }\'\nnft add rule inet filter input ${IF#eth} accept'
+rg_nft_case "f: \$# in an add rule line is not judgeable" "P-604 Ruleset not judgeable," fw.sh \
+  $'nft add table inet filter\nnft add chain inet filter input \'{ type filter hook input priority 0; policy drop; }\'\nnft add rule inet filter input iif $# accept'
+rg_nft_case "f: a # after a space is still a comment (the accept is not a rule)" "" fw.sh \
+  $'nft add table inet filter\nnft add chain inet filter input \'{ type filter hook input priority 0; policy drop; }\' # nft add rule inet filter input accept'
+# g. XML comments belong to XML files; an open one is reported when the file ends, and a line over the cap still closes it.
+rg_cmd_case "g: an XML comment opener inside a shell string does not hide the next default" yes scripts/fw.sh $'echo \'<!--\'\niptables -P INPUT ACCEPT'
+rg_cmd_case "g: an XML comment closed on a line over the length cap does not hide the zone after it" yes firewalld/zones/open.xml \
+  "$(printf '<!--\n%s-->\n<zone target="ACCEPT"></zone>' "$rg_sp")"
+rg_nopass_case 604 "g: an XML comment still open at the end of a zone file" "Legacy firewall defaults" firewalld/zones/open.xml $'<zone target="DROP"></zone>\n<!-- never closed'
+# h. A backslash escapes inside "..." and outside quotes.
+rg_cmd_case "h: an escaped quote inside a string does not end it, so a # after it is text" yes scripts/fw.sh 'echo "a \" # b"; iptables -P INPUT ACCEPT'
+rg_cmd_case "h: an escaped # outside quotes is text" yes scripts/fw.sh 'echo a \# b; iptables -P INPUT ACCEPT'
+rg_cmd_case "h: a backslash is literal inside single quotes" yes scripts/fw.sh "echo 'a \\'; iptables -P INPUT ACCEPT"
+rg_cmd_case "h: an unescaped # after a space is still a comment" no scripts/fw.sh 'echo a # iptables -P INPUT ACCEPT'
+
+# round-5 cases end
+
+# ---------------------------------------------------------------------------
 # Findings must not carry text from scanned files. A flagged line can hold a credential, and reports go to CI
 # artifacts. Two guards, as in the other incident families: every WARN findings argument is routed through
 # _pq_show (static), and a marker planted on a flagged line of each bad tree never reaches any output

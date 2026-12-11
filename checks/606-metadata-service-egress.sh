@@ -128,14 +128,19 @@ function ind(s,  m) { m = s; sub(/[^ \t].*$/, "", m); return length(m) }
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
 # uncomment:begin (byte-identical in P-605 and P-606; the structure test enforces it)
 # Cuts a comment off a line, outside quotes, and returns what is left: a setting is never read from a comment (a
-# trailing "# http_endpoint = disabled" is not one, and neither is a commented-out CIDR). HCL (hclf true) has # and //
-# anywhere outside a string and /* */ blocks that run across lines (cmt_blk is carried to the next line, cmt_open is
-# the line that opened it); every other format has # at the start of a word and // after whitespace. A quote opens a
-# string unless a letter or digit comes right before it (an apostrophe), and a backslash escapes inside "...".
-# Limits, stated and not guessed at: quotes nested inside an HCL ${ } interpolation, backtick template strings, and
+# trailing "# http_endpoint = disabled" is not one, and neither is a commented-out CIDR). mode says what a comment
+# is: 1 HCL, which has # and // anywhere outside a string and /* */ blocks that run across lines (cmt_blk is carried
+# to the next line, cmt_open is the line that opened it); 2 a language with // comments (JavaScript, Go, Java and the
+# like), which has # and // at the start of a word; 0 every other format (shell, YAML, nginx, TOML, Dockerfile), which
+# has # at the start of a word only, because // there is a path or a URL. A quote opens a string unless a letter or
+# digit comes right before it (an apostrophe), and a backslash escapes inside "...".
+# Limits, stated and not guessed at: quotes nested inside an HCL ${ } interpolation are not tracked, so a multi-line
+# block comment that opens on a line holding ${ or %{ is not judged (cap_hit is set); backtick template strings, and
 # /* */ outside HCL (a glob such as dist/* is not a comment) are not tracked. A line over 4096 characters is not
-# walked (the cost on hostile input stays bounded): it comes back unchanged with cap_hit set, and the caller decides.
-function uncomment(s, hclf,   i, n, ch, nx, pv, q, out, e) {
+# walked (the cost on hostile input stays bounded): it comes back unchanged with cap_hit set, and the caller reports
+# it as not judged.
+function uncomment(s, mode,   hclf, slash, i, n, ch, nx, pv, q, out, e) {
+  hclf = (mode == 1); slash = (mode == 1 || mode == 2)
   n = length(s); out = ""; q = ""; i = 1
   if (cmt_blk) {
     e = index(s, "*/")
@@ -153,10 +158,10 @@ function uncomment(s, hclf,   i, n, ch, nx, pv, q, out, e) {
     }
     if (ch == "\"" || (ch == "\047" && !hclf && pv !~ /[A-Za-z0-9_]/)) { q = ch; out = out ch; continue }
     if (ch == "#" && (hclf || pv ~ /[ \t]/)) break
-    if (ch == "/" && nx == "/" && (hclf || pv ~ /[ \t]/)) break
+    if (ch == "/" && nx == "/" && slash && (hclf || pv ~ /[ \t]/)) break
     if (hclf && ch == "/" && nx == "*") {
       e = index(substr(s, i + 2), "*/")
-      if (e == 0) { cmt_blk = 1; cmt_open = FNR; break }
+      if (e == 0) { cmt_blk = 1; cmt_open = FNR; if (index(s, "${") || index(s, "%{")) cap_hit = 1; break }
       i = i + e + 2; out = out " "; continue
     }
     out = out ch
@@ -203,7 +208,7 @@ FNR == 1 {
 {
   line = $0; sub(/\r$/, "", line)
   if (hd != "") { if (trim(line) == hd) hd = ""; next }
-  if (line ~ /^[ \t]*(#|\/\/)/) next
+  if (!cmt_blk && (line ~ /^[ \t]*#/ || (hcl && line ~ /^[ \t]*\/\//))) next
   if (!json) { line = uncomment(line, hcl); if (cap_hit) { cap_hit = 0; note_cand(FNR) }; if (line ~ /^[ \t]*$/) next }
   l = tolower(line)
   lq = l; gsub(/["\047]/, "", lq)
@@ -260,14 +265,19 @@ function ind(s,  m) { m = s; sub(/[^ \t].*$/, "", m); return length(m) }
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
 # uncomment:begin (byte-identical in P-605 and P-606; the structure test enforces it)
 # Cuts a comment off a line, outside quotes, and returns what is left: a setting is never read from a comment (a
-# trailing "# http_endpoint = disabled" is not one, and neither is a commented-out CIDR). HCL (hclf true) has # and //
-# anywhere outside a string and /* */ blocks that run across lines (cmt_blk is carried to the next line, cmt_open is
-# the line that opened it); every other format has # at the start of a word and // after whitespace. A quote opens a
-# string unless a letter or digit comes right before it (an apostrophe), and a backslash escapes inside "...".
-# Limits, stated and not guessed at: quotes nested inside an HCL ${ } interpolation, backtick template strings, and
+# trailing "# http_endpoint = disabled" is not one, and neither is a commented-out CIDR). mode says what a comment
+# is: 1 HCL, which has # and // anywhere outside a string and /* */ blocks that run across lines (cmt_blk is carried
+# to the next line, cmt_open is the line that opened it); 2 a language with // comments (JavaScript, Go, Java and the
+# like), which has # and // at the start of a word; 0 every other format (shell, YAML, nginx, TOML, Dockerfile), which
+# has # at the start of a word only, because // there is a path or a URL. A quote opens a string unless a letter or
+# digit comes right before it (an apostrophe), and a backslash escapes inside "...".
+# Limits, stated and not guessed at: quotes nested inside an HCL ${ } interpolation are not tracked, so a multi-line
+# block comment that opens on a line holding ${ or %{ is not judged (cap_hit is set); backtick template strings, and
 # /* */ outside HCL (a glob such as dist/* is not a comment) are not tracked. A line over 4096 characters is not
-# walked (the cost on hostile input stays bounded): it comes back unchanged with cap_hit set, and the caller decides.
-function uncomment(s, hclf,   i, n, ch, nx, pv, q, out, e) {
+# walked (the cost on hostile input stays bounded): it comes back unchanged with cap_hit set, and the caller reports
+# it as not judged.
+function uncomment(s, mode,   hclf, slash, i, n, ch, nx, pv, q, out, e) {
+  hclf = (mode == 1); slash = (mode == 1 || mode == 2)
   n = length(s); out = ""; q = ""; i = 1
   if (cmt_blk) {
     e = index(s, "*/")
@@ -285,10 +295,10 @@ function uncomment(s, hclf,   i, n, ch, nx, pv, q, out, e) {
     }
     if (ch == "\"" || (ch == "\047" && !hclf && pv !~ /[A-Za-z0-9_]/)) { q = ch; out = out ch; continue }
     if (ch == "#" && (hclf || pv ~ /[ \t]/)) break
-    if (ch == "/" && nx == "/" && (hclf || pv ~ /[ \t]/)) break
+    if (ch == "/" && nx == "/" && slash && (hclf || pv ~ /[ \t]/)) break
     if (hclf && ch == "/" && nx == "*") {
       e = index(substr(s, i + 2), "*/")
-      if (e == 0) { cmt_blk = 1; cmt_open = FNR; break }
+      if (e == 0) { cmt_blk = 1; cmt_open = FNR; if (index(s, "${") || index(s, "%{")) cap_hit = 1; break }
       i = i + e + 2; out = out " "; continue
     }
     out = out ch
@@ -332,7 +342,7 @@ FNR == 1 {
 {
   line = $0; sub(/\r$/, "", line)
   if (hd != "") { if (trim(line) == hd) hd = ""; next }
-  if (line ~ /^[ \t]*(#|\/\/)/) next
+  if (!cmt_blk && (line ~ /^[ \t]*#/ || (hcl && line ~ /^[ \t]*\/\//))) next
   if (!json) { line = uncomment(line, hcl); if (cap_hit) { cap_hit = 0; note_cand(FNR) }; if (line ~ /^[ \t]*$/) next }
   l = tolower(line)
   lq = l; gsub(/["\047]/, "", lq)
