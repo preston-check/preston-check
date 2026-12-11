@@ -25,10 +25,22 @@
 #   RAN  keywords and values are case-insensitive; Keyword=value and Keyword = value are read;
 #        a trailing " # comment" is dropped; quoted values are accepted
 #   RAN  only yes and no are flag values: `true` and `1` are refused ("unsupported option") and
-#        sshd will not start, so they are not a weak value to report
+#        sshd will not start, so they are a parse problem and not a weak value to report
 #   RAN  ChallengeResponseAuthentication and KbdInteractiveAuthentication share one value
 #        (the first of the two wins)
-#   RAN  LoginGraceTime accepts 20, 20s, 1m, 2m, 0 (unlimited) and 1h (60, 120, 0, 3600 seconds)
+#   RAN  LoginGraceTime accepts 20, 20s, 1m, 2m, 0 (unlimited) and 1h (60, 120, 0, 3600 seconds), and SUMS
+#        unit pairs: 10s20s and 15s15 and 0m30s and 0w30 are 30, 10s21s and 15s16 and 1m30 are 31 and 90,
+#        030 is 30, 00 is 0; abc, 30x, s30, -5, 1mm, 1.5m, 30seconds, an empty "" and a second argument are refused
+#   RAN  argument splitting: 'yes', "yes", y"e"s, "ye"'s' and ='yes' are all yes; "yes #", yes#, "yes"x, yes\ no,
+#        \"yes\" and a second argument are refused, as are a missing argument, a comment where the argument
+#        belongs and an unterminated quote ("invalid quotes"); a comment sign after a blank ends the line
+#   RAN  refused flag values: on, off, 1, true, enabled; refused PermitRootLogin maybe, AllowTcpForwarding
+#        sometimes, LogLevel LOUD, MaxAuthTries many, 3.5 and -1; accepted MaxAuthTries +5, 007 (7) and 0
+#   RAN  Ciphers and MACs: names are case sensitive (3DES-CBC is refused), empty entries are tolerated (a,,b and a,
+#        and ,a read as a), a list that is only commas and a lone + or ^ are refused, two arguments are refused
+#   RAN  Match 'all' and Match ALL are Match all; Match all with another criterion, and Match with none, are refused
+#   RAN  AllowUsers inside Match User bob replaces the list for bob (allowusers *) and not for alice
+#   RAN  Include '/path/*.conf' (single quotes) is an Include
 #   RAN  `Ciphers +3des-cbc` puts the weak cipher in the effective list
 #   NOT RUN  the systemd and nftables statements of the cookbook (other checks' tests);
 #            sysctl semantics were not run against a kernel: the cookbook's own run found the
@@ -190,8 +202,19 @@ ssh_ok MACs "MACs -hmac-sha1,hmac-md5"
 ssh_ok KexAlgorithms "KexAlgorithms curve25519-sha256"
 ssh_ok PermitRootLogin "PermitRootLogin forced-commands-only"
 ssh_ok AllowTcpForwarding "AllowTcpForwarding local"
-ssh_ok PasswordAuthentication "PasswordAuthentication true"
-ssh_ok PasswordAuthentication "PasswordAuthentication 1"
+# sshd refuses `true` and `1` (RAN), so the file does not say what it appears to say: not a weak value, but a parse
+# problem (the Parser coverage WARN), never a clean pass.
+ssh_refused() { # <line>
+  local d out f
+  d="$(ssh_base)"; f="$d/etc/ssh/sshd_config.d/90-hardening.conf"
+  awk -v key="${1%% *}" -v nl="$1" '$1 == key { print nl; next } { print }' "$f" > "$f.new"; mv "$f.new" "$f"
+  out="$(rg_full "$(rg 600)" "$d")"
+  assert "P-600 refused value: '$1' is not a weak setting" "$(rg_has "$out" FAIL "SSH authentication open")$(rg_has "$out" WARN "SSH daemon baseline")" "nono"
+  assert "P-600 refused value: '$1' is a parse problem, never a pass" "$(rg_has "$out" WARN "Parser coverage")$(rg_has "$out" PASS "P-600")" "yesno"
+  rm -rf "$d"
+}
+ssh_refused "PasswordAuthentication true"
+ssh_refused "PasswordAuthentication 1"
 
 # ---------------------------------------------------------------------------
 # P-600 effective-value semantics (every row verified against the real daemon, see the header).
@@ -358,6 +381,172 @@ a="$(rg_full "$(rg 600)" "$SB" | grep -E '^REC:' | sort)"; b="$(rg_full "$(rg 60
 assert "P-600 a scan root named vendor gives the same records as any other name" "$([[ -n "$a" && "$a" == "$b" ]] && echo yes || echo no)" "yes"; rm -rf "$t"
 
 # ===========================================================================
+# P-600 review round 2: sshd argument tokenising, Match allow-lists, the listing status, grace-time sums
+# (every accepted and refused form below was fed to the real sshd -T, see the header).
+# ===========================================================================
+sshq() { # <fail|weak|parse|clean> <description> <sshd_config content, printf %b>
+  local t o r e; t="$(rg_tree)"; printf '%b' "$3" | rg_put "$t" etc/ssh/sshd_config; o="$(ssh_run "$t")"; rm -rf "$t"
+  case "$1" in
+    fail)  r="$(rg_has "$o" FAIL "SSH authentication open")$(rg_has "$o" WARN "Parser coverage")$(rg_has "$o" PASS "P-600")"; e="yesnono" ;;
+    weak)  r="$(rg_has "$o" WARN "SSH daemon baseline")$(rg_has "$o" WARN "Parser coverage")$(rg_has "$o" PASS "P-600")"; e="yesnono" ;;
+    parse) r="$(rg_has "$o" FAIL "SSH authentication open")$(rg_has "$o" WARN "SSH daemon baseline")$(rg_has "$o" WARN "Parser coverage")$(rg_has "$o" PASS "P-600")"; e="nonoyesno" ;;
+    clean) r="$(rg_nrec "$o")$(rg_has "$o" PASS "P-600")"; e="0yes" ;;
+  esac
+  assert "P-600 $2 -> $1" "$r" "$e"
+}
+# Quoting: sshd reads single and double quotes, and a quote may sit anywhere inside a word.
+sshq fail "single-quoted yes (PermitRootLogin)" "PermitRootLogin 'yes'\n"
+sshq fail "single-quoted yes (PasswordAuthentication)" "PasswordAuthentication 'yes'\n"
+sshq fail "single-quoted yes (PermitEmptyPasswords)" "PermitEmptyPasswords 'yes'\n"
+sshq fail "quotes inside the word" "PermitRootLogin y\"e\"s\n"
+sshq fail "two quoted halves of one word" "PermitRootLogin \"ye\"'s'\n"
+sshq fail "quoted value after an equals sign" "PermitRootLogin='yes'\n"
+sshq fail "quoted value then a real comment" "PermitRootLogin 'yes' # why\n"
+sshq fail "quoted value, upper case" "PermitRootLogin 'YES'\n"
+sshq weak "single-quoted weak X11Forwarding" "X11Forwarding 'yes'\n"
+sshq weak "quoted weak cipher" "Ciphers \"3des-cbc\"\n"
+sshq weak "single-quoted weak cipher list with a plus" "Ciphers '+3des-cbc'\n"
+sshq weak "quoted weak MAC" "MACs \"hmac-md5\"\n"
+sshq weak "quoted weak grace time" "LoginGraceTime '120'\n"
+sshq clean "quoted hardened values" "PermitRootLogin 'no'\nPasswordAuthentication \"no\"\nX11Forwarding 'no'\n"
+# Arguments sshd refuses: the file does not say what it appears to say, so this is a parse problem, never a pass.
+sshq parse "a quoted value that holds a comment sign" "PermitRootLogin \"yes #\"\n"
+sshq parse "two arguments, yes then no" "PermitRootLogin yes no\n"
+sshq parse "two arguments, no then yes" "PermitRootLogin no yes\n"
+sshq parse "no argument" "PermitRootLogin\n"
+sshq parse "a comment where the argument should be" "PermitRootLogin # yes\n"
+sshq parse "unterminated single quote" "PermitRootLogin 'yes\n"
+sshq parse "unterminated double quote" "PermitRootLogin \"yes\n"
+sshq parse "text after the closing quote" "PermitRootLogin \"yes\"x\n"
+sshq parse "a comment sign inside a word is not a comment" "PermitRootLogin yes#\n"
+sshq parse "an escaped blank joins two words" "PermitRootLogin yes\\\\ no\n"
+sshq parse "an escaped quote stays part of the value" "PermitRootLogin \\\\\"yes\\\\\"\n"
+sshq parse "PermitRootLogin maybe" "PermitRootLogin maybe\n"
+sshq parse "PasswordAuthentication on" "PasswordAuthentication on\n"
+sshq parse "PasswordAuthentication off" "PasswordAuthentication off\n"
+sshq parse "PermitEmptyPasswords 1" "PermitEmptyPasswords 1\n"
+sshq parse "X11Forwarding enabled" "X11Forwarding enabled\n"
+sshq parse "KbdInteractiveAuthentication 1" "KbdInteractiveAuthentication 1\n"
+sshq parse "AllowAgentForwarding true" "AllowAgentForwarding true\n"
+sshq parse "AllowTcpForwarding sometimes" "AllowTcpForwarding sometimes\n"
+sshq parse "MaxAuthTries many" "MaxAuthTries many\n"
+sshq parse "MaxAuthTries 3.5" "MaxAuthTries 3.5\n"
+sshq parse "LogLevel LOUD" "LogLevel LOUD\n"
+sshq parse "Ciphers that is only commas" "Ciphers ,,\n"
+sshq parse "Ciphers that is only a plus" "Ciphers +\n"
+sshq parse "Ciphers in upper case (sshd names are case sensitive)" "Ciphers 3DES-CBC\n"
+sshq parse "MACs in upper case" "MACs HMAC-MD5\n"
+sshq weak "an empty entry between ciphers is tolerated by sshd and the weak cipher is still judged" "Ciphers aes256-ctr,,3des-cbc\n"
+sshq weak "a trailing comma after a weak cipher" "Ciphers 3des-cbc,\n"
+sshq clean "a trailing comma after a strong cipher" "Ciphers aes256-ctr,\n"
+sshq weak "MACs with an empty entry" "MACs hmac-md5,,hmac-sha2-256\n"
+sshq weak "MaxAuthTries with a plus sign (sshd accepts it)" "MaxAuthTries +5\n"
+sshq clean "MaxAuthTries 0 and a plus sign" "MaxAuthTries +3\nLoginGraceTime 20\n"
+sshq weak "MaxAuthTries with leading zeros" "MaxAuthTries 007\n"
+sshq parse "MaxAuthTries negative" "MaxAuthTries -1\n"
+sshq parse "Match all combined with another criterion is refused by sshd" "Match User x all\n  PasswordAuthentication no\n"
+sshq parse "Ciphers split over two arguments" "Ciphers aes256-ctr, 3des-cbc\n"
+sshq parse "MACs split over two arguments" "MACs hmac-sha2-256 hmac-md5\n"
+sshq parse "a quoted blank-separated list" "Ciphers \"aes256-ctr 3des-cbc\"\n"
+t="$(rg_tree)"; printf 'PermitRootLogin true\nPermitRootLogin yes\n' | rg_put "$t" etc/ssh/sshd_config; o="$(ssh_run "$t")"
+assert "P-600 a refused line does not hide a later weak one: reported at line 2, and the refusal is reported" "$(rg_locs "$o" FAIL "SSH authentication open" "$t")$(rg_has "$o" WARN "Parser coverage")" "etc/ssh/sshd_config:2 yes"; rm -rf "$t"
+t="$(rg_tree)"; printf 'PermitRootLogin no\nPermitRootLogin true\n' | rg_put "$t" etc/ssh/sshd_config; o="$(ssh_run "$t")"
+assert "P-600 a hardened line then a refused one: a parse problem, no weak finding, no pass" "$(rg_has "$o" FAIL "SSH authentication open")$(rg_has "$o" WARN "Parser coverage")$(rg_has "$o" PASS "P-600")" "noyesno"; rm -rf "$t"
+t="$(rg_tree)"; printf 'PermitRootLogin yes no\n' | rg_put "$t" etc/ssh/sshd_config; o="$(ssh_run "$t")"
+assert "P-600 a parse problem names the file and line, nothing from it" "$(rg_locs "$o" WARN "Parser coverage" "$t")" "etc/ssh/sshd_config:1 "; rm -rf "$t"
+
+# Allow-lists are tokenised the same way: quotes do not hide a wildcard.
+al "a double-quoted wildcard" yes 'AllowUsers "*"'
+al "a single-quoted wildcard" yes "AllowUsers '*'"
+al "a quoted wildcard among named users" yes "AllowUsers bob '*' carol"
+al "a quoted wildcard group" yes "AllowGroups '*'"
+al "a wildcard after a comment sign is not an entry" no "AllowUsers bob # *"
+al "quoted named users only" no "AllowUsers 'bob' \"carol\""
+t="$(rg_tree)"; printf 'AllowUsers\n' | rg_put "$t" etc/ssh/sshd_config; o="$(ssh_run "$t")"
+assert "P-600 an AllowUsers line with no argument is a parse problem" "$(rg_has "$o" WARN "Parser coverage")$(rg_has "$o" PASS "P-600")" "yesno"; rm -rf "$t"
+t="$(rg_tree)"; printf 'AllowUsers "alice\n' | rg_put "$t" etc/ssh/sshd_config; o="$(ssh_run "$t")"
+assert "P-600 an AllowUsers line with an unterminated quote is a parse problem" "$(rg_has "$o" WARN "Parser coverage")$(rg_has "$o" PASS "P-600")" "yesno"; rm -rf "$t"
+
+# Include and Match arguments go through the same tokeniser.
+t="$(rg_tree)"; printf "Include '/etc/ssh/sshd_config.d/*.conf'\nPasswordAuthentication no\n" | rg_put "$t" etc/ssh/sshd_config
+printf 'PasswordAuthentication yes\n' | rg_put "$t" etc/ssh/sshd_config.d/10-a.conf
+assert "P-600 a single-quoted Include is still an Include (the drop-in is read first)" "$(rg_locs "$(ssh_run "$t")" FAIL "SSH authentication open" "$t")" "etc/ssh/sshd_config.d/10-a.conf:1 "; rm -rf "$t"
+t="$(rg_tree)"; printf "PasswordAuthentication yes\nMatch 'all'\n  PasswordAuthentication no\n" | rg_put "$t" etc/ssh/sshd_config
+assert "P-600 Match 'all' (quoted) is Match all: its hardened value makes the earlier weak global line dead" "$(rg_nrec "$(ssh_run "$t")")" "0"; rm -rf "$t"
+t="$(rg_tree)"; printf 'PasswordAuthentication yes\nMatch all extra\n  PasswordAuthentication no\n' | rg_put "$t" etc/ssh/sshd_config; o="$(ssh_run "$t")"
+assert "P-600 Match all with another criterion is not Match all: the global weak line stays flagged" "$(rg_locs "$o" FAIL "SSH authentication open" "$t")" "etc/ssh/sshd_config:1 "
+assert "P-600 ... and sshd refuses that Match line, so it is a parse problem too (RAN)" "$(rg_locs "$o" WARN "Parser coverage" "$t")" "etc/ssh/sshd_config:2 "; rm -rf "$t"
+t="$(rg_tree)"; printf 'Match\n  PasswordAuthentication yes\n' | rg_put "$t" etc/ssh/sshd_config; o="$(ssh_run "$t")"
+assert "P-600 a Match with no criteria is a parse problem and is not a pass" "$(rg_has "$o" WARN "Parser coverage")$(rg_has "$o" PASS "P-600")" "yesno"; rm -rf "$t"
+
+# AllowUsers and AllowGroups inside a Match block: judged with the same any-user predicate, reported at the Match line,
+# and kept out of the global accumulation (RAN: a matching block's list replaces the global one for its connections).
+mal() { # <description> <expected locs> <sshd_config content, printf %b> [<drop-in content>]
+  local t o; t="$(rg_tree)"; printf '%b' "$3" | rg_put "$t" etc/ssh/sshd_config
+  [[ -z "${4:-}" ]] || printf '%b' "$4" | rg_put "$t" etc/ssh/sshd_config.d/10-m.conf
+  o="$(ssh_run "$t")"
+  assert "P-600 Match allow-list: $1" "$(rg_locs "$o" WARN "allow-list" "$t")" "$2"; rm -rf "$t"
+}
+mal "a wildcard AllowUsers in a Match block is reported at the Match line" "etc/ssh/sshd_config:2 " "AllowUsers alice\nMatch Address 10.0.0.0/8\n  AllowUsers *\n"
+mal "a wildcard AllowGroups in a Match block" "etc/ssh/sshd_config:1 " "Match Group staff\n  AllowGroups *\n"
+mal "a user@host wildcard in a Match block" "etc/ssh/sshd_config:1 " "Match User bob\n  AllowUsers *@*\n"
+mal "a quoted wildcard in a Match block" "etc/ssh/sshd_config:1 " "Match User bob\n  AllowUsers '*'\n"
+mal "a wildcard in Match all" "etc/ssh/sshd_config:1 " "Match all\n  AllowUsers *\n"
+mal "a block that holds only negations" "etc/ssh/sshd_config:2 " "AllowUsers alice\nMatch User bob\n  AllowUsers !root\n"
+mal "a block with a named user is not a finding" "" "AllowUsers alice\nMatch User bob\n  AllowUsers bob\n"
+mal "negations beside a named user, on separate lines of one block, are not a finding" "" "Match User bob\n  AllowUsers !root\n  AllowUsers bob\n"
+mal "a named user in a block does not rescue a negations-only global list" "etc/ssh/sshd_config:1 " "AllowUsers !root\nMatch User bob\n  AllowUsers bob\n"
+mal "a named user in the global list does not rescue a negations-only block" "etc/ssh/sshd_config:2 " "AllowUsers alice\nMatch User bob\n  AllowUsers !root\n"
+mal "two blocks: only the offending Match line is reported" "etc/ssh/sshd_config:3 " "Match User a\n  AllowUsers a\nMatch User b\n  AllowUsers *\n"
+mal "the block's wildcard is not also reported at its own line" "etc/ssh/sshd_config:2 " "AllowUsers alice\nMatch User b\n  AllowUsers *\n  AllowUsers carol\n"
+mal "a wildcard in a Match block of an included file is reported at that file's Match line" "etc/ssh/sshd_config.d/10-m.conf:1 " "Include /etc/ssh/sshd_config.d/*.conf\n" "Match User x\n  AllowUsers *\n"
+mal "a Match block in an included file ends with that file: the main file's later wildcard is global" "etc/ssh/sshd_config:2 " "Include /etc/ssh/sshd_config.d/*.conf\nAllowUsers *\n" "Match User x\n  AllowUsers alice\n"
+mal "a global wildcard before a Match block is reported at its own line" "etc/ssh/sshd_config:1 " "AllowUsers *\nMatch User b\n  AllowUsers carol\n"
+
+# LoginGraceTime is a sum of number-and-unit pairs (RAN: 10s20s is 30 seconds, 1m30 is 90, a bare number is seconds).
+for v in 0m30s 10s20s 15s15 0w30 030 30S 0m0s30; do grace no "$v"; done
+for v in 10s21s 15s16 1m30s 1m30 0s 00 1M 1d 0m31s 1w; do grace yes "$v"; done
+gracep() { local t o; t="$(rg_tree)"; printf 'LoginGraceTime %s\n' "$1" | rg_put "$t" etc/ssh/sshd_config; o="$(ssh_run "$t")"
+  assert "LoginGraceTime '$1' is a parse problem, not a number" "$(rg_has "$o" WARN "SSH daemon baseline")$(rg_has "$o" WARN "Parser coverage")$(rg_has "$o" PASS "P-600")" "noyesno"; rm -rf "$t"; }
+for v in abc 30x s30 -5 1mm 1.5m m1 "1m m" "30 30" '""' "'30" 30seconds; do gracep "$v"; done
+t="$(rg_tree)"; printf 'LoginGraceTime 30\n' | rg_put "$t" etc/ssh/sshd_config
+assert "LoginGraceTime 30 is the boundary: not reported" "$(rg_nrec "$(ssh_run "$t")")" "0"; rm -rf "$t"
+t="$(rg_tree)"; printf 'LoginGraceTime 31\n' | rg_put "$t" etc/ssh/sshd_config
+assert "LoginGraceTime 31 is reported at its line" "$(rg_locs "$(ssh_run "$t")" WARN "SSH daemon baseline" "$t")" "etc/ssh/sshd_config:1 "; rm -rf "$t"
+t="$(rg_tree)"; printf 'LoginGraceTime 0\n' | rg_put "$t" etc/ssh/sshd_config
+assert "LoginGraceTime 0 (unlimited) is reported at its line" "$(rg_locs "$(ssh_run "$t")" WARN "SSH daemon baseline" "$t")" "etc/ssh/sshd_config:1 "; rm -rf "$t"
+
+# A selected file that holds nothing the check judges is never a PASS.
+for c in 'Port 22\nSubsystem sftp internal-sftp\n' '# only a comment\n' 'Banner none\nUseDNS no\n'; do
+  t="$(rg_tree)"; printf '%b' "$c" | rg_put "$t" etc/ssh/sshd_config; o="$(ssh_run "$t")"
+  assert "P-600 a file with no audited setting is not a PASS (a SKIP): $(printf '%b' "$c" | head -1)" "$(rg_has "$o" PASS "P-600")$(rg_has "$o" SKIP "P-600")$(rg_nrec "$o")" "noyes0"; rm -rf "$t"
+done
+
+# The file listing is a pipeline of three programs; each exit status counts (find, the path filter, sort).
+real_find="$(command -v find)"; shimf="$(rg_tree)"
+printf '#!/bin/sh\nexit 1\n' > "$shimf/find"; chmod +x "$shimf/find"
+for fx in rings-ssh-bad rings-ssh-clean rings-ssh-empty; do
+  o="$( ( PATH="$shimf:$PATH"; export PATH; rg_full "$(rg 600)" "$RG_FX/$fx" ) )"
+  assert "P-600 a find that fails with no output on $fx ends in the Parser coverage WARN" "$(rg_has "$o" WARN "Parser coverage")" "yes"
+  assert "P-600 a find that fails with no output on $fx records no PASS and no SKIP" "$(printf '%s\n' "$o" | grep -cE '^REC:(PASS|SKIP)\|' | tr -d ' ')" "0"
+done
+printf '#!/bin/sh\n%s "$@"\nexit 1\n' "$real_find" > "$shimf/find"
+for fx in rings-ssh-bad rings-ssh-clean; do
+  o="$( ( PATH="$shimf:$PATH"; export PATH; rg_full "$(rg 600)" "$RG_FX/$fx" ) )"
+  assert "P-600 a find that lists the files and then fails on $fx ends in the Parser coverage WARN" "$(rg_has "$o" WARN "Parser coverage")" "yes"
+  assert "P-600 a find that lists the files and then fails on $fx records no PASS and no SKIP" "$(printf '%s\n' "$o" | grep -cE '^REC:(PASS|SKIP)\|' | tr -d ' ')" "0"
+done
+o="$( ( PATH="$shimf:$PATH"; export PATH; rg_full "$(rg 600)" "$RG_FX/rings-ssh-bad" ) )"
+assert "P-600 a failing find after a full listing still reports what it found" "$(rg_has "$o" FAIL "SSH authentication open")" "yes"
+printf '#!/bin/sh\ncat >/dev/null\nexit 2\n' > "$shimf/sort"; chmod +x "$shimf/sort"; rm -f "$shimf/find"
+for fx in rings-ssh-clean rings-ssh-empty; do
+  o="$( ( PATH="$shimf:$PATH"; export PATH; rg_full "$(rg 600)" "$RG_FX/$fx" ) )"
+  assert "P-600 a sort that fails on $fx ends in the Parser coverage WARN" "$(rg_has "$o" WARN "Parser coverage")" "yes"
+  assert "P-600 a sort that fails on $fx records no PASS and no SKIP" "$(printf '%s\n' "$o" | grep -cE '^REC:(PASS|SKIP)\|' | tr -d ' ')" "0"
+done
+rm -rf "$shimf"
+
+# ===========================================================================
 # P-601 Kernel Hardening Parameters
 # ===========================================================================
 KB="$RG_FX/rings-sysctl-bad"
@@ -433,24 +622,90 @@ sform no  "kernel.kptr_restrict = 2"
 sform no  "kernel.some_other_key = 0"
 sform no  "net.ipv4.conf.eth0.rp_filter = 0"
 
-# ip_forward = 1 is the point of a router, a gateway, a VPN or a container host.
+# ip_forward = 1 is the point of a router, a gateway, a VPN or a container host. A host class is declared either by an
+# explicit annotation comment directly above the assignment (preston-check: router|gateway|nat|vpn|k8s|kubernetes|
+# docker|container-host) or by a path component that is exactly one of those words. Free comment text is not a
+# declaration: a comment that says "no forwarding" or "forward-looking" is not one.
 rt() { # <expect yes|no> <comment or none> <dir>
   local t; t="$(rg_tree)"
   { [[ "$2" == none ]] || printf '# %s\n' "$2"; printf 'net.ipv4.ip_forward = 1\n'; } | rg_put "$t" "$3/sysctl.d/10-fwd.conf"
   assert "ip_forward: comment '$2' in $3 -> reported: $1" "$(rg_has "$(rg_full "$(rg 601)" "$t")" WARN "Kernel hardening")" "$1"; rm -rf "$t"
 }
 rt yes none etc
-rt no  "This host is a router" etc
-rt no  "NAT gateway for the office" etc
-rt no  "WireGuard VPN endpoint" etc
-rt no  "Kubernetes worker" etc
-rt no  "container host: needed for docker" etc
-rt no  "enable forwarding for the bridge" etc
-rt no  none router
-rt no  none k8s-node
-rt no  none docker-host
+rt yes "This host is a router" etc
+rt yes "NAT gateway for the office" etc
+rt yes "WireGuard VPN endpoint" etc
+rt yes "Kubernetes worker" etc
+rt yes "container host: needed for docker" etc
+rt yes "enable forwarding for the bridge" etc
+rt yes "no forwarding here" etc
+rt yes "forward-looking" etc
+rt yes "container" etc
 rt yes "native mode, generation two, national rules" etc
 rt yes "the internal network design" etc
+rt no  "preston-check: router" etc
+rt no  "preston-check: gateway" etc
+rt no  "preston-check: nat" etc
+rt no  "preston-check: vpn" etc
+rt no  "preston-check: k8s" etc
+rt no  "preston-check: kubernetes" etc
+rt no  "preston-check: docker" etc
+rt no  "preston-check: container-host" etc
+rt no  "preston-check:router" etc
+rt yes "note: preston-check: router (this is the edge box)" etc
+rt yes "preston-check: router (the edge box)" etc
+rt yes "preston-check: router and gateway" etc
+rt yes "preston-check: wireguard" etc
+rt yes "preston-check: routers" etc
+rt yes "preston-check: router-ish" etc
+rt yes "Preston-Check: Router" etc
+rt yes "preston-check: switch" etc
+rt no  none router
+rt no  none gateway
+rt no  none nat
+rt no  none vpn
+rt no  none k8s
+rt no  none kubernetes
+rt no  none docker
+rt no  none container-host
+rt yes none ROUTER
+rt yes none routers
+rt yes none k8s-node
+rt yes none docker-host
+rt yes none my-router
+rt yes none nat64
+rt yes none vpn-client
+rt yes none router-notes
+
+# By file name: the component, minus .conf and a leading NN- ordering prefix, must be exactly the word.
+rp() { # <expect yes|no> <relative path>
+  local t; t="$(rg_tree)"; printf 'net.ipv4.ip_forward = 1\n' | rg_put "$t" "$2"
+  assert "ip_forward: path '$2' -> reported: $1" "$(rg_has "$(rg_full "$(rg 601)" "$t")" WARN "Kernel hardening")" "$1"; rm -rf "$t"
+}
+rp no  etc/sysctl.d/router.conf
+rp no  etc/sysctl.d/90-router.conf
+rp no  etc/sysctl.d/90-vpn.conf
+rp no  etc/sysctl.d/10-container-host.conf
+rp no  hosts/edge-1/router/etc/sysctl.d/10-fwd.conf
+rp yes etc/sysctl.d/90-routers.conf
+rp yes etc/sysctl.d/90-router-notes.conf
+rp yes etc/sysctl.d/router.conf.bak.conf
+rp yes etc/sysctl.d/prerouter.conf
+rp yes etc/sysctl.d/90-k8s-node.conf
+
+# The annotation must be directly above the assignment, and applies to that assignment only.
+t="$(rg_tree)"; printf '# preston-check: router\n\nnet.ipv4.ip_forward = 1\n' | rg_put "$t" etc/sysctl.d/10-a.conf
+assert "ip_forward: an annotation separated by a blank line does not count" "$(rg_has "$(rg_full "$(rg 601)" "$t")" WARN "Kernel hardening")" "yes"; rm -rf "$t"
+t="$(rg_tree)"; printf '# preston-check: router\nkernel.kptr_restrict = 2\nnet.ipv4.ip_forward = 1\n' | rg_put "$t" etc/sysctl.d/10-a.conf
+assert "ip_forward: an annotation is consumed by the assignment directly below it, not the one after" "$(rg_locs "$(rg_full "$(rg 601)" "$t")" WARN "Kernel hardening" "$t")" "etc/sysctl.d/10-a.conf:3 "; rm -rf "$t"
+t="$(rg_tree)"; printf '# preston-check: router\n# the edge box\nnet.ipv4.ip_forward = 1\n' | rg_put "$t" etc/sysctl.d/10-a.conf
+assert "ip_forward: an annotation in the comment block directly above counts" "$(rg_has "$(rg_full "$(rg 601)" "$t")" WARN "Kernel hardening")" "no"; rm -rf "$t"
+t="$(rg_tree)"; printf '# preston-check: router\nnet.ipv4.ip_forward = 0\nnet.ipv4.ip_forward = 1\n' | rg_put "$t" etc/sysctl.d/10-a.conf
+assert "ip_forward: the annotation belongs to the first assignment; a later unannotated 1 is reported" "$(rg_locs "$(rg_full "$(rg 601)" "$t")" WARN "Kernel hardening" "$t")" "etc/sysctl.d/10-a.conf:3 "; rm -rf "$t"
+# A trailing comment is part of the value to sysctl and the kernel refuses it, so it cannot declare anything.
+t="$(rg_tree)"; printf 'net.ipv4.ip_forward = 1 # preston-check: router\n' | rg_put "$t" etc/sysctl.d/10-a.conf
+o="$(rg_full "$(rg 601)" "$t")"
+assert "ip_forward: a trailing annotation is a parse problem, not a declaration and not a pass" "$(rg_has "$o" WARN "Parser coverage")$(rg_has "$o" PASS "P-601")" "yesno"; rm -rf "$t"
 
 t="$(rg_tree)"; printf 'kernel.kptr_restrict 0\n' | rg_put "$t" etc/sysctl.d/10-a.conf
 o="$(rg_full "$(rg 601)" "$t")"
@@ -494,3 +749,135 @@ assert "P-601 scale: no parser failure is reported" "$(rg_has "$o" WARN "Parser 
 t="$(rg_tree)"; mkdir -p "$t/vendor"; cp -R "$KB"/. "$t/vendor/"
 a="$(rg_full "$(rg 601)" "$KB" | grep -E '^REC:' | sort)"; b="$(rg_full "$(rg 601)" "$t/vendor" | grep -E '^REC:' | sort)"
 assert "P-601 a scan root named vendor gives the same records as any other name" "$([[ -n "$a" && "$a" == "$b" ]] && echo yes || echo no)" "yes"; rm -rf "$t"
+
+# ===========================================================================
+# P-601 review round 2: glob keys, value syntax, the listing status, files with nothing judged
+# ===========================================================================
+syst() { # <description> <expected WARN locs> <content, printf %b> [<relative path>]; leaves the output in SYST_OUT
+  local t; t="$(rg_tree)"; printf '%b' "$3" | rg_put "$t" "${4:-etc/sysctl.d/10-a.conf}"
+  SYST_OUT="$(rg_full "$(rg 601)" "$t")"
+  assert "P-601 $1" "$(rg_locs "$SYST_OUT" WARN "Kernel hardening" "$t")" "$2"; rm -rf "$t"
+}
+# syskeys <description> <expected key list, space separated, sorted>: the keys named in the last syst message
+syskeys() { assert "P-601 $1" "$(rg_msg "$SYST_OUT" WARN "Kernel hardening" | sed 's/.*(\(.*\)).*/\1/')" "$2"; }
+F1="etc/sysctl.d/10-a.conf:1 "; F2="etc/sysctl.d/10-a.conf:2 "
+RP_ALL="net.ipv4.conf.all.rp_filter"; RP_DEF="net.ipv4.conf.default.rp_filter"
+
+syst "a glob key weakens every audited key it names, at the glob's line" "$F1" "net.ipv4.conf.*.rp_filter = 0\n"
+syskeys "... and the message names both keys" "$RP_ALL $RP_DEF"
+syst "the slash form of a glob key" "$F1" "net/ipv4/conf/*/rp_filter = 0\n"
+syskeys "... names both keys" "$RP_ALL $RP_DEF"
+syst "? matches exactly one character" "$F1" "net.ipv4.conf.?ll.rp_filter = 0\n"
+syskeys "... only all" "$RP_ALL"
+syst "a partial glob a* matches all and not default" "$F1" "net.ipv4.conf.a*.rp_filter = 0\n"
+syskeys "... only all" "$RP_ALL"
+syst "?? does not match a three-letter name" "" "net.ipv4.conf.??.rp_filter = 0\n"
+syst "a glob that sets the safe value is not a finding" "" "net.ipv4.conf.*.rp_filter = 1\n"
+syst "a glob over accept_redirects = 1" "$F1" "net.ipv4.conf.*.accept_redirects = 1\n"
+syst "a glob for a key that is not audited is not a finding" "" "net.ipv4.conf.*.arp_ignore = 1\nkernel.kptr_restrict = 2\n"
+syst "a glob in a comment is not read" "" "# net.ipv4.conf.*.rp_filter = 0\nkernel.kptr_restrict = 2\n"
+syst "* does not cross a dot: net.* names no audited net key" "" "net.* = 0\nkernel.kptr_restrict = 2\n"
+syst "* does not cross a dot: a short glob names nothing" "" "net.ipv4.*.rp_filter = 0\nkernel.kptr_restrict = 2\n"
+syst "kernel.* = 0 names the three audited kernel keys that sit directly under kernel" "$F1" "kernel.* = 0\n"
+syskeys "... exactly those three" "kernel.dmesg_restrict kernel.kptr_restrict kernel.unprivileged_bpf_disabled"
+syst "a glob with a leading dash is still a glob" "$F1" "-net.ipv4.conf.*.rp_filter = 0\n"
+syst "a glob then a later explicit all = 1: default is still weak, at the glob's line" "$F1" "net.ipv4.conf.*.rp_filter = 0\n$RP_ALL = 1\n"
+syskeys "... only default" "$RP_DEF"
+syst "a glob then explicit all and default: nothing" "" "net.ipv4.conf.*.rp_filter = 0\n$RP_ALL = 1\n$RP_DEF = 2\n"
+syst "an explicit weak value then a later hardening glob: nothing" "" "$RP_ALL = 0\nnet.ipv4.conf.*.rp_filter = 1\n"
+syst "an explicit hardened value then a later weak glob: the later assignment wins" "$F2" "$RP_ALL = 1\nnet.ipv4.conf.*.rp_filter = 0\n"
+syskeys "... for both keys" "$RP_ALL $RP_DEF"
+t="$(rg_tree)"; printf 'net.ipv4.conf.*.rp_filter = 0\n' | rg_put "$t" etc/sysctl.d/10-a.conf; printf '%s = 2\n' "$RP_ALL" | rg_put "$t" etc/sysctl.d/90-b.conf
+o="$(rg_full "$(rg 601)" "$t")"
+assert "P-601 a glob in an earlier file, an explicit key in a later one: default is weak at the glob's line" "$(rg_locs "$o" WARN "Kernel hardening" "$t")" "etc/sysctl.d/10-a.conf:1 "
+assert "P-601 ... and only default is named" "$(rg_msg "$o" WARN "Kernel hardening" | sed 's/.*(\(.*\)).*/\1/')" "$RP_DEF"; rm -rf "$t"
+syst "-key excludes a key from the glob: only all is weak" "$F1" "net.ipv4.conf.*.rp_filter = 0\n-$RP_DEF\n"
+syskeys "... only all" "$RP_ALL"
+syst "-key before the glob excludes it as well" "$F2" "-$RP_DEF\nnet.ipv4.conf.*.rp_filter = 0\n"
+syskeys "... only all" "$RP_ALL"
+syst "excluding both keys leaves nothing" "" "net.ipv4.conf.*.rp_filter = 0\n-$RP_ALL\n-$RP_DEF\n"
+syst "an exclusion does not stop an explicit assignment of the same key" "$F2" "-$RP_ALL\n$RP_ALL = 0\n"
+t="$(rg_tree)"; printf 'kernel.kptr_restrict = 2\n-net.ipv4.conf.default.rp_filter\n' | rg_put "$t" etc/sysctl.d/10-a.conf
+assert "P-601 an exclusion line is not a parse problem and the file passes" "$(rg_has "$(rg_full "$(rg 601)" "$t")" WARN "Parser coverage")$(rg_has "$(rg_full "$(rg 601)" "$t")" PASS "P-601")" "noyes"; rm -rf "$t"
+
+# Values: an audited key must hold a plain decimal number; anything else is a parse problem and does not replace
+# the value in force (the kernel rejects the write), and never a pass.
+sysp() { # <description> <content, printf %b>
+  local t o; t="$(rg_tree)"; printf '%b' "$2" | rg_put "$t" etc/sysctl.d/10-a.conf; o="$(rg_full "$(rg 601)" "$t")"
+  assert "P-601 $1 is a parse problem, never a pass" "$(rg_has "$o" WARN "Parser coverage")$(rg_has "$o" PASS "P-601")$(rg_has "$o" WARN "Kernel hardening")" "yesnono"
+  assert "P-601 $1: the parse problem names the line" "$(rg_locs "$o" WARN "Parser coverage" "$t")" "etc/sysctl.d/10-a.conf:1 "; rm -rf "$t"
+}
+sysp "a word for a value" "kernel.kptr_restrict = off\n"
+sysp "a value with a trailing comment" "kernel.kptr_restrict = 0 # temporary\n"
+sysp "a value with leading zeros" "kernel.kptr_restrict = 00\n"
+sysp "a hexadecimal value" "kernel.kptr_restrict = 0x0\n"
+sysp "a quoted value" "kernel.kptr_restrict = \"0\"\n"
+sysp "an empty value" "kernel.kptr_restrict =\n"
+sysp "a negative value" "kernel.kptr_restrict = -1\n"
+sysp "a decimal value" "kernel.kptr_restrict = 1.0\n"
+sysp "a plus sign" "kernel.kptr_restrict = +0\n"
+sysp "two values for a single-value key" "net.ipv4.ip_forward = 1 1\n"
+sysp "a glob key with a word for a value" "net.ipv4.conf.*.rp_filter = strict\n"
+sysp "a glob key with a trailing comment" "net.ipv4.conf.*.rp_filter = 0 # all of them\n"
+sysp "a bracket glob that the check does not model" "net.ipv4.conf.[a]ll.rp_filter = 0\n"
+t="$(rg_tree)"; printf 'kernel.kptr_restrict = 0\nkernel.kptr_restrict = off\n' | rg_put "$t" etc/sysctl.d/10-a.conf; o="$(rg_full "$(rg 601)" "$t")"
+assert "P-601 a refused line does not replace the value in force: the earlier weak line is reported, with the parse problem" "$(rg_locs "$o" WARN "Kernel hardening" "$t")$(rg_has "$o" WARN "Parser coverage")" "etc/sysctl.d/10-a.conf:1 yes"; rm -rf "$t"
+t="$(rg_tree)"; printf 'kernel.kptr_restrict = 2\nkernel.printk = 4 4 1 7\nvm.overcommit_ratio = lots\n' | rg_put "$t" etc/sysctl.d/10-a.conf; o="$(rg_full "$(rg 601)" "$t")"
+assert "P-601 a multi-value or unaudited key with a non-number is not a parse problem" "$(rg_has "$o" WARN "Parser coverage")$(rg_has "$o" PASS "P-601")" "noyes"; rm -rf "$t"
+
+# A selected sysctl file that sets no audited key is never a PASS.
+for c in 'vm.swappiness = 10\n' 'kernel.printk = 4 4 1 7\nfs.file-max = 1000000\n' 'net.core.somaxconn = 1024\n'; do
+  t="$(rg_tree)"; printf '%b' "$c" | rg_put "$t" etc/sysctl.d/10-a.conf; o="$(rg_full "$(rg 601)" "$t")"
+  assert "P-601 a sysctl file with no audited key is not a PASS (a SKIP): $(printf '%b' "$c" | head -1)" "$(rg_has "$o" PASS "P-601")$(rg_has "$o" SKIP "P-601")$(rg_nrec "$o")" "noyes0"; rm -rf "$t"
+done
+
+# Hostile globs finish inside the limit (an iterative matcher; the check is killed at 20 s).
+RG_RUN_SCRIPT=""
+IFS= read -r -d '' RG_RUN_SCRIPT <<'RGEOS' || true
+unset -f grep 2>/dev/null || true
+record() { printf 'REC:%s|%s|%s\n' "$1" "$2" "$3"; [[ -n "${4:-}" ]] && printf '%s\n' "$4" | sed 's/^/FND:/'; return 0; }
+SOURCE_DIR="$_HARNESS_FIXTURE"
+source "$_HARNESS_CHECK"
+RGEOS
+rg_limited() { # <check_file> <dir>: like rg_full, but a check still running after 20 seconds is killed and prints RG-TIMEOUT
+  local o rc
+  o="$(_HARNESS_FIXTURE="$2" _HARNESS_CHECK="$1" perl -e 'alarm 20; exec @ARGV' bash --noprofile --norc -c "$RG_RUN_SCRIPT" 2>/dev/null)"; rc=$?
+  if [[ "$rc" -eq 142 || "$rc" -eq 124 || "$rc" -eq 14 ]]; then printf 'RG-TIMEOUT\n'; else printf '%s\n' "$o"; fi
+}
+hostile() { # <description> <expected finding locs> <awk BEGIN body building the hostile key into h>
+  local t o; t="$(rg_tree)"; mkdir -p "$t/etc/sysctl.d"
+  awk "function rep(u, n,   s) { s = u; while (length(s) < n * length(u)) s = s s; return substr(s, 1, n * length(u)) } BEGIN { $3; printf \"%s = 0\\n\", h; printf \"net.ipv4.conf.*.rp_filter = 0\\n\" }" > "$t/etc/sysctl.d/10-a.conf"
+  o="$(rg_limited "$(rg 601)" "$t")"
+  assert "P-601 hostile glob ($1) finishes inside the limit" "$(printf '%s\n' "$o" | grep -c RG-TIMEOUT | tr -d ' ')" "0"
+  assert "P-601 hostile glob ($1): it names nothing and the next line is still judged" "$(rg_locs "$o" WARN "Kernel hardening" "$t")" "$2"
+  rm -rf "$t"
+}
+hostile "sixty thousand star-a pairs in one component" "etc/sysctl.d/10-a.conf:2 " 'h = "net.ipv4.conf." rep("*a", 60000) ".rp_filter"'
+hostile "a hundred thousand stars in one component" "etc/sysctl.d/10-a.conf:2 " 'h = "net.ipv4.conf." rep("*", 100000) "x.rp_filter"'
+hostile "a hundred thousand question marks" "etc/sysctl.d/10-a.conf:2 " 'h = "net.ipv4.conf." rep("?", 100000) ".rp_filter"'
+hostile "thirty thousand star components" "etc/sysctl.d/10-a.conf:2 " 'h = "net" rep(".*", 30000) ".rp_filter"'
+hostile "alternating stars and question marks" "etc/sysctl.d/10-a.conf:2 " 'h = "net.ipv4.conf." rep("*?", 40000) "z.rp_filter"'
+
+# The file listing is a pipeline of three programs; each exit status counts (find, the path filter, sort).
+real_find="$(command -v find)"; shimf="$(rg_tree)"
+printf '#!/bin/sh\nexit 1\n' > "$shimf/find"; chmod +x "$shimf/find"
+for fx in rings-sysctl-bad rings-sysctl-clean rings-sysctl-empty; do
+  o="$( ( PATH="$shimf:$PATH"; export PATH; rg_full "$(rg 601)" "$RG_FX/$fx" ) )"
+  assert "P-601 a find that fails with no output on $fx ends in the Parser coverage WARN" "$(rg_has "$o" WARN "Parser coverage")" "yes"
+  assert "P-601 a find that fails with no output on $fx records no PASS and no SKIP" "$(printf '%s\n' "$o" | grep -cE '^REC:(PASS|SKIP)\|' | tr -d ' ')" "0"
+done
+printf '#!/bin/sh\n%s "$@"\nexit 1\n' "$real_find" > "$shimf/find"
+for fx in rings-sysctl-bad rings-sysctl-clean; do
+  o="$( ( PATH="$shimf:$PATH"; export PATH; rg_full "$(rg 601)" "$RG_FX/$fx" ) )"
+  assert "P-601 a find that lists the files and then fails on $fx ends in the Parser coverage WARN" "$(rg_has "$o" WARN "Parser coverage")" "yes"
+  assert "P-601 a find that lists the files and then fails on $fx records no PASS and no SKIP" "$(printf '%s\n' "$o" | grep -cE '^REC:(PASS|SKIP)\|' | tr -d ' ')" "0"
+done
+o="$( ( PATH="$shimf:$PATH"; export PATH; rg_full "$(rg 601)" "$RG_FX/rings-sysctl-bad" ) )"
+assert "P-601 a failing find after a full listing still reports what it found" "$(rg_has "$o" WARN "Kernel hardening")" "yes"
+printf '#!/bin/sh\ncat >/dev/null\nexit 2\n' > "$shimf/sort"; chmod +x "$shimf/sort"; rm -f "$shimf/find"
+for fx in rings-sysctl-clean rings-sysctl-empty; do
+  o="$( ( PATH="$shimf:$PATH"; export PATH; rg_full "$(rg 601)" "$RG_FX/$fx" ) )"
+  assert "P-601 a sort that fails on $fx ends in the Parser coverage WARN" "$(rg_has "$o" WARN "Parser coverage")" "yes"
+  assert "P-601 a sort that fails on $fx records no PASS and no SKIP" "$(printf '%s\n' "$o" | grep -cE '^REC:(PASS|SKIP)\|' | tr -d ' ')" "0"
+done
+rm -rf "$shimf"

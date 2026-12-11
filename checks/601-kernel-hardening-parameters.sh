@@ -4,7 +4,7 @@
 schema_version: 1
 id: P-601
 name: Kernel Hardening Parameters
-description: Finds sysctl files that set a weakening value for the kernel parameters a hardened host depends on, after applying sysctl's own precedence (a later assignment replaces an earlier one; drop-ins under sysctl.d are applied in byte order and etc/sysctl.conf after them). Reports an explicit kernel.kptr_restrict, kernel.dmesg_restrict, kernel.unprivileged_bpf_disabled, kernel.yama.ptrace_scope, fs.protected_hardlinks or fs.protected_symlinks of 0, fs.suid_dumpable of 1 or 2, net.ipv4.conf.all.rp_filter or default.rp_filter of 0, net.ipv4.tcp_syncookies of 0, net.ipv4.conf.all or default.accept_redirects of 1, net.ipv4.conf.all.accept_source_route of 1, and net.ipv4.ip_forward of 1 unless the files declare a router, gateway, NAT, VPN, Kubernetes or container host. Keys written with slashes, with a leading dash, and with comments are read; a line with no equals sign is a parse problem, never a pass. Missing keys are not reported.
+description: Finds sysctl files that set a weakening value for the kernel parameters a hardened host depends on, after applying sysctl's own precedence (a later assignment replaces an earlier one; drop-ins under sysctl.d are applied in byte order and etc/sysctl.conf after them). Reports an explicit kernel.kptr_restrict, kernel.dmesg_restrict, kernel.unprivileged_bpf_disabled, kernel.yama.ptrace_scope, fs.protected_hardlinks or fs.protected_symlinks of 0, fs.suid_dumpable of 1 or 2, net.ipv4.conf.all.rp_filter or default.rp_filter of 0, net.ipv4.tcp_syncookies of 0, net.ipv4.conf.all or default.accept_redirects of 1, net.ipv4.conf.all.accept_source_route of 1, and net.ipv4.ip_forward of 1 unless that assignment is declared a router, gateway, NAT, VPN, Kubernetes or container host, which only an annotation comment directly above it (preston-check: router, gateway, nat, vpn, k8s, kubernetes, docker or container-host, and nothing else on the line) or a path component that is exactly one of those words can do; free comment text never does. Keys written with slashes, with a leading dash, and with comments are read; glob keys (net.ipv4.conf.*.rp_filter, * and ? within one dot-separated component) apply to every audited key they match, a later assignment wins over an earlier one, and a bare -key line excludes a key from the globs. A line with no equals sign, or an audited key whose value is not a plain decimal number, is a parse problem, never a pass; a file that sets no audited key is a skip. Missing keys are not reported.
 category: infra-scan
 severity: medium
 languages: any
@@ -126,6 +126,24 @@ _fin_parse_report() {
 # set at all (the cookbook's own run), which a file cannot show. The files are read, not the running kernel: feed
 # sysctl -a output through a file to audit applied values.
 #
+# ip_forward = 1 is reported unless that assignment is declared a router, gateway, NAT, VPN, Kubernetes or container host.
+# Two declarations count and nothing else: an annotation comment directly above the assignment whose whole text is
+# "preston-check:" and one of router, gateway, nat, vpn, k8s, kubernetes, docker, container-host (a blank line, or any
+# assignment, between the comment and the line ends it; other comment lines in the same block do not), and a path
+# component (relative to the scan root) that is exactly one of those words, as a directory or as a file name without
+# .conf and without a leading NN- ordering prefix. Free comment text such as "no forwarding here" or "forward-looking"
+# is not a declaration, and neither is an annotation written after the value: sysctl reads everything after the equals
+# sign as the value and the kernel refuses it, so that line is a parse problem.
+#
+# Values and globs. An audited key (or a glob that names one) must be assigned a plain decimal number: anything else (a
+# word, leading zeros, hexadecimal, a sign, a quote, a trailing comment) is refused by the kernel, so it is a parse
+# problem and does not replace the value in force. A key with a * or ? is a glob in the sense of sysctl.d(5): it is
+# expanded against the audited key list (which is the only list this check cares about), each wildcard stays inside
+# one dot-separated component like a path glob, and the later of the last explicit assignment and the last glob
+# assignment wins; a bare -key line (no equals sign) excludes the key from the globs. READ, not RUN: whether systemd-sysctl
+# lets an explicit key beat an earlier glob regardless of order was not run here. A [ in a key is a bracket glob, which is
+# not modelled and is a parse problem.
+#
 # Files: *.conf whose path (relative to the scan root) contains "sysctl", including sysctl.conf and sysctl.d drop-ins.
 # A file counts as a sysctl file only if it holds a line that looks like a kernel, net, fs or vm key followed by an
 # assignment (or by a bare number, which is a malformed assignment worth reporting), so an unrelated .conf under such a
@@ -133,26 +151,75 @@ _fin_parse_report() {
 # reported, and names arrive as data on stdin, never inside the program or the environment.
 AWK_SYSCTL='
 function emit(kind, loc, detail) { printf "%s\t%s\t%s\n", kind, loc, detail }
-function clear() { split("", val); split("", vloc); rtr = 0 }
-function chk(k, re) { if ((k in val) && val[k] ~ re) emit("WEAK", vloc[k], k) }
-function finish() {
-  chk("kernel.kptr_restrict", "^0$")
-  chk("kernel.dmesg_restrict", "^0$")
-  chk("kernel.unprivileged_bpf_disabled", "^0$")
-  chk("kernel.yama.ptrace_scope", "^0$")
-  chk("fs.protected_hardlinks", "^0$")
-  chk("fs.protected_symlinks", "^0$")
-  chk("fs.suid_dumpable", "^[12]$")
-  chk("net.ipv4.conf.all.rp_filter", "^0$")
-  chk("net.ipv4.conf.default.rp_filter", "^0$")
-  chk("net.ipv4.tcp_syncookies", "^0$")
-  chk("net.ipv4.conf.all.accept_redirects", "^1$")
-  chk("net.ipv4.conf.default.accept_redirects", "^1$")
-  chk("net.ipv4.conf.all.accept_source_route", "^1$")
-  if (!rtr) chk("net.ipv4.ip_forward", "^1$")
+function clear() {
+  split("", val); split("", vloc); split("", vseq); split("", vhost)
+  split("", gv); split("", gloc); split("", gseq); split("", ghost); split("", excl)
+  seq = 0
+}
+function hostword(w) { return (w == "router" || w == "gateway" || w == "nat" || w == "vpn" || w == "k8s" || w == "kubernetes" || w == "docker" || w == "container-host") }
+# A host class is declared by a path component that is exactly one of the words (a directory, or the file name without
+# .conf and an ordering prefix such as 90-), never by what a comment happens to say.
+function pathhost(rel,   n, c, i, b) {
+  n = split(rel, c, "/")
+  for (i = 1; i < n; i++) if (hostword(c[i])) return 1
+  b = c[n]; sub(/\.conf$/, "", b); sub(/^[0-9]+-/, "", b)
+  return hostword(b)
+}
+# ... or by an annotation comment that says nothing else: the whole comment is "preston-check:" and one of the words.
+function annot(t,   s) {
+  s = substr(t, 2); sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s)
+  return (s ~ /^preston-check:[ \t]*(router|gateway|nat|vpn|k8s|kubernetes|docker|container-host)$/)
+}
+# One dot-separated component of a glob against one component of a key: * is any run, ? is one character. Iterative, with
+# a single backtrack point. The pattern is bounded first: it needs at least as many literal and ? characters as the key
+# component has, so a hostile pattern is refused by counting, and runs of stars collapse to one.
+function cglob(p, s,   t, pl, sl, pi, si, star, mark, c) {
+  t = p; gsub(/\*/, "", t); sl = length(s)
+  if (length(t) > sl) return 0
+  gsub(/\*+/, "*", p)
+  pl = length(p); pi = 1; si = 1; star = 0; mark = 0
+  while (si <= sl) {
+    c = (pi <= pl) ? substr(p, pi, 1) : ""
+    if (c == "*") { star = pi; mark = si; pi++ }
+    else if (c != "" && (c == "?" || c == substr(s, si, 1))) { pi++; si++ }
+    else if (star > 0) { pi = star + 1; mark++; si = mark }
+    else return 0
+  }
+  while (pi <= pl && substr(p, pi, 1) == "*") pi++
+  return (pi > pl)
+}
+# A glob does not cross a dot (a path separator to the kernel): the key and the pattern need the same number of components.
+function gmatch(pat, key,   np, nk, pc, kc, i) {
+  nk = split(key, kc, ".")
+  np = split(pat, pc, ".")
+  if (np != nk) return 0
+  for (i = 1; i <= np; i++) if (!cglob(pc[i], kc[i])) return 0
+  return 1
+}
+# The audited keys a key names, in ex[1..n]: the key itself when it is audited, or every audited key a glob matches.
+function expand(k,   i, n) {
+  split("", ex); n = 0
+  if (k !~ /[*?]/) { if (k in isaud) ex[++n] = k; return n }
+  for (i = 1; i <= naud; i++) if (gmatch(k, aud[i])) ex[++n] = aud[i]
+  return n
+}
+# The value in force for a key is the later of the last explicit assignment and the last glob assignment that was not excluded.
+function pick(a) {
+  if (!(a in val) && !(a in gv)) return 0
+  if ((a in val) && (!(a in gv) || vseq[a] > gseq[a])) { eV = val[a]; eL = vloc[a]; eH = vhost[a] }
+  else { eV = gv[a]; eL = gloc[a]; eH = ghost[a] }
+  return 1
+}
+function finish(   i, a) {
+  for (i = 1; i <= naud; i++) {
+    a = aud[i]
+    if (!pick(a)) continue
+    emit("JUDGED", eL, a)
+    if (eV ~ weakre[a]) { if (a == "net.ipv4.ip_forward" && eH) continue; emit("WEAK", eL, a) }
+  }
   clear()
 }
-function procfile(f, rel,   line, nb, rc, i, t, p, k, v, loc, isrel) {
+function procfile(f, rel,   line, nb, rc, i, j, t, p, k, v, loc, isrel, ph, pend, n, a, isg) {
   nb = 0; split("", buf)
   while ((rc = (getline line < f)) > 0) { nb++; buf[nb] = line }
   if (rc < 0) { emit("UNREAD", f, ""); close(f); return }
@@ -160,26 +227,55 @@ function procfile(f, rel,   line, nb, rc, i, t, p, k, v, loc, isrel) {
   isrel = 0
   for (i = 1; i <= nb; i++) {
     t = buf[i]; sub(/^[ \t]+/, "", t)
-    if (t ~ /^-?(kernel|net|fs|vm)[.\/][A-Za-z0-9_.\/-]*([ \t]*=|[ \t]+-?[0-9])/) { isrel = 1; break }
+    if (t ~ /^-?(kernel|net|fs|vm)[.\/][^ \t=]*([ \t]*=|[ \t]+-?[0-9])/) { isrel = 1; break }
   }
   if (!isrel) return
   emit("FILE", f, "")
-  if (tolower(rel) ~ /(^|[^a-z0-9])(router|gateway|nat|vpn|wireguard|kube[a-z]*|k8s|docker|container[a-z]*|forward[a-z]*)([^a-z0-9]|$)/) rtr = 1
+  ph = pathhost(rel); pend = 0
   for (i = 1; i <= nb; i++) {
     loc = f ":" i
-    t = buf[i]; sub(/\r$/, "", t); sub(/^[ \t]+/, "", t)
-    if (t == "") continue
-    if (t ~ /^[#;]/) { if (tolower(t) ~ /(^|[^a-z0-9])(router|gateway|nat|vpn|wireguard|kube[a-z]*|k8s|docker|container[a-z]*|forward[a-z]*)([^a-z0-9]|$)/) rtr = 1; continue }
+    t = buf[i]; sub(/\r$/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+    if (t == "") { pend = 0; continue }
+    if (t ~ /^[#;]/) { if (annot(t)) pend = 1; continue }
     if (t ~ /^\{[%#]/) continue
     p = index(t, "=")
-    if (p == 0) { emit("PARSE", loc, ""); continue }
+    if (p == 0) {
+      if (substr(t, 1, 1) == "-" && t !~ /[ \t]/) {
+        k = substr(t, 2); gsub(/\//, ".", k)
+        n = expand(k)
+        for (j = 1; j <= n; j++) { a = ex[j]; excl[a] = 1; delete gv[a]; delete gloc[a]; delete gseq[a]; delete ghost[a] }
+      } else emit("PARSE", loc, "")
+      pend = 0; continue
+    }
     k = substr(t, 1, p - 1); v = substr(t, p + 1)
     sub(/[ \t]+$/, "", k); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v)
     sub(/^-/, "", k); gsub(/\//, ".", k)
-    val[k] = v; vloc[k] = loc
+    if (index(k, "[") > 0) { emit("PARSE", loc, ""); pend = 0; continue }
+    n = expand(k)
+    if (n > 0) {
+      if (v !~ /^(0|[1-9][0-9]*)$/) emit("PARSE", loc, "")
+      else {
+        seq++; isg = (k ~ /[*?]/)
+        for (j = 1; j <= n; j++) {
+          a = ex[j]
+          if (!isg) { val[a] = v; vloc[a] = loc; vseq[a] = seq; vhost[a] = (pend || ph) ? 1 : 0 }
+          else if (!(a in excl)) { gv[a] = v; gloc[a] = loc; gseq[a] = seq; ghost[a] = (pend || ph) ? 1 : 0 }
+        }
+      }
+    }
+    pend = 0
   }
 }
-BEGIN { FS = "\t" }
+BEGIN {
+  FS = "\t"
+  naud = split("kernel.kptr_restrict kernel.dmesg_restrict kernel.unprivileged_bpf_disabled kernel.yama.ptrace_scope fs.protected_hardlinks fs.protected_symlinks fs.suid_dumpable net.ipv4.conf.all.rp_filter net.ipv4.conf.default.rp_filter net.ipv4.tcp_syncookies net.ipv4.conf.all.accept_redirects net.ipv4.conf.default.accept_redirects net.ipv4.conf.all.accept_source_route net.ipv4.ip_forward", aud, " ")
+  for (i = 1; i <= naud; i++) { isaud[aud[i]] = 1; weakre[aud[i]] = "^0$" }
+  weakre["fs.suid_dumpable"] = "^[12]$"
+  weakre["net.ipv4.conf.all.accept_redirects"] = "^1$"
+  weakre["net.ipv4.conf.default.accept_redirects"] = "^1$"
+  weakre["net.ipv4.conf.all.accept_source_route"] = "^1$"
+  weakre["net.ipv4.ip_forward"] = "^1$"
+}
 $1 == "S" { pfx = $2; next }
 $1 == "F" {
   rel = $2
@@ -215,9 +311,9 @@ _p601_list() {
   for a in "$@"; do [[ "$first" -eq 1 ]] || names+=(-o); names+=(-name "$a"); first=0; done
   _o="$(find "$SRC" -mindepth 1 "${prune[@]}" -type f \( "${names[@]}" \) -print 2>/dev/null \
     | SKIP="$_PQ_SKIP" PFX="$SRC/" awk '{ r = $0; p = ENVIRON["PFX"]; if (index(r, p) == 1) r = substr(r, length(p) + 1); if (r !~ ENVIRON["SKIP"]) print }' \
-    | LC_ALL=C sort; echo "@rc=${PIPESTATUS[1]}")"
+    | LC_ALL=C sort; echo "@rc=${PIPESTATUS[0]}.${PIPESTATUS[1]}.${PIPESTATUS[2]}")"
   _rc="${_o##*@rc=}"
-  [[ "$_rc" == "0" ]] || _fin_note_fail "$SRC"
+  [[ "$_rc" == "0.0.0" ]] || _fin_note_fail "$SRC"
   printf -v "$_var" '%s' "${_o%@rc=*}"
 }
 _p601_all=""
@@ -237,13 +333,16 @@ done <<< "$(printf '%s\n' "$_p601_out" | grep -E "^(UNREAD|PARSE)${_p601_tab}" |
 _p601_weak="$(printf '%s\n' "$_p601_out" | grep "^WEAK${_p601_tab}" | cut -f2 | LC_ALL=C sort -u || true)"
 _p601_keys="$(printf '%s\n' "$_p601_out" | grep "^WEAK${_p601_tab}" | cut -f3 | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
 _p601_files=$(printf '%s\n' "$_p601_out" | grep -c "^FILE${_p601_tab}" || true)
+_p601_judged=$(printf '%s\n' "$_p601_out" | grep -c "^JUDGED${_p601_tab}" || true)
 
 if [[ -n "$_p601_weak" ]]; then
   n=$(printf '%s\n' "$_p601_weak" | grep -c .)
   record "WARN" "P-601 Kernel hardening parameters" "$n explicit weak value(s) after sysctl precedence (${_p601_keys}): these keys limit what hostile code can learn and reach once it runs" "$(printf '%s\n' "$_p601_weak" | _pq_show)"
 elif [[ -z "$_FIN_PARSE_BAD" ]]; then
-  if [[ "$_p601_files" -gt 0 ]]; then
+  if [[ "$_p601_judged" -gt 0 ]]; then
     record "PASS" "P-601 Kernel hardening parameters" "$_p601_files sysctl file(s) read; no explicit weak value among the audited keys (a missing key is not judged)"
+  elif [[ "$_p601_files" -gt 0 ]]; then
+    record "SKIP" "P-601 Kernel hardening parameters" "$_p601_files sysctl file(s) found, none sets an audited key"
   else
     record "SKIP" "P-601 Kernel hardening parameters" "No sysctl configuration found"
   fi

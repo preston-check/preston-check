@@ -125,8 +125,20 @@ _fin_parse_report() {
 # never reported and a clean result is not "hardened". What is reported is an explicit weak value after sshd's
 # precedence has been applied. Not modelled: an Include other than the one that reads sshd_config.d, an Include
 # inside a Match block, and the position of drop-ins relative to a main file that does not Include them (those
-# drop-ins are judged on their own, as intent). sshd accepts only yes and no for flags (RAN: "true" and "1" make it
-# refuse the file), so only yes is weak.
+# drop-ins are judged on their own, as intent).
+#
+# Arguments are split the way sshd splits them (blanks and tabs separate, a single or double quote groups and may sit
+# inside a word, a backslash escapes a quote, a backslash or a blank outside quotes, a hash at the start of an argument
+# ends the line), and an audited keyword must then hold exactly one value sshd accepts. Anything else is a value sshd
+# refuses (RAN: "true", "1", "on", a second argument, an unterminated quote each make it refuse the file) and so says
+# nothing about what the host does: it is a parse problem, ends in the Parser coverage WARN and never in a PASS. The
+# accepted values are yes and no for flags, yes/no/prohibit-password/without-password/forced-commands-only for
+# PermitRootLogin, yes/no/all/local/remote for AllowTcpForwarding, a plain integer for MaxAuthTries, a sum of
+# number-and-unit pairs for LoginGraceTime, the nine log level names for LogLevel and a comma separated list of lower
+# case names (an optional leading + - or ^; empty entries are tolerated by sshd, RAN) for Ciphers and MACs. A Match that
+# combines all with another criterion is refused by sshd and is a parse problem. AllowUsers and AllowGroups inside a Match block are judged on their own
+# (a matching block replaces the global list for its connections, RAN) and reported at the Match line. A file that is
+# selected but sets none of the audited things is a SKIP, never a PASS.
 #
 # Files: sshd_config, sshd_config.* (templates and variants) and *.conf under a directory named sshd_config.d.
 # One awk run reads the whole list (names arrive on stdin as data, never inside the program) and opens each file
@@ -141,47 +153,96 @@ function anyuser(e,   p) {
   if (p > 0) return (wild(substr(e, 1, p - 1)) && wild(substr(e, p + 1)))
   return 0
 }
-function secs(v,   u, n) {
-  if (v !~ /^[0-9]+[smhdwSMHDW]?$/) return -1
-  u = tolower(substr(v, length(v), 1))
-  if (u ~ /[0-9]/) return v + 0
-  n = substr(v, 1, length(v) - 1) + 0
-  if (u == "s") return n
-  if (u == "m") return n * 60
-  if (u == "h") return n * 3600
-  if (u == "d") return n * 86400
-  return n * 604800
+# The arguments of a line the way sshd splits them: blanks and tabs separate, a quote of either kind groups up to the
+# same quote and may sit anywhere in a word, a backslash before a quote or a backslash (or, outside quotes, a blank)
+# is dropped, and a hash at the start of an argument ends the line. Arguments land in targ[1..n]; the count is
+# returned, or -1 for a quote that is never closed.
+function tokenise(s,   n, i, len, c, nx, q, cur) {
+  n = 0; i = 1; len = length(s); split("", targ)
+  while (i <= len) {
+    c = substr(s, i, 1)
+    if (c == " " || c == "\t") { i++; continue }
+    if (c == "#") break
+    q = ""; cur = ""
+    while (i <= len) {
+      c = substr(s, i, 1)
+      if (c == "\\") {
+        nx = substr(s, i + 1, 1)
+        if (nx == SQ || nx == "\"" || nx == "\\" || (q == "" && nx == " ")) { cur = cur nx; i += 2 }
+        else { cur = cur c; i++ }
+        continue
+      }
+      if (q == "" && (c == " " || c == "\t")) break
+      if (q == "" && (c == "\"" || c == SQ)) { q = c; i++; continue }
+      if (q != "" && c == q) { q = ""; i++; continue }
+      cur = cur c; i++
+    }
+    if (q != "") return -1
+    targ[++n] = cur
+  }
+  return n
+}
+# A time as sshd reads it: pairs of digits and an optional unit (s m h d w) that are summed, a bare number being
+# seconds. Returns the total in seconds or -1 when it is not a time.
+function secs(v,   n, u, d, tot) {
+  if (v == "") return -1
+  tot = 0
+  while (v != "") {
+    if (!match(v, /^[0-9]+/)) return -1
+    n = substr(v, 1, RLENGTH) + 0; v = substr(v, RLENGTH + 1); d = 1
+    if (v != "") {
+      u = substr(v, 1, 1); v = substr(v, 2)
+      if (u == "m") d = 60
+      else if (u == "h") d = 3600
+      else if (u == "d") d = 86400
+      else if (u == "w") d = 604800
+      else if (u != "s") return -1
+    }
+    tot += n * d
+  }
+  return tot
 }
 function audited(kw) {
   return (kw == "passwordauthentication" || kw == "permitemptypasswords" || kw == "permitrootlogin" || kw == "kbdinteractiveauthentication" || \
           kw == "x11forwarding" || kw == "allowagentforwarding" || kw == "allowtcpforwarding" || kw == "maxauthtries" || kw == "logingracetime" || \
           kw == "loglevel" || kw == "ciphers" || kw == "macs")
 }
+# 2: open authentication, 1: weakened, 0: fine, -1: a value sshd does not accept (the file would be refused). Cipher and
+# MAC names are case sensitive to sshd (RAN), so they arrive as written; every other value arrives in lower case.
 function weakcode(kw, v,   first, n, a, i, t) {
-  if (kw == "passwordauthentication" || kw == "permitemptypasswords") return (v == "yes") ? 2 : 0
-  if (kw == "permitrootlogin") { if (v == "yes") return 2; if (v == "prohibit-password" || v == "without-password") return 1; return 0 }
-  if (kw == "kbdinteractiveauthentication" || kw == "x11forwarding" || kw == "allowagentforwarding") return (v == "yes") ? 1 : 0
-  if (kw == "allowtcpforwarding") return (v == "yes" || v == "all") ? 1 : 0
-  if (kw == "maxauthtries") return (v ~ /^[0-9]+$/ && v + 0 > 4) ? 1 : 0
-  if (kw == "logingracetime") { n = secs(v); return (n == 0 || n > 30) ? 1 : 0 }
-  if (kw == "loglevel") return (v == "quiet" || v == "fatal" || v == "error") ? 1 : 0
-  if (kw == "ciphers" || kw == "macs") {
-    first = substr(v, 1, 1)
-    if (first == "-") return 0
-    if (first == "+" || first == "^") v = substr(v, 2)
-    n = split(v, a, /[, ]+/)
-    for (i = 1; i <= n; i++) {
-      t = a[i]
-      if (kw == "ciphers") { if (t ~ /-cbc/ || t ~ /^arcfour/) return 1 }
-      else if (t ~ /^hmac-md5/ || t ~ /-96/ || t ~ /^umac-64/ || t ~ /^hmac-sha1($|-etm|@)/) return 1
-    }
-    return 0
+  if (kw == "passwordauthentication" || kw == "permitemptypasswords") { if (v == "yes") return 2; return (v == "no") ? 0 : -1 }
+  if (kw == "kbdinteractiveauthentication" || kw == "x11forwarding" || kw == "allowagentforwarding") { if (v == "yes") return 1; return (v == "no") ? 0 : -1 }
+  if (kw == "permitrootlogin") {
+    if (v == "yes") return 2
+    if (v == "prohibit-password" || v == "without-password") return 1
+    return (v == "no" || v == "forced-commands-only") ? 0 : -1
+  }
+  if (kw == "allowtcpforwarding") {
+    if (v == "yes" || v == "all") return 1
+    return (v == "no" || v == "local" || v == "remote") ? 0 : -1
+  }
+  if (kw == "maxauthtries") { if (v !~ /^[+]?[0-9]+$/) return -1; return (v + 0 > 4) ? 1 : 0 }
+  if (kw == "logingracetime") { n = secs(v); if (n < 0) return -1; return (n == 0 || n > 30) ? 1 : 0 }
+  if (kw == "loglevel") {
+    if (v == "quiet" || v == "fatal" || v == "error") return 1
+    return (v == "info" || v == "verbose" || v == "debug" || v == "debug1" || v == "debug2" || v == "debug3") ? 0 : -1
+  }
+  first = substr(v, 1, 1)
+  if (first == "-" || first == "+" || first == "^") v = substr(v, 2)
+  if (v !~ /^[a-z0-9@._*?,-]+$/ || v !~ /[a-z0-9@._*?-]/) return -1
+  if (first == "-") return 0
+  n = split(v, a, ",")
+  for (i = 1; i <= n; i++) {
+    t = a[i]
+    if (t == "") continue
+    if (kw == "ciphers") { if (t ~ /-cbc/ || t ~ /^arcfour/) return 1 }
+    else if (t ~ /^hmac-md5/ || t ~ /-96/ || t ~ /^umac-64/ || t ~ /^hmac-sha1($|-etm|@)/) return 1
   }
   return 0
 }
 function clear(   ) {
   split("", gseen); split("", gw); split("", gloc); split("", mseen); split("", mw); split("", mloc)
-  split("", plain); split("", negn); split("", negloc)
+  split("", plain); split("", negn); split("", negloc); split("", bp); split("", bn)
   inmatch = 0; matchall = 0; matchloc = ""
 }
 function finish(   kw, w) {
@@ -193,52 +254,79 @@ function finish(   kw, w) {
   for (kw in negn) if (negn[kw] > 0 && plain[kw] == 0) emit("ALLOW", negloc[kw], kw)
   clear()
 }
-function procfile(f,   line, t, kw, rest, loc, ln, rc, w, n, a, i, e, k, sm, sa, sl) {
+# A Match block ends with the next Match line or with the file that holds it. Its allow-lists replace the global ones for
+# the connections it matches (RAN), so each block is judged on its own and never joins the global accumulation.
+function endblock(d,   j, kw) {
+  if (!inmatch) return
+  for (j = 1; j <= 2; j++) {
+    kw = (j == 1) ? "allowusers" : "allowgroups"
+    if (bn[d, kw] > 0 && bp[d, kw] == 0) emit("ALLOW", matchloc, kw)
+    bn[d, kw] = 0; bp[d, kw] = 0
+  }
+}
+function procfile(f,   line, t, kw, kl, rest, loc, ln, rc, w, n, i, e, k, sm, sa, sl, hit) {
   ln = 0
   while ((rc = (getline line < f)) > 0) {
     ln++; loc = f ":" ln
     sub(/\r$/, "", line)
     t = line; sub(/^[ \t]+/, "", t)
     if (t == "" || t ~ /^#/) continue
-    kw = t; sub(/[ \t=].*$/, "", kw); kw = tolower(kw)
-    rest = substr(t, length(kw) + 1)
-    sub(/^[ \t]*=?[ \t]*/, "", rest); sub(/[ \t]+#.*$/, "", rest); sub(/[ \t]+$/, "", rest)
-    gsub(/"/, "", rest); rest = tolower(rest)
+    kw = t; sub(/[ \t=].*$/, "", kw); kl = length(kw); kw = tolower(kw)
+    if (kw == "challengeresponseauthentication") kw = "kbdinteractiveauthentication"
+    if (!(kw == "include" || kw == "match" || kw == "allowusers" || kw == "allowgroups" || audited(kw))) continue
+    rest = substr(t, kl + 1)
+    sub(/^[ \t]*=?[ \t]*/, "", rest)
+    # A line over 64 KiB is not split (the cost grows with the square of its length in some awks): a parse problem.
+    n = (length(rest) > 65536) ? -2 : tokenise(rest)
+    if (kw == "match") {
+      endblock(depth)
+      inmatch = 1; matchloc = loc
+      matchall = (n == 1 && tolower(targ[1]) == "all") ? 1 : 0
+      if (n < 1) emit("PARSE", loc, kw)
+      for (i = 1; i <= n && n > 1; i++) if (tolower(targ[i]) == "all") { emit("PARSE", loc, kw); break }
+      continue
+    }
+    if (n < 1) { emit("PARSE", loc, kw); continue }
     if (kw == "include") {
-      if (rest ~ /sshd_config\.d/ && !incdone && depth == 0 && ndrop > 0) {
+      hit = 0
+      for (i = 1; i <= n; i++) if (tolower(targ[i]) ~ /sshd_config\.d/) hit = 1
+      if (hit && !incdone && depth == 0 && ndrop > 0) {
         incdone = 1; depth = 1; sm = inmatch; sa = matchall; sl = matchloc
         for (k = 1; k <= ndrop; k++) { inmatch = 0; matchall = 0; procfile(drops[k]) }
         inmatch = sm; matchall = sa; matchloc = sl; depth = 0
       }
       continue
     }
-    if (kw == "match") {
-      inmatch = 1; matchall = (rest ~ /^all([ \t]|$)/) ? 1 : 0; matchloc = loc
-      continue
-    }
-    if (kw == "challengeresponseauthentication") kw = "kbdinteractiveauthentication"
     if (kw == "allowusers" || kw == "allowgroups") {
-      if (inmatch) continue
-      n = split(rest, a, /[ \t]+/)
+      emit("JUDGED", loc, kw)
       for (i = 1; i <= n; i++) {
-        e = a[i]
+        e = tolower(targ[i])
         if (e == "") continue
+        if (inmatch) {
+          if (anyuser(e)) emit("ALLOW", matchloc, kw)
+          if (substr(e, 1, 1) == "!") bn[depth, kw]++
+          else bp[depth, kw]++
+          continue
+        }
         if (anyuser(e)) emit("ALLOW", loc, kw)
         if (substr(e, 1, 1) == "!") { negn[kw]++; if (negloc[kw] == "") negloc[kw] = loc }
         else plain[kw]++
       }
       continue
     }
-    if (!audited(kw)) continue
-    w = weakcode(kw, rest)
+    if (n != 1) { emit("PARSE", loc, kw); continue }
+    w = weakcode(kw, (kw == "ciphers" || kw == "macs") ? targ[1] : tolower(targ[1]))
+    if (w < 0) { emit("PARSE", loc, kw); continue }
+    emit("JUDGED", loc, kw)
     if (!inmatch) { if (!(kw in gseen)) { gseen[kw] = 1; gw[kw] = w; gloc[kw] = loc } }
     else if (matchall) { if (!(kw in mseen)) { mseen[kw] = 1; mw[kw] = w; mloc[kw] = matchloc } }
     else if (w > 0) emit("MATCH", matchloc, kw)
   }
   if (rc < 0) emit("UNREAD", f, "")
   close(f)
+  endblock(depth)
 }
-BEGIN { FS = "\t" }
+BEGIN { FS = "\t"; SQ = sprintf("%c", 39) }
 $1 == "M" { nm++; mains[nm] = $2; next }
 $1 == "D" { nd++; alld[nd] = $2; next }
 END {
@@ -272,9 +360,9 @@ _p600_list() {
   for a in "$@"; do [[ "$first" -eq 1 ]] || names+=(-o); names+=(-name "$a"); first=0; done
   _o="$(find "$SRC" -mindepth 1 "${prune[@]}" -type f \( "${names[@]}" \) -print 2>/dev/null \
     | SKIP="$_PQ_SKIP" PFX="$SRC/" awk '{ r = $0; p = ENVIRON["PFX"]; if (index(r, p) == 1) r = substr(r, length(p) + 1); if (r !~ ENVIRON["SKIP"]) print }' \
-    | LC_ALL=C sort; echo "@rc=${PIPESTATUS[1]}")"
+    | LC_ALL=C sort; echo "@rc=${PIPESTATUS[0]}.${PIPESTATUS[1]}.${PIPESTATUS[2]}")"
   _rc="${_o##*@rc=}"
-  [[ "$_rc" == "0" ]] || _fin_note_fail "$SRC"
+  [[ "$_rc" == "0.0.0" ]] || _fin_note_fail "$SRC"
   printf -v "$_var" '%s' "${_o%@rc=*}"
 }
 _p600_all=""
@@ -283,7 +371,7 @@ _p600_main="$(printf '%s\n' "$_p600_all" | grep -E '(^|/)sshd_config(\.[^/]*)?$'
 _p600_drop="$(printf '%s\n' "$_p600_all" | grep -E '/sshd_config\.d/[^/]*\.conf$' || true)"
 
 if [[ -z "$_p600_main" && -z "$_p600_drop" ]]; then
-  record "SKIP" "P-600 SSH daemon baseline" "No sshd configuration found"
+  [[ -n "$_FIN_PARSE_BAD" ]] || record "SKIP" "P-600 SSH daemon baseline" "No sshd configuration found"
 else
   _p600_in=""
   while IFS= read -r _p600_f; do [[ -n "$_p600_f" ]] && _p600_in="${_p600_in}M"$'\t'"${_p600_f}"$'\n'; done <<< "$_p600_main"
@@ -300,7 +388,7 @@ else
   _p600_tab=$'\t'
   while IFS= read -r _p600_u; do
     [[ -n "$_p600_u" ]] && _fin_note_fail "$(printf '%s\n' "$_p600_u" | cut -f2)"
-  done <<< "$(printf '%s\n' "$_p600_out" | grep "^UNREAD${_p600_tab}" || true)"
+  done <<< "$(printf '%s\n' "$_p600_out" | grep -E "^(UNREAD|PARSE)${_p600_tab}" || true)"
 
   _p600_pick() { printf '%s\n' "$_p600_out" | grep "^$1${_p600_tab}" | cut -f2 | LC_ALL=C sort -u || true; }
   _p600_fail="$(_p600_pick FAILAUTH)"
@@ -308,6 +396,7 @@ else
   _p600_match="$(_p600_pick MATCH)"
   _p600_allow="$(_p600_pick ALLOW)"
   _p600_kws="$(printf '%s\n' "$_p600_out" | grep "^MATCH${_p600_tab}" | cut -f3 | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
+  _p600_judged=$(printf '%s\n' "$_p600_out" | grep -c "^JUDGED${_p600_tab}" || true)
 
   _p600_any=0
   if [[ -n "$_p600_fail" ]]; then
@@ -331,7 +420,11 @@ else
     record "WARN" "P-600 SSH allow-list" "$n AllowUsers or AllowGroups line(s) hold an entry that matches every account or a list of negations only: allow-lists accumulate, so one such entry removes the restriction" "$(printf '%s\n' "$_p600_allow" | _pq_show)"
   fi
   if [[ "$_p600_any" -eq 0 && -z "$_FIN_PARSE_BAD" ]]; then
-    record "PASS" "P-600 SSH daemon baseline" "$_p600_n sshd configuration file(s) read; no explicit weak effective setting (a missing key is not judged)"
+    if [[ "$_p600_judged" -gt 0 ]]; then
+      record "PASS" "P-600 SSH daemon baseline" "$_p600_n sshd configuration file(s) read; no explicit weak effective setting (a missing key is not judged)"
+    else
+      record "SKIP" "P-600 SSH daemon baseline" "$_p600_n sshd configuration file(s) found, none sets an audited keyword or an allow-list"
+    fi
   fi
 fi
 
