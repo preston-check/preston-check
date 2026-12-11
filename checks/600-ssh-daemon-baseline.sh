@@ -4,7 +4,7 @@
 schema_version: 1
 id: P-600
 name: SSH Daemon Baseline
-description: Finds sshd configuration whose effective value weakens remote access. It applies sshd's own precedence rather than reading lines in isolation: the first value of a keyword wins (within a file and across the drop-ins an Include reads, in the order the Include places them), AllowUsers and AllowGroups accumulate across lines and files, and a Match block overrides the global value for the connections it matches (and a Match in the main file swallows the lines after it, while one in an included file ends with that file). Reports an effective PasswordAuthentication, PermitEmptyPasswords or PermitRootLogin of yes (FAIL); keyboard-interactive authentication, root key login, X11, agent and TCP forwarding, more than four authentication attempts, a login grace time over 30 seconds or unlimited, reduced logging, and weak ciphers and MACs (WARN); a Match block that sets any of those; and an allow-list with an entry that matches every account or that holds only negations. Missing keys are not reported, and the post-quantum key-exchange order is P-363's.
+description: Finds sshd configuration whose effective value weakens remote access. It applies sshd's own precedence rather than reading lines in isolation: the first value of a keyword wins (within a file and across the drop-ins an Include reads, in the order the Include places them), AllowUsers and AllowGroups accumulate across lines and files, and a Match block overrides the global value for the connections it matches (and a Match in the main file swallows the lines after it, while one in an included file ends with that file). Reports an effective PasswordAuthentication, PermitEmptyPasswords or PermitRootLogin of yes (FAIL); keyboard-interactive authentication, root key login, X11, agent and TCP forwarding, more than four authentication attempts, a login grace time over 30 seconds or unlimited, reduced logging, and weak ciphers and MACs (WARN); a Match block that sets any of those; and an allow-list with an entry that matches every account or that holds only negations. The keyword is read as sshd reads it (a quoted keyword is judged, a form sshd refuses is a parse problem). Missing keys are not reported, and the post-quantum key-exchange order is P-363's.
 category: infra-scan
 severity: high
 languages: any
@@ -140,6 +140,25 @@ _fin_parse_report() {
 # (a matching block replaces the global list for its connections, RAN) and reported at the Match line. A file that is
 # selected but sets none of the audited things is a SKIP, never a PASS.
 #
+# The keyword is split off the way sshd splits it, by one function (kwsplit, over sd, the same algorithm as sshd's
+# strdelim) used at the one place a keyword is compared; every keyword the check knows (Include, Match, AllowUsers,
+# AllowGroups, the twelve audited keywords and the ChallengeResponseAuthentication alias) is compared only after it.
+# RAN against OpenSSH 10.0p2 with sshd -T -f: a double quote is a delimiter, not a character of the word. "KW" yes,
+# "KW"<TAB>yes, "KW"yes (no separator), "KW" "yes", leading blanks or a tab before the quoted word and a trailing comment
+# are all honoured, in upper case too; a quote inside the word cuts it there, so Permit"RootLogin" is PermitRootLogin
+# while Per"mit"RootLogin (the keyword Permit), "PermitRoot"Login (PermitRoot), PermitRootLogin" "yes (the keyword
+# "PermitRootLogin " with a blank), "Permit RootLogin" and "KW"" yes (invalid quotes) are refused; after a quoted keyword
+# the separator skipping of an unquoted one does not happen, so "KW"=yes and "KW" = yes hand sshd the value =yes and =,
+# which it refuses, where KW = yes, KW=yes and KW =yes are honoured and KW==yes is refused; an empty first token is
+# skipped once (leading blanks, a leading =, "" and ""KW are all skipped, so =KW yes and "" KW yes are honoured and
+# "" "" KW yes is ignored); a quote with no partner at the start of a line makes sshd ignore the whole line without a
+# word; a keyword that starts with # after unquoting is a comment; single quotes are not delimiters, so 'KW' yes is
+# refused; blanks, tabs and a form feed at the end of a line are stripped. The check follows each of these. A keyword it
+# does not know is skipped as before (the list of sshd keywords varies by version, and DenyUsers and the like are not
+# audited), except that a keyword sshd would refuse because of a quote (one cut by a quote, glued to text after its
+# closing quote, holding a blank or a single quote) and a quote with no partner are parse problems, so such a file can
+# never be a PASS. A line that sshd refuses for another reason is already a parse problem through its value.
+#
 # Files: sshd_config, sshd_config.* (templates and variants) and *.conf under a directory named sshd_config.d.
 # One awk run reads the whole list (names arrive on stdin as data, never inside the program) and opens each file
 # itself, so neither the number of files nor the length of their names can exhaust the argument or environment
@@ -181,6 +200,43 @@ function tokenise(s,   n, i, len, c, nx, q, cur) {
     targ[++n] = cur
   }
   return n
+}
+# One token of a line the way strdelim in sshd cuts it: the first of blank, tab, carriage return, double quote or = ends
+# the word. A double quote at that point removes itself and runs to the next double quote, so the token is the text
+# before the quote joined to the text inside it (no partner: sshd ignores the line, return 0), and nothing is skipped
+# after the closing quote but blanks. Any other end skips the blanks after it and then one = (unless the word itself
+# ended at an =) and the blanks after that. sd_tok is the token, sd_rest what follows, and sd_q 0 when no quote was used,
+# 1 for a quote that wraps the whole word, 2 for a quote inside it or text glued to the closing quote.
+function sd(s,   i, c, j, r, w, g) {
+  sd_q = 0
+  if (!match(s, /[ \t\r"=]/)) { sd_tok = s; sd_rest = ""; return 1 }
+  i = RSTART; c = substr(s, i, 1)
+  if (c == "\"") {
+    r = substr(s, i + 1); j = index(r, "\"")
+    if (j == 0) return 0
+    sd_tok = substr(s, 1, i - 1) substr(r, 1, j - 1)
+    r = substr(r, j + 1)
+    g = (r != "" && substr(r, 1, 1) !~ /[ \t\r]/)
+    sub(/^[ \t\r]+/, "", r)
+    sd_rest = r; sd_q = (i > 1 || g) ? 2 : 1
+    return 1
+  }
+  w = (c == "=")
+  sd_tok = substr(s, 1, i - 1)
+  r = substr(s, i + 1); sub(/^[ \t\r]+/, "", r)
+  if (!w && substr(r, 1, 1) == "=") { r = substr(r, 2); sub(/^[ \t\r]+/, "", r) }
+  sd_rest = r
+  return 1
+}
+# The keyword of a line and what follows it, as sshd reads them: kwtok and kwrest, kwq from sd. An empty first token is
+# skipped once. Returns 1 for a keyword, 0 when sshd ignores the line (nothing there, or a comment), -1 for a quote with
+# no partner (sshd ignores the line without saying so; the check does not).
+function kwsplit(s) {
+  if (!sd(s)) return -1
+  if (sd_tok == "") { if (!sd(sd_rest)) return -1 }
+  if (sd_tok == "" || substr(sd_tok, 1, 1) == "#") return 0
+  kwtok = sd_tok; kwrest = sd_rest; kwq = sd_q
+  return 1
 }
 # A time as sshd reads it: pairs of digits and an optional unit (s m h d w) that are summed, a bare number being
 # seconds. Returns the total in seconds or -1 when it is not a time.
@@ -264,18 +320,21 @@ function endblock(d,   j, kw) {
     bn[d, kw] = 0; bp[d, kw] = 0
   }
 }
-function procfile(f,   line, t, kw, kl, rest, loc, ln, rc, w, n, i, e, k, sm, sa, sl, hit) {
+function procfile(f,   line, t, kw, kr, rest, loc, ln, rc, w, n, i, e, k, sm, sa, sl, hit) {
   ln = 0
   while ((rc = (getline line < f)) > 0) {
     ln++; loc = f ":" ln
-    sub(/\r$/, "", line)
-    t = line; sub(/^[ \t]+/, "", t)
+    t = line; sub(TRAIL, "", t); sub(/^[ \t]+/, "", t)
     if (t == "" || t ~ /^#/) continue
-    kw = t; sub(/[ \t=].*$/, "", kw); kl = length(kw); kw = tolower(kw)
+    kr = kwsplit(t)
+    if (kr < 0) { emit("PARSE", loc, "quote"); continue }
+    if (kr == 0) continue
+    kw = tolower(kwtok); rest = kwrest
     if (kw == "challengeresponseauthentication") kw = "kbdinteractiveauthentication"
-    if (!(kw == "include" || kw == "match" || kw == "allowusers" || kw == "allowgroups" || audited(kw))) continue
-    rest = substr(t, kl + 1)
-    sub(/^[ \t]*=?[ \t]*/, "", rest)
+    if (!(kw == "include" || kw == "match" || kw == "allowusers" || kw == "allowgroups" || audited(kw))) {
+      if (kwq == 2 || index(kw, SQ) > 0 || index(kw, " ") > 0 || index(kw, "\t") > 0) emit("PARSE", loc, "keyword")
+      continue
+    }
     # A line over 64 KiB is not split (the cost grows with the square of its length in some awks): a parse problem.
     n = (length(rest) > 65536) ? -2 : tokenise(rest)
     if (kw == "match") {
@@ -326,7 +385,7 @@ function procfile(f,   line, t, kw, kl, rest, loc, ln, rc, w, n, i, e, k, sm, sa
   close(f)
   endblock(depth)
 }
-BEGIN { FS = "\t"; SQ = sprintf("%c", 39) }
+BEGIN { FS = "\t"; SQ = sprintf("%c", 39); TRAIL = "[ \t\r" sprintf("%c", 12) "]+$" }
 $1 == "M" { nm++; mains[nm] = $2; next }
 $1 == "D" { nd++; alld[nd] = $2; next }
 END {

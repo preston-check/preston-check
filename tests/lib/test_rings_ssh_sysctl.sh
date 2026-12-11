@@ -42,10 +42,21 @@
 #   RAN  AllowUsers inside Match User bob replaces the list for bob (allowusers *) and not for alice
 #   RAN  Include '/path/*.conf' (single quotes) is an Include
 #   RAN  `Ciphers +3des-cbc` puts the weak cipher in the effective list
-#   NOT RUN  the systemd and nftables statements of the cookbook (other checks' tests);
-#            sysctl semantics were not run against a kernel: the cookbook's own run found the
-#            keys by `sysctl -n` and the parse rules (later wins, leading -, slash keys) are read
-#            from the sysctl.d and sysctl.conf documentation by the cookbook (READ)
+#   RAN  (review round 3) the keyword is cut by strdelim, where a double quote is a delimiter: "KW" yes, "KW"<TAB>yes,
+#        "KW"yes and "KW" "yes" are KW = yes; Permit"RootLogin" is PermitRootLogin; Per"mit"RootLogin, "PermitRoot"Login,
+#        "Permit RootLogin", 'KW' yes, "KW"=yes, "KW" = yes and "KW"" yes are refused; "" KW, ""KW and =KW are
+#        honoured, "" "" KW and "#KW" are ignored, and so is a line that opens a quote it never closes; a form feed
+#        at the end of a line is stripped. 1,256 keyword/separator/quote variants were compared with `sshd -T -f`.
+#   RAN  (review round 3) sysctl precedence, in privileged containers against net.ipv4.conf.{all,default,lo}.rp_filter
+#        (systemd-sysctl 257 and 249, procps sysctl 4.0.4 and 4.0.2, 3.3.17, busybox 1.37): an explicit assignment is
+#        never overridden by a glob, in either order and across files; globs are unsupported by procps 3.3.17 and
+#        busybox; a bare -key keeps a key out of every glob; after an explicit assignment it cancels it under
+#        systemd-sysctl and does nothing under procps. 320 random configurations were applied with systemd-sysctl and
+#        `sysctl --system` and compared with the check's findings.
+#   NOT RUN  the systemd and nftables statements of the cookbook (other checks' tests); a real kernel's own
+#            enforcement of the values; systemd before 249, toybox, and loaders that apply sysctl lines in file
+#            order (none that was run does). The slash-key, leading-dash and comment rules are still READ from the
+#            sysctl.d and sysctl.conf documentation by the cookbook.
 ###############################################################################
 
 echo "--- Security rings tests: P-600 SSH daemon, P-601 kernel parameters ---"
@@ -760,7 +771,7 @@ syst() { # <description> <expected WARN locs> <content, printf %b> [<relative pa
 }
 # syskeys <description> <expected key list, space separated, sorted>: the keys named in the last syst message
 syskeys() { assert "P-601 $1" "$(rg_msg "$SYST_OUT" WARN "Kernel hardening" | sed 's/.*(\(.*\)).*/\1/')" "$2"; }
-F1="etc/sysctl.d/10-a.conf:1 "; F2="etc/sysctl.d/10-a.conf:2 "
+F1="etc/sysctl.d/10-a.conf:1 "; F2="etc/sysctl.d/10-a.conf:2 "; F3="etc/sysctl.d/10-a.conf:3 "
 RP_ALL="net.ipv4.conf.all.rp_filter"; RP_DEF="net.ipv4.conf.default.rp_filter"
 
 syst "a glob key weakens every audited key it names, at the glob's line" "$F1" "net.ipv4.conf.*.rp_filter = 0\n"
@@ -784,8 +795,14 @@ syst "a glob with a leading dash is still a glob" "$F1" "-net.ipv4.conf.*.rp_fil
 syst "a glob then a later explicit all = 1: default is still weak, at the glob's line" "$F1" "net.ipv4.conf.*.rp_filter = 0\n$RP_ALL = 1\n"
 syskeys "... only default" "$RP_DEF"
 syst "a glob then explicit all and default: nothing" "" "net.ipv4.conf.*.rp_filter = 0\n$RP_ALL = 1\n$RP_DEF = 2\n"
-syst "an explicit weak value then a later hardening glob: nothing" "" "$RP_ALL = 0\nnet.ipv4.conf.*.rp_filter = 1\n"
-syst "an explicit hardened value then a later weak glob: the later assignment wins" "$F2" "$RP_ALL = 1\nnet.ipv4.conf.*.rp_filter = 0\n"
+# RAN (review round 3, see the P-601 header): systemd-sysctl 257 and 249 and procps sysctl 4.0.4 and 4.0.2 never let a glob
+# override an explicit assignment of the same key, in either order and across files, so an explicit weak value stays in force
+# after a later hardening glob. The earlier brief ("the later of the two wins") was wrong for every loader that was run.
+syst "an explicit weak value then a later hardening glob: the explicit weak value stays in force (RAN)" "$F1" "$RP_ALL = 0\nnet.ipv4.conf.*.rp_filter = 1\n"
+syskeys "... only all" "$RP_ALL"
+# The same pair the other way round is weak for default under every loader (RAN), and for all only under a loader that
+# applies lines in file order, which none that was run does; both are reported, the second with that caveat.
+syst "an explicit hardened value then a later weak glob: default is weak, and all under a file-order reading" "$F2" "$RP_ALL = 1\nnet.ipv4.conf.*.rp_filter = 0\n"
 syskeys "... for both keys" "$RP_ALL $RP_DEF"
 t="$(rg_tree)"; printf 'net.ipv4.conf.*.rp_filter = 0\n' | rg_put "$t" etc/sysctl.d/10-a.conf; printf '%s = 2\n' "$RP_ALL" | rg_put "$t" etc/sysctl.d/90-b.conf
 o="$(rg_full "$(rg 601)" "$t")"
@@ -881,3 +898,183 @@ for fx in rings-sysctl-clean rings-sysctl-empty; do
   assert "P-601 a sort that fails on $fx records no PASS and no SKIP" "$(printf '%s\n' "$o" | grep -cE '^REC:(PASS|SKIP)\|' | tr -d ' ')" "0"
 done
 rm -rf "$shimf"
+
+# ===========================================================================
+# P-601 review round 3: an explicit key against a glob (RAN, see the P-601 header)
+# ===========================================================================
+# Every call site of "resolve a key to one value from several candidates" in P-601 (the category, not the one reported):
+#   1 explicit against glob (the finding)            2 explicit against explicit      3 glob against glob
+#   4 bare -key against a glob                       5 bare -key against an explicit assignment
+#   6 file order: sysctl.d in byte order, then etc/sysctl.conf      7 the ip_forward host-class declaration per candidate
+# Each is pinned below. Two readings are reported: explicit-wins (every loader that was run) and file order (none was).
+SYST_NOTE="overrides an explicit assignment"
+sysnote() { assert "P-601 $1" "$([[ "$(rg_msg "$SYST_OUT" WARN "Kernel hardening")" == *"$SYST_NOTE"* ]] && echo yes || echo no)" "$2"; }
+
+# 1: explicit against glob, both orders, one file and two files.
+syst "explicit weak all, a later glob names only all and hardens it: still weak (explicit wins)" "$F1" "$RP_ALL = 0\nnet.ipv4.conf.a*.rp_filter = 1\n"
+sysnote "... and that is not a file-order finding, so no caveat" "no"
+syst "a glob that names only all hardens it, then an explicit weak all: weak at the explicit line" "$F2" "net.ipv4.conf.a*.rp_filter = 1\n$RP_ALL = 0\n"
+sysnote "... no caveat" "no"
+syst "explicit hardened all, a later weak glob that names only all: a file-order finding only" "$F2" "$RP_ALL = 1\nnet.ipv4.conf.a*.rp_filter = 0\n"
+sysnote "... carries the caveat that loaders do not apply it" "yes"
+syst "a weak glob that names only all, then an explicit hardened all: nothing" "" "net.ipv4.conf.a*.rp_filter = 0\n$RP_ALL = 1\n"
+syst "explicit weak all and a later weak glob: both lines are reported" "$F1$F2" "$RP_ALL = 0\nnet.ipv4.conf.*.rp_filter = 0\n"
+syskeys "... all at its explicit line and default at the glob" "$RP_ALL $RP_DEF"
+sysnote "... neither is a file-order finding" "no"
+t="$(rg_tree)"; printf '%s = 0\n' "$RP_ALL" | rg_put "$t" etc/sysctl.d/10-a.conf; printf 'net.ipv4.conf.*.rp_filter = 1\n' | rg_put "$t" etc/sysctl.d/90-b.conf
+o="$(rg_full "$(rg 601)" "$t")"
+assert "P-601 an explicit weak all in an earlier file, a hardening glob in a later file: weak at the explicit line" "$(rg_locs "$o" WARN "Kernel hardening" "$t")" "etc/sysctl.d/10-a.conf:1 "; rm -rf "$t"
+t="$(rg_tree)"; printf 'net.ipv4.conf.*.rp_filter = 1\n' | rg_put "$t" etc/sysctl.d/10-a.conf; printf '%s = 0\n' "$RP_ALL" | rg_put "$t" etc/sysctl.d/90-b.conf
+o="$(rg_full "$(rg 601)" "$t")"
+assert "P-601 a hardening glob in an earlier file, an explicit weak all in a later file: weak at the explicit line" "$(rg_locs "$o" WARN "Kernel hardening" "$t")" "etc/sysctl.d/90-b.conf:1 "; rm -rf "$t"
+t="$(rg_tree)"; printf '%s = 0\n' "$RP_ALL" | rg_put "$t" etc/sysctl.d/10-a.conf; printf 'net.ipv4.conf.*.rp_filter = 1\n' | rg_put "$t" etc/sysctl.conf
+o="$(rg_full "$(rg 601)" "$t")"
+assert "P-601 an explicit weak all in sysctl.d, a hardening glob in etc/sysctl.conf (applied after): weak at the explicit line" "$(rg_locs "$o" WARN "Kernel hardening" "$t")" "etc/sysctl.d/10-a.conf:1 "; rm -rf "$t"
+t="$(rg_tree)"; printf 'net.ipv4.conf.*.rp_filter = 0\n' | rg_put "$t" etc/sysctl.d/10-a.conf; printf '%s = 1\n%s = 2\n' "$RP_ALL" "$RP_DEF" | rg_put "$t" etc/sysctl.conf
+o="$(rg_full "$(rg 601)" "$t")"
+assert "P-601 a weak glob in sysctl.d, hardened explicit keys in etc/sysctl.conf: nothing, in either reading" "$(rg_nrec "$o")" "0"; rm -rf "$t"
+syst "the slash form of an explicit key against a dotted glob" "$F1" "net/ipv4/conf/all/rp_filter = 0\nnet.ipv4.conf.*.rp_filter = 1\n"
+syst "a question-mark glob never overrides an explicit weak key" "$F1" "$RP_ALL = 0\nnet.ipv4.conf.?ll.rp_filter = 2\n"
+syst "explicit hardened kernel keys, then kernel.* = 0: bpf is weak under every loader, the other two under a file-order reading" "$F3" "kernel.kptr_restrict = 2\nkernel.dmesg_restrict = 1\nkernel.* = 0\n"
+syskeys "... the three kernel keys, two of them only under file order" "kernel.dmesg_restrict kernel.kptr_restrict kernel.unprivileged_bpf_disabled"
+sysnote "... with the caveat" "yes"
+
+# 2: explicit against explicit, 3: glob against glob (RAN: the later one wins, in both loaders).
+syst "the same key twice: weak then hardened is nothing" "" "$RP_ALL = 0\n$RP_ALL = 1\n"
+syst "the same key twice: hardened then weak is weak at the later line" "$F2" "$RP_ALL = 1\n$RP_ALL = 0\n"
+syst "the same glob twice: weak then hardened is nothing" "" "net.ipv4.conf.*.rp_filter = 0\nnet.ipv4.conf.*.rp_filter = 1\n"
+syst "the same glob twice: hardened then weak is weak at the later line" "$F2" "net.ipv4.conf.*.rp_filter = 1\nnet.ipv4.conf.*.rp_filter = 0\n"
+syst "two different globs naming the same key: the later one wins" "$F2" "net.ipv4.conf.*.rp_filter = 1\nnet.ipv4.conf.a*.rp_filter = 0\n"
+syskeys "... only all" "$RP_ALL"
+
+# 4, 5: bare -key. RAN: it keeps a key out of every glob wherever it sits. After an explicit assignment systemd-sysctl
+# cancels that assignment (the key is never written) and procps leaves it applied, so the explicit weak value is kept
+# in the report: it is applied by one of the two loaders.
+syst "an explicit weak all, then -all: still reported (procps applies it, systemd-sysctl does not)" "$F1" "$RP_ALL = 0\n-$RP_ALL\n"
+syst "-all, then an explicit weak all: reported at the explicit line" "$F2" "-$RP_ALL\n$RP_ALL = 0\n"
+syst "-all keeps a weak glob off all even when the glob comes first" "$F1" "net.ipv4.conf.*.rp_filter = 0\n-$RP_ALL\n"
+syskeys "... only default" "$RP_DEF"
+
+# A file that holds only bare -key lines is a sysctl file too: RAN, a -key line in a file of its own keeps the key out of
+# a glob in another file (systemd-sysctl 257, procps sysctl 4.0.4).
+t="$(rg_tree)"; printf 'net.ipv4.conf.a*.rp_filter = 0\n' | rg_put "$t" etc/sysctl.d/10-a.conf; printf -- '-%s\n' "$RP_ALL" | rg_put "$t" etc/sysctl.d/20-b.conf
+o="$(rg_full "$(rg 601)" "$t")"
+assert "P-601 a -key line alone in a later file keeps the key out of an earlier glob: nothing" "$(rg_nrec "$o")" "0"; rm -rf "$t"
+t="$(rg_tree)"; printf -- '-%s\n' "$RP_ALL" | rg_put "$t" etc/sysctl.d/10-a.conf; printf 'net.ipv4.conf.a*.rp_filter = 0\n' | rg_put "$t" etc/sysctl.d/20-b.conf
+o="$(rg_full "$(rg 601)" "$t")"
+assert "P-601 a -key line alone in an earlier file keeps the key out of a later glob: nothing" "$(rg_nrec "$o")" "0"; rm -rf "$t"
+t="$(rg_tree)"; printf -- '-kernel.printk\n' | rg_put "$t" etc/sysctl.d/10-a.conf; o="$(rg_full "$(rg 601)" "$t")"
+assert "P-601 a sysctl file of bare -key lines only is a SKIP (read, nothing audited), never a PASS" "$(rg_has "$o" SKIP "P-601")$(rg_has "$o" PASS "P-601")$(rg_nrec "$o")" "yesno0"; rm -rf "$t"
+
+# 7: the ip_forward declaration is read per candidate. An annotated explicit assignment is declared; a later unannotated
+# glob that sets the same value is a different line with no declaration of its own.
+syst "an annotated explicit ip_forward, then an unannotated weak glob that names it: a file-order finding at the glob" "$F3" "# preston-check: router\nnet.ipv4.ip_forward = 1\nnet.ipv4.ip_* = 1\n"
+sysnote "... with the caveat" "yes"
+syst "an unannotated weak glob that names ip_forward, then an annotated explicit one: declared, nothing" "" "net.ipv4.ip_* = 1\n# preston-check: router\nnet.ipv4.ip_forward = 1\n"
+
+# The header says what was run and what was not.
+f="$(rg 601)"; hdr="$(sed -n '1,/^PRESTON_META$/p' "$f"; sed -n '/^# Values and globs/,/^AWK_SYSCTL/p' "$f")"
+for needle in "systemd-sysctl 257" "systemd-sysctl 249" "procps sysctl 4.0.4" "procps sysctl 4.0.2" "3.3.17" "busybox" "NOT RUN"; do
+  assert "P-601 the header records the loader: $needle" "$([[ "$hdr" == *"$needle"* ]] && echo yes || echo no)" "yes"
+done
+
+# ===========================================================================
+# P-600 review round 3: the keyword is read the way sshd's strdelim reads it (RAN, OpenSSH_10.0p2, sshd -T -f)
+# ===========================================================================
+# sshd splits the keyword off with strdelim, where a double quote is a delimiter: "KW" yes, "KW"<TAB>yes, "KW"yes and
+# "KW" "yes" are all KW = yes; a quote inside the word cuts it there (Per"mit"RootLogin is the keyword Permit, which
+# sshd refuses, and Permit"RootLogin" is PermitRootLogin); a closing quote is not followed by the separator skipping an
+# unquoted keyword gets ("KW"=yes and "KW" = yes hand sshd the value =yes and =, which it refuses); an empty first token
+# (leading blanks, a leading =, or "") is skipped once, so ""KW yes and =KW yes are honoured and "" "" KW yes is ignored;
+# a quote with no partner at the start of a line makes sshd ignore the line silently; a keyword starting with # after
+# unquoting is a comment; single quotes are not delimiters ('KW' yes is refused); a form feed at the end of a line is
+# stripped. A line sshd refuses is a parse problem, never a pass.
+kwl() { # <description> <fail|weak|parse|none> <line, printf %b>
+  local t o; t="$(rg_tree)"; printf '%b\n' "$3" | rg_put "$t" etc/ssh/sshd_config; o="$(ssh_run "$t")"
+  case "$2" in
+    fail)  assert "P-600 keyword: $1 is honoured, FAIL at line 1" "$(rg_locs "$o" FAIL "SSH authentication open" "$t")" "etc/ssh/sshd_config:1 " ;;
+    weak)  assert "P-600 keyword: $1 is honoured, WARN at line 1" "$(rg_locs "$o" WARN "SSH daemon baseline" "$t")" "etc/ssh/sshd_config:1 " ;;
+    parse) assert "P-600 keyword: $1 is a parse problem at line 1, never a pass and never a finding" "$(rg_locs "$o" WARN "Parser coverage" "$t")$(rg_has "$o" PASS "P-600")$(rg_has "$o" FAIL "SSH authentication open")$(rg_has "$o" WARN "SSH daemon baseline")" "etc/ssh/sshd_config:1 nonono" ;;
+    none)  assert "P-600 keyword: $1 is ignored as sshd ignores it: no finding and no parse problem" "$(rg_nrec "$o")" "0" ;;
+  esac
+  rm -rf "$t"
+}
+kwl 'a double-quoted keyword' fail '"PermitRootLogin" yes'
+kwl 'a quoted keyword and a tab' fail '"PermitRootLogin"\tyes'
+kwl 'a quoted keyword and two blanks' fail '"PermitRootLogin"   yes'
+kwl 'a quoted keyword with no separator' fail '"PermitRootLogin"yes'
+kwl 'a quoted keyword and a quoted value' fail '"PermitRootLogin" "yes"'
+kwl 'a quoted keyword with leading blanks' fail '   "PermitRootLogin" yes'
+kwl 'a quoted keyword with a leading tab' fail '\t"PermitRootLogin" yes'
+kwl 'a quoted keyword and a trailing comment' fail '"PermitRootLogin" yes # why'
+kwl 'a quoted keyword in upper case' fail '"PERMITROOTLOGIN" yes'
+kwl 'a quote that joins two halves of the keyword' fail 'Permit"RootLogin" yes'
+kwl 'an empty quoted token before the keyword' fail '"" PermitRootLogin yes'
+kwl 'an empty quoted token glued to the keyword' fail '""PermitRootLogin yes'
+kwl 'an empty quoted token before a quoted keyword' fail '"" "PermitRootLogin" yes'
+kwl 'a leading equals sign' fail '=PermitRootLogin yes'
+kwl 'a leading equals sign and blanks' fail '  =  PermitRootLogin yes'
+kwl 'a leading equals sign before a quoted keyword' fail '= "PermitRootLogin" yes'
+kwl 'a form feed at the end of the line' fail 'PermitRootLogin yes\f'
+kwl 'a quoted PasswordAuthentication' fail '"PasswordAuthentication" yes'
+kwl 'a quoted PermitEmptyPasswords' fail '"PermitEmptyPasswords" yes'
+kwl 'a quoted ChallengeResponseAuthentication (the alias)' weak '"ChallengeResponseAuthentication" yes'
+# Refused by sshd (RAN): a parse problem, never a pass.
+kwl 'a quoted keyword followed by =value' parse '"PermitRootLogin"=yes'
+kwl 'a quoted keyword followed by " = value"' parse '"PermitRootLogin" = yes'
+kwl 'a quote in the middle of the word' parse 'Per"mit"RootLogin yes'
+kwl 'a keyword cut short by its closing quote' parse '"PermitRoot"Login yes'
+kwl 'a quote pair that swallows the separator' parse 'PermitRootLogin" "yes'
+kwl 'a doubled closing quote' parse '"PermitRootLogin"" yes'
+kwl 'a quoted keyword with a blank inside' parse '"Permit RootLogin" yes'
+kwl 'a single-quoted keyword' parse "'PermitRootLogin' yes"
+kwl 'a quoted keyword with no argument' parse '"PermitRootLogin"'
+kwl 'a quoted keyword with two arguments' parse '"PermitRootLogin" yes no'
+# Silently ignored by sshd (RAN): the check reports the quote with no partner anyway, because the author meant a setting.
+kwl 'a quote with no partner at the start of the line (sshd ignores the whole line)' parse '"PermitRootLogin yes'
+kwl 'a quoted keyword that starts with a hash (a comment to sshd)' none '"#PermitRootLogin" yes'
+kwl 'two empty quoted tokens before the keyword (sshd ignores the line)' none '"" "" PermitRootLogin yes'
+kwl 'a quoted keyword the check does not audit' none '"Banner" /etc/issue'
+kwl 'a comment holding a quote with no partner' none '# "PermitRootLogin yes'
+kwl 'a quoted DenyUsers (not audited, not compared)' none '"DenyUsers" *'
+
+# One call site per keyword compared: the audited table, include, match, allowusers, allowgroups, the Match criterion.
+for kv in 'PasswordAuthentication yes|FAIL|SSH authentication open' 'PermitEmptyPasswords yes|FAIL|SSH authentication open' \
+          'PermitRootLogin yes|FAIL|SSH authentication open' 'KbdInteractiveAuthentication yes|WARN|SSH daemon baseline' \
+          'X11Forwarding yes|WARN|SSH daemon baseline' 'AllowAgentForwarding yes|WARN|SSH daemon baseline' \
+          'AllowTcpForwarding yes|WARN|SSH daemon baseline' 'MaxAuthTries 10|WARN|SSH daemon baseline' \
+          'LoginGraceTime 120|WARN|SSH daemon baseline' 'LogLevel QUIET|WARN|SSH daemon baseline' \
+          'Ciphers aes128-cbc|WARN|SSH daemon baseline' 'MACs hmac-md5|WARN|SSH daemon baseline'; do
+  IFS='|' read -r kvline kvst kvlab <<< "$kv"; kvkw="${kvline%% *}"; kvval="${kvline#* }"
+  t="$(rg_tree)"; printf '"%s" %s\n' "$kvkw" "$kvval" | rg_put "$t" etc/ssh/sshd_config
+  assert "P-600 site audited($kvkw): the quoted keyword is judged" "$(rg_locs "$(ssh_run "$t")" "$kvst" "$kvlab" "$t")" "etc/ssh/sshd_config:1 "; rm -rf "$t"
+done
+t="$(rg_tree)"; printf '"Include" /etc/ssh/sshd_config.d/*.conf\nPasswordAuthentication no\n' | rg_put "$t" etc/ssh/sshd_config
+printf 'PasswordAuthentication yes\n' | rg_put "$t" etc/ssh/sshd_config.d/10-a.conf
+assert "P-600 site include: a quoted Include reads the drop-ins first" "$(rg_locs "$(ssh_run "$t")" FAIL "SSH authentication open" "$t")" "etc/ssh/sshd_config.d/10-a.conf:1 "; rm -rf "$t"
+t="$(rg_tree)"; printf 'Inc"lude" /etc/ssh/sshd_config.d/*.conf\nPasswordAuthentication no\n' | rg_put "$t" etc/ssh/sshd_config
+printf 'PasswordAuthentication yes\n' | rg_put "$t" etc/ssh/sshd_config.d/10-a.conf
+assert "P-600 site include: Include with a quote inside the word is still an Include" "$(rg_locs "$(ssh_run "$t")" FAIL "SSH authentication open" "$t")" "etc/ssh/sshd_config.d/10-a.conf:1 "; rm -rf "$t"
+t="$(rg_tree)"; printf 'PasswordAuthentication yes\n"Match" all\n  PasswordAuthentication no\n' | rg_put "$t" etc/ssh/sshd_config
+assert "P-600 site match: a quoted Match all makes the earlier weak global line dead" "$(rg_nrec "$(ssh_run "$t")")" "0"; rm -rf "$t"
+t="$(rg_tree)"; printf 'PasswordAuthentication no\n"Match" User bob\n  PasswordAuthentication yes\n' | rg_put "$t" etc/ssh/sshd_config
+assert "P-600 site match: a quoted Match User block that weakens a value is reported at its Match line" "$(rg_locs "$(ssh_run "$t")" WARN "Match block" "$t")" "etc/ssh/sshd_config:2 "; rm -rf "$t"
+t="$(rg_tree)"; printf 'PasswordAuthentication yes\n"Match" "ALL"\n  PasswordAuthentication no\n' | rg_put "$t" etc/ssh/sshd_config
+assert "P-600 site match criterion: quoted upper-case ALL after a quoted Match is still all" "$(rg_nrec "$(ssh_run "$t")")" "0"; rm -rf "$t"
+t="$(rg_tree)"; printf 'AllowUsers alice\n"AllowUsers" *\n' | rg_put "$t" etc/ssh/sshd_config
+assert "P-600 site allowusers: a quoted AllowUsers with a wildcard is reported at its own line" "$(rg_locs "$(ssh_run "$t")" WARN "SSH allow-list" "$t")" "etc/ssh/sshd_config:2 "; rm -rf "$t"
+t="$(rg_tree)"; printf '"AllowGroups" *\n' | rg_put "$t" etc/ssh/sshd_config
+assert "P-600 site allowgroups: a quoted AllowGroups with a wildcard is reported" "$(rg_locs "$(ssh_run "$t")" WARN "SSH allow-list" "$t")" "etc/ssh/sshd_config:1 "; rm -rf "$t"
+t="$(rg_tree)"; printf 'Match User bob\n  "AllowUsers" *\n' | rg_put "$t" etc/ssh/sshd_config
+assert "P-600 site allowusers in a block: a quoted AllowUsers inside a Match block is reported at the Match line" "$(rg_locs "$(ssh_run "$t")" WARN "SSH allow-list" "$t")" "etc/ssh/sshd_config:1 "; rm -rf "$t"
+t="$(rg_tree)"; printf 'PasswordAuthentication no\n"PasswordAuthentication" yes\n' | rg_put "$t" etc/ssh/sshd_config
+assert "P-600 first value wins applies to a quoted keyword too: a later quoted weak line is dead" "$(rg_nrec "$(ssh_run "$t")")" "0"; rm -rf "$t"
+t="$(rg_tree)"; printf '"PasswordAuthentication" yes\nPasswordAuthentication no\n' | rg_put "$t" etc/ssh/sshd_config
+assert "P-600 first value wins applies to a quoted keyword too: an earlier quoted weak line is the one in force" "$(rg_locs "$(ssh_run "$t")" FAIL "SSH authentication open" "$t")" "etc/ssh/sshd_config:1 "; rm -rf "$t"
+# A template line the check does not know is skipped silently as before; only a quote-split or quote-holding keyword is a parse problem.
+t="$(rg_tree)"; printf '{%% if hardened %%}\n{{ extra }} yes\nPasswordAuthentication no\n' | rg_put "$t" etc/ssh/sshd_config.j2
+assert "P-600 template lines (braces) are not a parse problem" "$(rg_has "$(ssh_run "$t")" WARN "Parser coverage")" "no"; rm -rf "$t"
+# A very long line is bounded (linear scan, a parse problem past 64 KiB for an audited keyword).
+t="$(rg_tree)"; mkdir -p "$t/etc/ssh"; awk 'BEGIN { s = "\""; for (i = 0; i < 20; i++) s = s s; printf "%s PermitRootLogin yes\n", substr(s, 1, 200000) }' > "$t/etc/ssh/sshd_config"
+o="$(rg_limited "$(rg 600)" "$t")"
+assert "P-600 a 200 KB line of quotes finishes inside the limit" "$(printf '%s\n' "$o" | grep -c RG-TIMEOUT | tr -d ' ')" "0"; rm -rf "$t"

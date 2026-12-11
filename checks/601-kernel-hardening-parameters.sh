@@ -4,7 +4,7 @@
 schema_version: 1
 id: P-601
 name: Kernel Hardening Parameters
-description: Finds sysctl files that set a weakening value for the kernel parameters a hardened host depends on, after applying sysctl's own precedence (a later assignment replaces an earlier one; drop-ins under sysctl.d are applied in byte order and etc/sysctl.conf after them). Reports an explicit kernel.kptr_restrict, kernel.dmesg_restrict, kernel.unprivileged_bpf_disabled, kernel.yama.ptrace_scope, fs.protected_hardlinks or fs.protected_symlinks of 0, fs.suid_dumpable of 1 or 2, net.ipv4.conf.all.rp_filter or default.rp_filter of 0, net.ipv4.tcp_syncookies of 0, net.ipv4.conf.all or default.accept_redirects of 1, net.ipv4.conf.all.accept_source_route of 1, and net.ipv4.ip_forward of 1 unless that assignment is declared a router, gateway, NAT, VPN, Kubernetes or container host, which only an annotation comment directly above it (preston-check: router, gateway, nat, vpn, k8s, kubernetes, docker or container-host, and nothing else on the line) or a path component that is exactly one of those words can do; free comment text never does. Keys written with slashes, with a leading dash, and with comments are read; glob keys (net.ipv4.conf.*.rp_filter, * and ? within one dot-separated component) apply to every audited key they match, a later assignment wins over an earlier one, and a bare -key line excludes a key from the globs. A line with no equals sign, or an audited key whose value is not a plain decimal number, is a parse problem, never a pass; a file that sets no audited key is a skip. Missing keys are not reported.
+description: Finds sysctl files that set a weakening value for the kernel parameters a hardened host depends on, after applying sysctl's own precedence (a later assignment replaces an earlier one; drop-ins under sysctl.d are applied in byte order and etc/sysctl.conf after them). Reports an explicit kernel.kptr_restrict, kernel.dmesg_restrict, kernel.unprivileged_bpf_disabled, kernel.yama.ptrace_scope, fs.protected_hardlinks or fs.protected_symlinks of 0, fs.suid_dumpable of 1 or 2, net.ipv4.conf.all.rp_filter or default.rp_filter of 0, net.ipv4.tcp_syncookies of 0, net.ipv4.conf.all or default.accept_redirects of 1, net.ipv4.conf.all.accept_source_route of 1, and net.ipv4.ip_forward of 1 unless that assignment is declared a router, gateway, NAT, VPN, Kubernetes or container host, which only an annotation comment directly above it (preston-check: router, gateway, nat, vpn, k8s, kubernetes, docker or container-host, and nothing else on the line) or a path component that is exactly one of those words can do; free comment text never does. Keys written with slashes, with a leading dash, and with comments are read; glob keys (net.ipv4.conf.*.rp_filter, * and ? within one dot-separated component) apply to every audited key they match, an explicit assignment of a key is never overridden by a glob wherever the glob sits (systemd-sysctl and procps sysctl both do this), the later of two explicit assignments or of two globs wins, and a bare -key line keeps a key out of every glob. A key that is hardened explicitly and weakened by a later glob is reported too, labelled as a file-order finding, because a loader that applied lines in order would apply the glob. A line with no equals sign, or an audited key whose value is not a plain decimal number, is a parse problem, never a pass; a file that sets no audited key is a skip. Missing keys are not reported.
 category: infra-scan
 severity: medium
 languages: any
@@ -20,7 +20,7 @@ cwe: 16, 1188
 tags: security-rings,ring4-host
 false_positive_rate: low
 performance_class: fast
-origin: The Security Rings Cookbook (written 2026-12-10), chapter 6 recipe 2, reports that a sysctl file states intent and the running kernel is what matters, and that the two drift apart when a file is not applied or a later drop-in overrides it; its hardened file sets twelve keys, and its own audit of a throwaway container's live kernel found five of them failing (kptr_restrict, unprivileged_bpf_disabled, rp_filter, ip_forward and a missing ptrace_scope). The parse rules (a later assignment wins, a leading dash, slash keys, # and ; comments) are the cookbook's reading of the sysctl documentation and were not re-run here. This check reads files, not a kernel.
+origin: The Security Rings Cookbook (written 2026-12-10), chapter 6 recipe 2, reports that a sysctl file states intent and the running kernel is what matters, and that the two drift apart when a file is not applied or a later drop-in overrides it; its hardened file sets twelve keys, and its own audit of a throwaway container's live kernel found five of them failing (kptr_restrict, unprivileged_bpf_disabled, rp_filter, ip_forward and a missing ptrace_scope). The parse rules (a leading dash, slash keys, # and ; comments) are the cookbook's reading of the sysctl documentation and were not re-run here; the glob and exclusion precedence was re-run against systemd-sysctl and procps sysctl (see the comment block above AWK_SYSCTL) and corrects the earlier reading. This check reads files, not a kernel.
 PRESTON_META
 
 echo "P-601: Kernel Hardening Parameters"
@@ -138,15 +138,41 @@ _fin_parse_report() {
 # Values and globs. An audited key (or a glob that names one) must be assigned a plain decimal number: anything else (a
 # word, leading zeros, hexadecimal, a sign, a quote, a trailing comment) is refused by the kernel, so it is a parse
 # problem and does not replace the value in force. A key with a * or ? is a glob in the sense of sysctl.d(5): it is
-# expanded against the audited key list (which is the only list this check cares about), each wildcard stays inside
-# one dot-separated component like a path glob, and the later of the last explicit assignment and the last glob
-# assignment wins; a bare -key line (no equals sign) excludes the key from the globs. READ, not RUN: whether systemd-sysctl
-# lets an explicit key beat an earlier glob regardless of order was not run here. A [ in a key is a bracket glob, which is
-# not modelled and is a parse problem.
+# expanded against the audited key list (which is the only list this check cares about), and each wildcard stays inside
+# one dot-separated component like a path glob. A [ in a key is a bracket glob, which is not modelled and is a parse
+# problem.
+#
+# Which assignment is in force when a key is named more than once. RAN in privileged containers, against
+# net.ipv4.conf.{all,default,lo}.rp_filter, with a glob line and an explicit line in both orders, in one file and in two
+# files, and with etc/sysctl.conf:
+#   RAN  systemd-sysctl 257 (Debian 13), systemd-sysctl 249 (Ubuntu 22.04), procps sysctl 4.0.4 (Debian 13) and
+#        procps sysctl 4.0.2 (Debian 12; procps by `sysctl --system` and `-p`): an explicit assignment of a key is NEVER
+#        overridden by a glob, whichever of the two comes first (sysctl.d(5): "Keys for which an explicit pattern exists
+#        will be excluded from any glob matching"); the later of two explicit assignments wins, the later of two globs
+#        wins, and a glob applies to every key that has no explicit assignment.
+#   RAN  procps sysctl 3.3.17 (Debian 11) and busybox sysctl 1.37 do not support globs: the glob line is refused ("cannot
+#        stat", "unknown key") and an explicit line applies.
+#   RAN  a bare -key line keeps the key out of every glob wherever it sits (systemd-sysctl 257, procps sysctl 4.0.4 and
+#        4.0.2). After an explicit assignment of the same key it cancels that assignment under systemd-sysctl 257 and 249
+#        (the key is never written) and does nothing under procps sysctl (the value stays applied); the explicit value is
+#        kept in the report because one loader applies it.
+#   RAN  systemd-sysctl 257 on Debian did not read /etc/sysctl.conf; `sysctl --system` applies it after sysctl.d, the order
+#        modelled here.
+#   NOT RUN  systemd-sysctl before 249 or a patched one, toybox, and container runtimes or init scripts that apply sysctl
+#        lines themselves.
+# The earlier version of this check let the later of a glob and an explicit line win, which no loader that was run does:
+# `net.ipv4.conf.all.rp_filter = 0` followed by `net.ipv4.conf.*.rp_filter = 1` read as hardened while all stays 0.
+# Two readings are therefore judged for every key, and a weak value under either is reported: explicit-wins (above, an
+# ordinary finding at the line that sets the value) and file order (the later of the last explicit and the last glob
+# assignment wins; no loader that was run does this). A key that is weak only under file order is still reported, at the
+# glob's line, and the message says how many keys are weak only that way, so a hardened explicit line that a later weak
+# glob would undo on a loader that applies lines in order is not read as safe, and nobody is told that systemd-sysctl
+# applies it.
 #
 # Files: *.conf whose path (relative to the scan root) contains "sysctl", including sysctl.conf and sysctl.d drop-ins.
 # A file counts as a sysctl file only if it holds a line that looks like a kernel, net, fs or vm key followed by an
-# assignment (or by a bare number, which is a malformed assignment worth reporting), so an unrelated .conf under such a
+# assignment (or by a bare number, which is a malformed assignment worth reporting) or a bare -key exclusion line (RAN: one in
+# a file of its own keeps the key out of a glob in another file), so an unrelated .conf under such a
 # path is ignored; the awk program reads each file itself, which means an unreadable file is
 # reported, and names arrive as data on stdin, never inside the program or the environment.
 AWK_SYSCTL='
@@ -203,19 +229,21 @@ function expand(k,   i, n) {
   for (i = 1; i <= naud; i++) if (gmatch(k, aud[i])) ex[++n] = aud[i]
   return n
 }
-# The value in force for a key is the later of the last explicit assignment and the last glob assignment that was not excluded.
-function pick(a) {
-  if (!(a in val) && !(a in gv)) return 0
-  if ((a in val) && (!(a in gv) || vseq[a] > gseq[a])) { eV = val[a]; eL = vloc[a]; eH = vhost[a] }
-  else { eV = gv[a]; eL = gloc[a]; eH = ghost[a] }
-  return 1
-}
-function finish(   i, a) {
+# The value in force for a key under the two readings described above: explicit-wins (eV at eL) and file order (oV at oL).
+# The ip_forward host-class declaration belongs to the candidate line, so it is read per reading.
+function finish(   i, a, hasv, hasg, eV, eL, eH, oV, oL, oH, ew, ow) {
   for (i = 1; i <= naud; i++) {
-    a = aud[i]
-    if (!pick(a)) continue
+    a = aud[i]; hasv = (a in val); hasg = (a in gv)
+    if (!hasv && !hasg) continue
+    if (hasv) { eV = val[a]; eL = vloc[a]; eH = vhost[a] }
+    else { eV = gv[a]; eL = gloc[a]; eH = ghost[a] }
+    oV = eV; oL = eL; oH = eH
+    if (hasv && hasg && gseq[a] > vseq[a]) { oV = gv[a]; oL = gloc[a]; oH = ghost[a] }
     emit("JUDGED", eL, a)
-    if (eV ~ weakre[a]) { if (a == "net.ipv4.ip_forward" && eH) continue; emit("WEAK", eL, a) }
+    ew = (eV ~ weakre[a]) && !(a == "net.ipv4.ip_forward" && eH)
+    ow = (oV ~ weakre[a]) && !(a == "net.ipv4.ip_forward" && oH)
+    if (ew) emit("WEAK", eL, a)
+    else if (ow) emit("WEAKO", oL, a)
   }
   clear()
 }
@@ -228,6 +256,7 @@ function procfile(f, rel,   line, nb, rc, i, j, t, p, k, v, loc, isrel, ph, pend
   for (i = 1; i <= nb; i++) {
     t = buf[i]; sub(/^[ \t]+/, "", t)
     if (t ~ /^-?(kernel|net|fs|vm)[.\/][^ \t=]*([ \t]*=|[ \t]+-?[0-9])/) { isrel = 1; break }
+    if (t ~ /^-(kernel|net|fs|vm)[.\/][^ \t=]*[ \t\r]*$/) { isrel = 1; break }
   }
   if (!isrel) return
   emit("FILE", f, "")
@@ -330,14 +359,17 @@ while IFS= read -r _p601_u; do
   [[ -n "$_p601_u" ]] && _fin_note_fail "$(printf '%s\n' "$_p601_u" | cut -f2)"
 done <<< "$(printf '%s\n' "$_p601_out" | grep -E "^(UNREAD|PARSE)${_p601_tab}" || true)"
 
-_p601_weak="$(printf '%s\n' "$_p601_out" | grep "^WEAK${_p601_tab}" | cut -f2 | LC_ALL=C sort -u || true)"
-_p601_keys="$(printf '%s\n' "$_p601_out" | grep "^WEAK${_p601_tab}" | cut -f3 | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
+_p601_weak="$(printf '%s\n' "$_p601_out" | grep -E "^WEAKO?${_p601_tab}" | cut -f2 | LC_ALL=C sort -u || true)"
+_p601_keys="$(printf '%s\n' "$_p601_out" | grep -E "^WEAKO?${_p601_tab}" | cut -f3 | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
+_p601_ord=$(printf '%s\n' "$_p601_out" | grep -c "^WEAKO${_p601_tab}" || true)
+_p601_note=""
+[[ "$_p601_ord" -gt 0 ]] && _p601_note="; $_p601_ord of the keys named are weak only if a later wildcard line overrides an explicit assignment, which systemd-sysctl and procps sysctl do not do but a loader that applies lines in order would"
 _p601_files=$(printf '%s\n' "$_p601_out" | grep -c "^FILE${_p601_tab}" || true)
 _p601_judged=$(printf '%s\n' "$_p601_out" | grep -c "^JUDGED${_p601_tab}" || true)
 
 if [[ -n "$_p601_weak" ]]; then
   n=$(printf '%s\n' "$_p601_weak" | grep -c .)
-  record "WARN" "P-601 Kernel hardening parameters" "$n explicit weak value(s) after sysctl precedence (${_p601_keys}): these keys limit what hostile code can learn and reach once it runs" "$(printf '%s\n' "$_p601_weak" | _pq_show)"
+  record "WARN" "P-601 Kernel hardening parameters" "$n explicit weak value(s) after sysctl precedence (${_p601_keys}): these keys limit what hostile code can learn and reach once it runs${_p601_note}" "$(printf '%s\n' "$_p601_weak" | _pq_show)"
 elif [[ -z "$_FIN_PARSE_BAD" ]]; then
   if [[ "$_p601_judged" -gt 0 ]]; then
     record "PASS" "P-601 Kernel hardening parameters" "$_p601_files sysctl file(s) read; no explicit weak value among the audited keys (a missing key is not judged)"
