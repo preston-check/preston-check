@@ -867,6 +867,14 @@ class TelemetryQuorumTests(unittest.TestCase):
 
 
 class OrchestrateTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # These tests exercise gate routing with minimal fixtures; the lint gate has its own tests (LintGateTests).
+        import orchestrate  # type: ignore[import-not-found]
+
+        patcher = patch.object(orchestrate, "_gate_lint", return_value={"pass": True, "reasons": []})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def _make_check(self, td: Path, bash_body: str, check_id: str = "700") -> Path:
         p = td / f"{check_id}-cve-test-strict.sh"
         p.write_text(
@@ -2379,6 +2387,10 @@ class ProvenanceTests(unittest.TestCase):
         import synthesize  # type: ignore[import-not-found]
 
         self.synthesize, self.orchestrate = synthesize, orchestrate
+        # Routing and provenance are under test here, with minimal fixtures; the lint gate has LintGateTests.
+        patcher = patch.object(orchestrate, "_gate_lint", return_value={"pass": True, "reasons": []})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self._td = tempfile.TemporaryDirectory()
         self.addCleanup(self._td.cleanup)
         self.tmp = Path(self._td.name)
@@ -2741,3 +2753,106 @@ class HeaderIntegrityTests(unittest.TestCase):
         files = sorted(ROOT.glob("checks/**/*.sh")) + sorted(ROOT.glob("ai-addon/**/*.sh"))
         self.assertGreater(len(files), 1000)
         self.assertEqual(_headers_with_hidden_line_boundary(files), [])
+
+
+class LintGateTests(unittest.TestCase):
+    """One model-written check that shellcheck rejects used to fail the workflow's lint step after orchestrate had
+    already promoted the run's other checks, discarding all of them (run 48720280803: SC2034 on an unused variable).
+    The same lint is now a per-candidate gate, so that check alone is rejected and routed to the retry queue."""
+
+    def setUp(self) -> None:
+        os.environ.pop("ANTHROPIC_API_KEY", None)
+        import orchestrate  # type: ignore[import-not-found]
+        import synthesize  # type: ignore[import-not-found]
+
+        self.orchestrate, self.synthesize = orchestrate, synthesize
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.tmp = Path(self._td.name)
+        self.cands = self.tmp / "candidates"
+        self.cands.mkdir()
+
+    def _render(self, body: str, number: int = 700) -> Path:
+        # Rendered the way production renders them, so the metadata is complete.
+        name, content = self.synthesize._render_check_file(
+            _corr("CVE-2026-9999", ["kev"], 0.9),
+            {"name": "strict", "bash_body": body, "rationale": "r"}, number)
+        path = self.cands / name
+        path.write_text(content)
+        return path
+
+    CLEAN = 'hits=$(grep -rn "CVE" "${SOURCE_DIR:-.}" 2>/dev/null | head -5)\nif [[ -n "$hits" ]]; then record "FAIL" "P-700" "found"; else record "PASS" "P-700" "none"; fi'
+    UNUSED = 'hits2=$(grep -rn "SQL" "${SOURCE_DIR:-.}" 2>/dev/null | head -50)\n' + CLEAN
+
+    @unittest.skipUnless(shutil.which("shellcheck"), "shellcheck not installed")
+    def test_a_clean_check_passes_the_lint_gate(self) -> None:
+        res = self.orchestrate._gate_lint(self._render(self.CLEAN))
+        self.assertTrue(res["pass"], res)
+        self.assertEqual(res["shellcheck"], "run")
+
+    @unittest.skipUnless(shutil.which("shellcheck"), "shellcheck not installed")
+    def test_an_unused_variable_fails_the_lint_gate(self) -> None:
+        res = self.orchestrate._gate_lint(self._render(self.UNUSED))
+        self.assertFalse(res["pass"])
+        self.assertTrue(any("SC2034" in r for r in res["reasons"]), res)
+
+    def test_a_check_without_required_metadata_fails_the_lint_gate(self) -> None:
+        bare = self.cands / "700-bare-strict.sh"
+        bare.write_text("#!/bin/bash\n: <<'PRESTON_META'\nschema_version: 1\nid: P-700\nPRESTON_META\n" + self.CLEAN + "\n")
+        res = self.orchestrate._gate_lint(bare)
+        self.assertFalse(res["pass"])
+        self.assertTrue(any(r.startswith("lint-check:") for r in res["reasons"]), res)
+
+    def test_a_missing_shellcheck_is_reported_not_silently_passed(self) -> None:
+        with patch.object(shutil, "which", return_value=None):
+            res = self.orchestrate._gate_lint(self._render(self.CLEAN))
+        self.assertIn("not installed", res["shellcheck"])
+
+    def _process(self, check: Path, lint: dict) -> dict:
+        gates = {
+            "_gate_sandbox": {"pass": True, "validator_version": "0.3.0", "reasons": []},
+            "_gate_validate": {"pass": True, "metrics": {"tpr": 0.9, "fpr": 0.01, "stability": 0.95}, "corpus_hashes": {}},
+            "_gate_adversarial": {"passes": True, "rounds": 1, "transcript_hash": "abc", "synth_model": "m", "adv_model": "o"},
+        }
+        calls: list[str] = []
+
+        def tracked(name: str):
+            def fn(*_a: object, **_k: object) -> dict:
+                calls.append(name)
+                return gates[name]
+            return fn
+
+        (self.tmp / "attestations").mkdir(exist_ok=True)
+        with (
+            patch.object(self.orchestrate, "_gate_sandbox", side_effect=tracked("_gate_sandbox")),
+            patch.object(self.orchestrate, "_gate_lint", return_value=lint),
+            patch.object(self.orchestrate, "_gate_validate", side_effect=tracked("_gate_validate")),
+            patch.object(self.orchestrate, "_gate_adversarial", side_effect=tracked("_gate_adversarial")),
+            patch.object(self.orchestrate, "ATTESTATIONS", self.tmp / "attestations"),
+            patch.object(self.orchestrate, "RETRY_QUEUE", self.tmp / "retry"),
+        ):
+            summary = self.orchestrate.process_candidate(
+                check, {"canonical_id": "CVE-2026-9999", "merged_sources": ["kev"]},
+                self.tmp / "c.tar.gz", self.tmp / "c.tar.gz", dry_run=True)
+        summary["_calls"] = calls
+        return summary
+
+    def test_a_lint_failure_rejects_that_candidate_before_any_model_spend(self) -> None:
+        check = self._render(self.CLEAN)
+        summary = self._process(check, {"pass": False, "reasons": ["shellcheck: SC2034"]})
+        self.assertEqual(summary["outcome"], "rejected:lint")
+        self.assertEqual(summary["_calls"], ["_gate_sandbox"], "validate/adversarial must not run for a lint failure")
+        self.assertTrue((self.tmp / "retry" / check.name).is_file())
+
+    def test_a_lint_pass_continues_to_the_remaining_gates(self) -> None:
+        summary = self._process(self._render(self.CLEAN), {"pass": True, "reasons": []})
+        self.assertEqual(summary["_calls"], ["_gate_sandbox", "_gate_validate", "_gate_adversarial"])
+        self.assertEqual(summary["outcome"], "would-promote")
+
+    def test_one_failing_candidate_does_not_stop_the_others_in_a_run(self) -> None:
+        good, bad = self._render(self.CLEAN, 700), self._render(self.CLEAN, 701)
+        outcomes = {}
+        for check in (bad, good):
+            lint = {"pass": check is good, "reasons": [] if check is good else ["shellcheck: SC2034"]}
+            outcomes[check.name] = self._process(check, lint)["outcome"]
+        self.assertEqual(sorted(outcomes.values()), ["rejected:lint", "would-promote"])
