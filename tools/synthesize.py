@@ -147,6 +147,52 @@ def _sanitize_meta_field(value: str) -> str:
     return sanitized
 
 
+# Records nothing else corroborates (correlator `standalone_only`) may take at most one slot in this many of a run's
+# --max slots (never fewer than one), after every corroborated record has been served.
+STANDALONE_SLOT_DIVISOR = 5
+
+_HELD_ID_RE = re.compile(r"canonical_id=([^;]*);")
+
+
+def _held_key(canonical_id: str) -> str:
+    """The form in which a canonical id is written into, and compared with, a rendered check header."""
+    return _sanitize_meta_field(canonical_id).split(";")[0].strip().casefold()
+
+
+def _header_description(path: Path) -> str:
+    """The description line of the first PRESTON_META block. The generated body after the block is never read:
+    it is model output and must not be able to claim an incident id."""
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except OSError:
+        return ""
+    in_meta = False
+    for line in lines:
+        if not in_meta:
+            in_meta = line.startswith(": <<'PRESTON_META'")
+            continue
+        if line.strip() == "PRESTON_META":
+            break
+        if line.startswith("description:"):
+            return line
+    return ""
+
+
+def _held_canonical_ids(*tiers: Path) -> set[str]:
+    """Canonical ids already turned into checks in these tiers, read from the headers this module renders. The
+    accepted tier ships; the proposed tier holds uncorroborated early warnings. A record in either has been
+    synthesized and must not be paid for again."""
+    held: set[str] = set()
+    for tier in tiers:
+        if not tier.is_dir():
+            continue
+        for f in tier.glob("*.sh"):
+            m = _HELD_ID_RE.search(_header_description(f))
+            if m:
+                held.add(m.group(1).strip().casefold())
+    return held
+
+
 def _stable_hash(s: str) -> str:
     return hashlib.sha256(s.encode("utf-8")).hexdigest()
 
@@ -424,6 +470,11 @@ def process_candidate(candidate: dict, dry_run: bool = False) -> dict:
                 sandbox_rejected += 1
                 continue
             written.append(str(target))
+            # Provenance travels with the file it describes, written from the record itself, so orchestrate never
+            # has to guess a candidate's sources from its filename.
+            (CANDIDATES_DIR / f"{target.stem}.provenance.json").write_text(
+                json.dumps(candidate, indent=2, sort_keys=True)
+            )
             # Write fixture files alongside the check so validate_candidate's
             # fixture-roundtrip gate has real signal. Without these files the
             # gate defaults to fixture_roundtrip=False and rejects the candidate.
@@ -459,22 +510,21 @@ def main() -> int:
     data = json.loads(args.correlated.read_text())
     candidates = data.get("candidates", [])
 
-    accepted_dir = ROOT / "checks" / "community" / "accepted"
-    already_accepted: set[str] = set()
-    if accepted_dir.is_dir():
-        for f in accepted_dir.iterdir():
-            if f.suffix == ".sh":
-                already_accepted.add(f.stem)
+    community = ROOT / "checks" / "community"
+    held = _held_canonical_ids(community / "accepted", community / "proposed")
 
-    def _already_promoted(candidate: dict) -> bool:
-        cid = candidate.get("canonical_id", "").lower().replace(":", "-")
-        return any(cid in stem for stem in already_accepted)
-
-    eligible = [
+    fresh = [
         c for c in candidates
         if c.get("composite_confidence", 0.0) >= args.min_confidence
-        and not _already_promoted(c)
-    ][: args.max]
+        and _held_key(str(c.get("canonical_id", ""))) not in held
+    ]
+    corroborated = [c for c in fresh if not c.get("standalone_only")]
+    standalone = [c for c in fresh if c.get("standalone_only")]
+    eligible = corroborated[: args.max]
+    quota = min(max(1, args.max // STANDALONE_SLOT_DIVISOR), args.max - len(eligible))
+    eligible += standalone[: max(0, quota)]
+    deferred_standalone = len(standalone) - max(0, quota)
+
     summaries: list[dict] = []
     for c in eligible:
         summaries.append(process_candidate(c, dry_run=args.dry_run))
@@ -484,6 +534,7 @@ def main() -> int:
         "model": DEFAULT_MODEL,
         "considered": len(candidates),
         "eligible": len(eligible),
+        "deferred_standalone": max(0, deferred_standalone),
         "processed": len(summaries),
         "summaries": summaries,
     }
@@ -492,6 +543,8 @@ def main() -> int:
         print(json.dumps(out, indent=2))
     else:
         print(f"Synthesized {len(summaries)} candidates (model={DEFAULT_MODEL})")
+        if deferred_standalone > 0:
+            print(f"Deferred {deferred_standalone} uncorroborated standalone records to later runs (quota {max(0, quota)})")
         for s in summaries:
             ok = "OK" if s["ok"] else "FAIL"
             note = " (placeholder)" if s.get("placeholder") else ""

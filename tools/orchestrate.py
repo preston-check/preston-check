@@ -249,7 +249,9 @@ def process_candidate(
     sources = set(candidate_meta.get("merged_sources", []))
     if not sources and candidate_meta.get("source"):
         sources = {candidate_meta["source"]}
-    corroborated = bool(sources & AUTHORITATIVE_SOURCES)
+    # A record that nothing else corroborates is never verified, whatever sources are named on it.
+    uncorroborated_record = bool(candidate_meta.get("standalone_only") or candidate_meta.get("proactive_only"))
+    corroborated = bool(sources & AUTHORITATIVE_SOURCES) and not uncorroborated_record
     summary["corroborated"] = corroborated
     summary["sources"] = sorted(sources)
 
@@ -278,6 +280,21 @@ def _route_to_retry(candidate_check: Path, summary: dict) -> None:
     )
 
 
+def _load_provenance(check: Path) -> dict:
+    """The record synthesize.py wrote beside this exact check. A candidate whose sidecar is missing or unreadable
+    has unknown provenance: it names no sources, so it is held as uncorroborated rather than matched to a record
+    by id, which is how one record's authoritative sources could be attributed to another's check."""
+    sidecar = check.with_name(f"{check.stem}.provenance.json")
+    try:
+        data = json.loads(sidecar.read_text())
+    except (OSError, ValueError):
+        data = None
+    if isinstance(data, dict):
+        return data
+    print(f"[orchestrate] {check.name}: no readable provenance sidecar; treating as uncorroborated", file=sys.stderr)
+    return {"canonical_id": check.stem}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run the end-to-end auto-merge orchestrator.")
     parser.add_argument("--positive-corpus", type=Path, required=True)
@@ -293,18 +310,10 @@ def main() -> int:
         print(f"correlated input missing: {args.correlated}", file=sys.stderr)
         return 1
 
-    correlated = json.loads(args.correlated.read_text()).get("candidates", [])
-    by_id = {c.get("canonical_id", ""): c for c in correlated}
-
-    summaries: list[dict] = []
     candidate_files = sorted(CANDIDATES_DIR.glob("*.sh")) if CANDIDATES_DIR.is_dir() else []
+    summaries: list[dict] = []
     for cf in candidate_files[: args.max_candidates]:
-        cid_match = ""
-        for cid in by_id.keys():
-            if cid.lower().replace("-", "").replace("_", "") in cf.stem.lower().replace("-", "").replace("_", ""):
-                cid_match = cid
-                break
-        meta = by_id.get(cid_match, {"canonical_id": cf.stem})
+        meta = _load_provenance(cf)
         summary = process_candidate(cf, meta, args.positive_corpus, args.negative_corpus, dry_run)
         summaries.append(summary)
 

@@ -47,6 +47,7 @@ from ingest_common import (
     HTTP_TIMEOUT,
     USER_AGENT,
     CandidateRecord,
+    find_cve,
     http_get_json,
     http_get_text,
     http_get_text_ex,
@@ -548,7 +549,7 @@ def _github_trending_fetch(state: dict) -> tuple[list[CandidateRecord], dict]:
                 seen.add(repo_id)
                 state.setdefault("processed_ids", []).append(repo_id)
                 continue
-            cve_match = re.search(r"CVE-\d{4}-\d{4,7}", (item.get("name") or "") + " " + desc)
+            linked_cve = find_cve((item.get("name") or "") + " " + desc)
             rec: CandidateRecord = {
                 "source": "github_trending",
                 "source_id": repo_id,
@@ -563,7 +564,7 @@ def _github_trending_fetch(state: dict) -> tuple[list[CandidateRecord], dict]:
                 "raw": {
                     "stars": item.get("stargazers_count"),
                     "topics": item.get("topics"),
-                    "linked_cve": cve_match.group(0) if cve_match else None,
+                    "linked_cve": linked_cve,
                 },
                 "confidence": 0.55,
                 "proactive": True,
@@ -745,7 +746,7 @@ def _reddit_fetch(state: dict) -> tuple[list[CandidateRecord], dict]:
                 seen.add(pid)
                 state.setdefault("processed_ids", []).append(pid)
                 continue
-            cve_match = re.search(r"CVE-\d{4}-\d{4,7}", title + " " + body)
+            linked_cve = find_cve(title + " " + body)
             rec: CandidateRecord = {
                 "source": "reddit",
                 "source_id": pid,
@@ -761,7 +762,7 @@ def _reddit_fetch(state: dict) -> tuple[list[CandidateRecord], dict]:
                     "subreddit": sub,
                     "score": post.get("score"),
                     "num_comments": post.get("num_comments"),
-                    "linked_cve": cve_match.group(0) if cve_match else None,
+                    "linked_cve": linked_cve,
                 },
                 "confidence": 0.40,
                 "proactive": True,
@@ -805,7 +806,7 @@ def _mastodon_fetch(state: dict) -> tuple[list[CandidateRecord], dict]:
             seen.add(sid)
             state.setdefault("processed_ids", []).append(sid)
             continue
-        cve_match = re.search(r"CVE-\d{4}-\d{4,7}", content)
+        linked_cve = find_cve(content)
         rec: CandidateRecord = {
             "source": "mastodon",
             "source_id": sid,
@@ -820,7 +821,7 @@ def _mastodon_fetch(state: dict) -> tuple[list[CandidateRecord], dict]:
             "raw": {
                 "reblogs": status.get("reblogs_count"),
                 "favourites": status.get("favourites_count"),
-                "linked_cve": cve_match.group(0) if cve_match else None,
+                "linked_cve": linked_cve,
             },
             "confidence": 0.45,
             "proactive": True,
@@ -855,7 +856,7 @@ def _mailing_list_fetch(state: dict) -> tuple[list[CandidateRecord], dict]:
             seen.add(mid)
             state.setdefault("processed_ids", []).append(mid)
             continue
-        cve_match = re.search(r"CVE-\d{4}-\d{4,7}", title)
+        linked_cve = find_cve(title)
         rec: CandidateRecord = {
             "source": "mailing_list",
             "source_id": mid,
@@ -867,7 +868,7 @@ def _mailing_list_fetch(state: dict) -> tuple[list[CandidateRecord], dict]:
             "languages": [],
             "frameworks": ["oss-security"],
             "references": [f"https://www.openwall.com/lists/oss-security/{link}"],
-            "raw": {"link": link, "linked_cve": cve_match.group(0) if cve_match else None},
+            "raw": {"link": link, "linked_cve": linked_cve},
             "confidence": 0.65,
             "proactive": True,
         }
