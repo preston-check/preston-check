@@ -1908,9 +1908,9 @@ rg_nft_case "e: a pipe into nft -f - from cat is nft text" "P-604 Base chain def
 rg_nopass_case 604 "e: a here-document still open at the end of the file" "nftables base chains" fw.sh \
   $'nft -f - <<EOF\nadd table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy drop; }'
 # f. A # inside a parameter expansion is not a comment: the command is not judgeable.
-rg_nft_case "f: \${VAR#x} in an add rule line hides the accept after it" "P-604 Ruleset not judgeable," fw.sh \
+rg_nopass_case 604 "f: \${VAR#x} in an add rule line hides the accept after it" "nftables base chains" fw.sh \
   $'nft add table inet filter\nnft add chain inet filter input \'{ type filter hook input priority 0; policy drop; }\'\nnft add rule inet filter input ${IF#eth} accept'
-rg_nft_case "f: \$# in an add rule line is not judgeable" "P-604 Ruleset not judgeable," fw.sh \
+rg_nopass_case 604 "f: \$# in an add rule line is not judgeable" "nftables base chains" fw.sh \
   $'nft add table inet filter\nnft add chain inet filter input \'{ type filter hook input priority 0; policy drop; }\'\nnft add rule inet filter input iif $# accept'
 rg_nft_case "f: a # after a space is still a comment (the accept is not a rule)" "" fw.sh \
   $'nft add table inet filter\nnft add chain inet filter input \'{ type filter hook input priority 0; policy drop; }\' # nft add rule inet filter input accept'

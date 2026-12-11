@@ -119,6 +119,12 @@ _fin_parse_report() {
 }
 # --- fin-parse:end
 
+# Stated limits. A line scanner cannot judge these, so the file is reported as not judged (Parser coverage, never a PASS)
+# and no parsing is added for them: a line over 4096 characters, an HCL multi-line block comment that opens on a line
+# holding ${ or %{ (quotes nested in an interpolation are not tracked), backtick template strings, a block comment still
+# open at the end of its file, a dynamic block, and any attribute that is not a literal. // is a comment only in HCL; in
+# CloudFormation YAML only # is. Not run: Terraform, CloudFormation or a real instance.
+
 # Instance metadata options. The facts of one resource are collected (HCL by brace-matched block, CloudFormation by
 # the indentation of its Type line) and judged when the resource ends, so a metadata_options block belongs to ITS
 # resource and never to a neighbour. A value that is not a literal is not guessed at, and a dynamic block is

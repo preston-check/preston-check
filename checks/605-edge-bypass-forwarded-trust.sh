@@ -119,6 +119,13 @@ _fin_parse_report() {
 }
 # --- fin-parse:end
 
+# Stated limits. A line scanner cannot judge these, so the file is reported as not judged (Parser coverage, never a PASS)
+# and no parsing is added for them: a line over 4096 characters, a forwardedHeaders mapping or a trust proxy array still
+# open at the end of its file, an HCL multi-line block comment that opens on a line holding ${ or %{ (quotes nested in an
+# interpolation are not tracked), backtick template strings, and anything built at run time. // is a comment only in
+# JavaScript, Go, Java and the like (chosen by file extension) and in HCL; in a Dockerfile, a shell script or nginx
+# configuration it is a path. Not run: Traefik, nginx, Express, Gunicorn, CloudFormation or Terraform.
+
 # A client address read from a forwarded header is only as true as the peers allowed to write it. Findings are
 # TRUST, NGXW (nginx set_real_ip_from for the whole internet) and NGXH (nginx real_ip_header naming a forwarded
 # header) file:line pairs; an NGXW line only counts when some file reads the address from such a header. A line can

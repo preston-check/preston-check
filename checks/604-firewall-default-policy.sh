@@ -119,6 +119,14 @@ _fin_parse_report() {
 }
 # --- fin-parse:end
 
+# Stated limits. A line scanner cannot judge these, so the file is reported as not judged (Parser coverage, never a PASS)
+# and no parsing is added for them: a chain or rule command that holds a shell expansion with a # in it (${VAR#x}, ${#x},
+# $#), a variable standing for a name, a multi-line `add chain ... {` body, a line over 4096 characters, a here-document
+# or an XML comment still open at the end of its file, and anything a shell builds at run time. A here-document is nft
+# text only when the command that opens it is nft reading stdin (nft -f - or -f /dev/stdin); any other here-document is
+# shell text. # is a comment in shell and rules files, <!-- --> only in .xml files, and a backslash escapes inside "..."
+# and outside quotes. Not run against a real shell: the quote and escape rules follow POSIX shell quoting.
+
 # The default is what a ruleset does with traffic no rule names. An nftables base chain on the input or forward
 # hook must say drop (an unset policy is accept), and both address families must be covered. The rules are read
 # by one pass that keeps nested braces, so a set such as `ip saddr { a, b } tcp dport 22 accept` does not end a
@@ -394,6 +402,9 @@ function cmd_seg(c,   w, n, k, fam, tb, nm, rest, i, j, rt, hd, tl, e) {
 # script (a file nft reads, or the body of a here-document handed to it) a quote is nft syntax, so policy "drop" is the
 # string "drop", which nft refuses. Text nft reads as written is passed on unchanged (innft).
 function cmd_one(c,   n, i, got, used) {
+  # A # inside a parameter expansion (${VAR#x}, ${#x}, $#) is not a comment, and the shell rewrites the word, so what nft
+  # is handed is not what is written: a chain or rule command that holds one is not judgeable.
+  if (!innft && c ~ /\$\{[^}]*#|\$#/ && tolower(c) ~ /(^|[^a-z0-9_])(chain|rule)([^a-z0-9_]|$)/) { bad_here(); return 1 }
   n = nft_split(innft ? c : unshell(c), SEG); got = 0
   for (i = 1; i <= n; i++) { used[i] = cmd_seg(SEG[i]); if (used[i]) got = 1 }
   # A command that is neither a chain nor a rule (a flush or a delete) is still read for what it does to the ruleset.
@@ -420,6 +431,7 @@ function flush_cmd(   i, k, kk) {
 # More hook input or hook forward mentions outside comments than chains read means something here was not judged,
 # whatever else was: the file is not judgeable.
 function file_end() {
+  if (hdw != "" || nhd != "") print "BAD " pf ":" hdline
   if (depth > 0) print "BAD " pf ":" tb_line
   flush_cmd()
   if (nbase + ndorm == 0) print "NOCHAIN " pf ":1"
@@ -428,20 +440,24 @@ function file_end() {
 FNR == 1 {
   if (inf) file_end(); reset_file(); inf = 1; pf = FILENAME; json = (FILENAME ~ /\.json$/)
   nfile = (FILENAME ~ /\.(nft|nftables|rules)$/ || FILENAME ~ /(^|\/)nftables\.conf$/ || $0 ~ /^#!.*nft/)
-  hdw = ""; nhd = ""
+  hdw = ""; nhd = ""; hdn = 0; nhn = 0; hdline = 0
 }
 {
   line = $0; sub(/\r$/, "", line)
   # A here-document in a shell script holds nft text, which is read as written. The word that ends it is read from the
   # line that opens it, and takes effect from the next line.
-  if (nhd != "") { hdw = nhd; nhd = "" }
+  if (nhd != "") { hdw = nhd; hdn = nhn; nhd = "" }
   if (hdw != "") {
     chk = line; if (hdtab) sub(/^\t+/, "", chk)
     if (chk == hdw) { hdw = ""; next }
   } else if (!nfile && line !~ /^[ \t]*#/ && match(line, /<<-?[ \t]*["\047\\]?[A-Za-z_][A-Za-z0-9_]*/) && !(RSTART > 1 && substr(line, RSTART - 1, 1) == "<")) {
     nhd = substr(line, RSTART, RLENGTH); hdtab = (nhd ~ /^<<-/); sub(/^<<-?[ \t]*["\047\\]?/, "", nhd)
+    # nft text only when the command that opens the here-document is nft reading it from stdin; for any other consumer
+    # (cat into a script, bash, a heredoc into a file) the body is shell text and loses its quotes like any shell line.
+    nhn = (tolower(line) ~ /(^|[^a-z0-9_])nft([ \t]|$)/ && line ~ /(^|[ \t])-f[ \t]*(-|\/dev\/stdin)([ \t;|&<>]|$)/)
+    hdline = FNR
   }
-  innft = (nfile || hdw != "")
+  innft = (nfile || (hdw != "" && hdn))
   u = tolower(line)
   if (u ~ /^[ \t]*#/) u = ""
   else if (u !~ /["\047].*#/) sub(/[ \t]#.*$/, "", u)
@@ -480,27 +496,38 @@ function cut_hash(s,   i, n, ch, q) {
   if (n > 4096) return s
   for (i = 1; i <= n; i++) {
     ch = substr(s, i, 1)
-    if (q != "") { if (ch == q) q = ""; continue }
+    if (q == "\047") { if (ch == q) q = ""; continue }
+    if (q == "\"") { if (ch == "\\") i++; else if (ch == q) q = ""; continue }
+    if (ch == "\\") { i++; continue }
     if (ch == "\"" || ch == "\047") q = ch
     else if (ch == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[ \t]/)) return substr(s, 1, i - 1)
   }
   return s
 }
+# An XML comment ends where --> is, however long the line: closing an open one costs one index() call, so a line over
+# the cap can still end it. Walking a line over the cap for a new <!-- is what the cap forbids, and the caller reports it.
 function cut_xml(s,   e) {
-  if (length(s) > 4096) return s
   if (xcm) { e = index(s, "-->"); if (e == 0) return ""; s = substr(s, e + 3); xcm = 0 }
+  if (length(s) > 4096) return s
   while (match(s, /<!--/)) {
     e = index(substr(s, RSTART + 4), "-->")
-    if (e == 0) { xcm = 1; return substr(s, 1, RSTART - 1) }
+    if (e == 0) { xcm = 1; xopen = FNR; return substr(s, 1, RSTART - 1) }
     s = substr(s, 1, RSTART - 1) " " substr(s, RSTART + 4 + e + 2)
   }
   return s
 }
-FNR == 1 { tbl = ""; xcm = 0 }
+FNR == 1 {
+  if (xcm) print "UNJUDGED " pf ":" xopen
+  tbl = ""; xcm = 0; pf = FILENAME; xml = (FILENAME ~ /\.xml$/)
+}
+END { if (xcm) print "UNJUDGED " pf ":" xopen }
 {
   line = $0; sub(/\r$/, "", line)
-  if (line ~ /^[ \t]*(#|\/\/)/) next
-  line = cut_xml(cut_hash(line))
+  if (line ~ /^[ \t]*#/) next
+  # A line over the cap is not walked: it is read as written, and reported, so it can never be what made a file clean.
+  if (length(line) > 4096) print "UNJUDGED " FILENAME ":" FNR
+  # # is a comment in shell and rules files; <!-- --> is a comment in XML only (a zone file), never in a script.
+  line = xml ? cut_xml(line) : cut_hash(line)
   if (line ~ /^[ \t]*$/) next
   if (line ~ /^\*[a-z]+/) { tbl = line; sub(/^\*/, "", tbl); sub(/[^a-z].*$/, "", tbl); next }
   if (line ~ /^COMMIT/) { tbl = ""; next }
@@ -566,6 +593,9 @@ else
   fi
   if [[ -n "$leg_files" ]]; then
     leg_out=""; _fin_awk leg_out "$leg_files" "$AWK_FWL"
+    while IFS= read -r _bad; do
+      [[ -n "$_bad" ]] && _fin_note_fail "${_bad%:*}"
+    done <<< "$(printf '%s\n' "$leg_out" | sed -n 's/^UNJUDGED //p')"
     leg_hits="$(printf '%s\n' "$leg_out" | sed -n 's/^LEGACY //p')"
     if [[ -n "$leg_hits" ]]; then
       cnt=$(printf '%s\n' "$leg_hits" | wc -l | tr -d ' ')
