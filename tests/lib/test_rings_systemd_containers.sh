@@ -1158,3 +1158,75 @@ ct_all_judged scripts/run.sh $'docker run --rm \\\n  --name x \\\n  --privileged
 # The accounting never hides or replaces a real finding, and the findings survive it.
 ct_case C yes deploy/compose.yaml $'services:\n  app:\n    image: x\n    privileged: true\n    ? hostPID\n    : true'
 ct_case R yes scripts/run.sh $'docker run --rm --privileged img\n$DOCKER run --rm img'
+
+# ---------------------------------------------------------------------------
+# P-603 review round 3
+#
+# 1. A block scalar (| or >) that is the VALUE of an audited key, or an ITEM under cap_add, security_opt or volumes, is
+#    judged line by line; it used to be skipped as data, so `privileged: |-` followed by `true` passed clean.
+#    RAN (2026-12-11, Docker 29.9.2, Compose v5.6.1, `docker compose config --format json`):
+#      privileged: |- / >-   + true     -> privileged: true          privileged: | / >  + true -> refused ("invalid boolean: true\n")
+#      network_mode: >  + host           -> "host\n"                  user: |  + root           -> "root\n"
+#      pid: |  + host                    -> "host\n"                  cap_add: [- |  + SYS_ADMIN]  -> ["SYS_ADMIN\n"]
+#      security_opt: [- > + seccomp=unconfined] -> ["seccomp=unconfined\n"]
+#      volumes: [- | + /var/run/docker.sock:/x] -> a bind mount of /var/run/docker.sock, target "/x\n"
+#    A clipped block scalar is refused for a boolean and keeps its newline for a string, so a clip form is a weak
+#    setting the runtime may or may not start; it is reported either way, because the file cannot show which.
+# ---------------------------------------------------------------------------
+ctr3() { ct_case C "$1" deploy/compose.yaml $'services:\n  app:\n    image: x\n'"$2"; }
+ctk5() { ct_case K "$1" deploy/pod.yaml $'apiVersion: v1\nkind: Pod\nspec:\n'"$2"; }
+ctr3 yes $'    privileged: |-\n      true'
+ctr3 yes $'    privileged: >-\n      true'
+ctr3 yes $'    privileged: |+\n      true'
+ctr3 yes $'    privileged: |\n      true'
+ctr3 yes $'    privileged: >\n      true'
+ctr3 yes $'    privileged: |2-\n        true'
+ctr3 yes $'    privileged: &a |-\n      true'
+ctr3 yes $'    privileged: !!str |-\n      true'
+ctr3 yes $'    privileged: |- # a comment\n      true'
+ctr3 yes $'    network_mode: >\n      host'
+ctr3 yes $'    network_mode: |-\n      host'
+ctr3 yes $'    pid: |\n      host'
+ctr3 yes $'    ipc: >-\n      host'
+ctr3 yes $'    user: |\n      root'
+ctr3 yes $'    user: >-\n      0'
+ctr3 yes $'    use_api_socket: |-\n      true'
+ctr3 yes $'    cap_add:\n      - |\n        SYS_ADMIN'
+ctr3 yes $'    cap_add:\n      - >-\n        ALL'
+ctr3 yes $'    cap_add:\n      - NET_RAW\n      - |\n        NET_ADMIN'
+ctr3 yes $'    cap_add: |\n      SYS_ADMIN'
+ctr3 yes $'    security_opt:\n      - >\n        seccomp=unconfined'
+ctr3 yes $'    security_opt:\n      - |-\n        no-new-privileges:false'
+ctr3 yes $'    volumes:\n      - |\n        /var/run/docker.sock:/x'
+ctr3 yes $'    volumes:\n      - >-\n        /run/containerd/containerd.sock:/x'
+ctr3 yes $'    volumes:\n      - type: bind\n        source: |-\n          /var/run/docker.sock\n        target: /s'
+ctr3 yes $'    volumes:\n      - type: |-\n          bind\n        source: /var/run/docker.sock\n        target: /s'
+# Several lines in one scalar: any line that is weak is reported.
+ctr3 yes $'    user: |\n      appuser\n      root'
+ctr3 yes $'    cap_add:\n      - |\n        NET_RAW\n        SYS_ADMIN'
+# What follows the scalar is read as the next key, not swallowed by it.
+ctr3 yes $'    privileged: |-\n      false\n    network_mode: host'
+ctr3 yes $'    user: |-\n      10001\n    privileged: true'
+# Block scalars that hold nothing weak, or that are data, stay quiet.
+ctr3 no  $'    privileged: |-\n      false'
+ctr3 no  $'    user: |\n      10001'
+ctr3 no  $'    network_mode: >-\n      bridge'
+ctr3 no  $'    cap_add:\n      - |\n        NET_RAW'
+ctr3 no  $'    security_opt:\n      - >\n        no-new-privileges:true'
+ctr3 no  $'    volumes:\n      - |\n        /srv/data:/data'
+ctr3 no  $'    command: |\n      privileged: true\n      user: root'
+ctr3 no  $'    x-notes: |\n      network_mode: host\n      cap_add: SYS_ADMIN'
+ctk5 yes $'  hostNetwork: |-\n    true\n  containers: []'
+ctk5 yes $'  hostPID: >-\n    true\n  containers: []'
+ctk5 yes $'  containers:\n    - name: a\n      securityContext:\n        runAsUser: |\n          0'
+ctk5 yes $'  containers:\n    - name: a\n      securityContext:\n        runAsNonRoot: |-\n          false'
+ctk5 yes $'  containers:\n    - name: a\n      securityContext:\n        allowPrivilegeEscalation: >-\n          true'
+ctk5 yes $'  containers:\n    - name: a\n      securityContext:\n        privileged: |-\n          true'
+ctk5 yes $'  volumes:\n    - name: s\n      hostPath:\n        path: |-\n          /var/run/docker.sock'
+ctk5 yes $'  containers:\n    - name: a\n      securityContext:\n        capabilities:\n          add: |\n            SYS_ADMIN'
+ctk5 no  $'  containers:\n    - name: a\n      securityContext:\n        runAsUser: |\n          10001'
+ctk5 no  $'  containers:\n    - name: a\n      securityContext:\n        privileged: |-\n          false'
+ctk5 no  $'  containers:\n    - name: a\n      args: |\n        --privileged\n        hostNetwork: true'
+# Accounting: a block scalar under an audited key is judged, a block scalar under a data key is data on purpose.
+ct_all_judged deploy/compose.yaml $'services:\n  app:\n    image: x\n    privileged: |-\n      false\n    cap_add:\n      - |\n        NET_RAW\n    volumes:\n      - |\n        /srv:/s'
+ct_all_judged deploy/compose.yaml $'services:\n  app:\n    image: x\n    command: |\n      docker run --privileged img'

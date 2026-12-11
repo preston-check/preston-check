@@ -566,6 +566,31 @@ function bsind(x) {
   while (x ~ /^[&!]/) sub(/^[&!][^ \t]*[ \t]*/, "", x)
   return (x ~ /^[|>]([0-9][+-]?|[+-][0-9]?)?([ \t]+#.*)?[ \t]*$/)
 }
+# The text of a block scalar is a setting when its header sits on an audited key or is an item under cap_add, security_opt
+# or volumes, and data everywhere else. Every line of it is judged as the same value written on one line would be (a clipped
+# scalar keeps its newline and a stripped one does not, and the file cannot show which the runtime will accept, so both are
+# read). bsk says what the scalar is, bsloc is the line its header is on, which is where a finding is reported.
+function bskind(kk, n2) {
+  if (isscalarkey(kk)) return kk
+  if (kk == "cap_add" || (kk == "add" && parent(n2) == "capabilities")) return "cap"
+  if (kk == "security_opt") return "sec"
+  if (kk == "volumes") return "vol"
+  if (kk == "path" && parent(n2) == "hostPath") return "hostpath"
+  if (mode == "vol" && kk == "type") return "vtype"
+  if (mode == "vol" && (kk == "source" || kk == "src")) return "vsrc"
+  return ""
+}
+function bscollect(st,   x) {
+  x = unq(st)
+  if (bsk == "") return
+  if (isscalarkey(bsk)) { scalarkv(bsk, x, bsloc); return }
+  if (bsk == "cap") { if (capbad(x)) emit("", bsloc); return }
+  if (bsk == "sec") { if (secbad(x)) emit("", bsloc); return }
+  if (bsk == "vol") { sub(/:.*$/, "", x); if (sockbad(x)) emit("", bsloc); return }
+  if (bsk == "hostpath") { if (sockbad(x)) emit("K", bsloc); return }
+  if (bsk == "vtype") { if (vtype == "") vtype = x; return }
+  if (bsk == "vsrc") { if (vsrc == "" || sockbad(x)) { vsrc = x; vloc = bsloc }; return }
+}
 # Items under a key that holds data (environment, labels, command, ...) are not settings, wherever they are indented.
 function indata(n,   m) {
   for (m = n; m >= 0; m--) if ((m in K) && noaudit(K[m])) return 1
@@ -582,7 +607,7 @@ function flowstart(raw, ck, loc, asitem, par0,   r, t) {
   if (r == 1 || fbud <= 0) { TOL = 1; print "U " loc; return }
   fmode = 1; fbuf = t; fck = ck; floc = loc; fitem = asitem; fpar = par0; fn = 1; fqs = curq + 1
 }
-BEGIN { SQ = "\047"; DQ = "\042"; qh = 1; qt = 0; qlo = 1; bsi = -1; lkn = -1; fbud = 20000; TOL = 0 }
+BEGIN { SQ = "\047"; DQ = "\042"; qh = 1; qt = 0; qlo = 1; bsi = -1; bsk = ""; lkn = -1; fbud = 20000; TOL = 0 }
 # Lines are fed through a queue so that the lines a failed flow value had buffered can be read again as block YAML.
 function drain(   q) {
   while (qh <= qt) {
@@ -610,7 +635,7 @@ function step(raw, loc,   line, st, r, cand) {
     return
   }
   if (st == "") return
-  if (bsi >= 0) { if (length(line) - length(st) > bsi) return; bsi = -1 }
+  if (bsi >= 0) { if (length(line) - length(st) > bsi) { bscollect(st); return }; bsi = -1; bsk = "" }
   if (substr(st, 1, 1) == "#") return
   cand = (tolower(line) ~ /privileged|hostpath|docker\.sock|podman\.sock|containerd\.sock|network_mode|hostnetwork|hostpid|hostipc|securitycontext|capabilities|cap_add|runasuser|runasnonroot|allowprivilegeescalation/)
   jd = 0
@@ -626,7 +651,12 @@ function blk(line, st, loc,   n, item, body, n2, b2, x, ci, kk, rv, raw, m) {
     pk = ""
   }
   if (mode != "" && ((item && n < modeind) || (!item && n <= modeind))) { if (mode == "vol") evalvol(); mode = "" }
-  if (item && bsind(body)) { jd = 1; bsi = n; return }
+  if (item && bsind(body)) {
+    jd = 1
+    if (mode == "vol") evalvol()
+    bsi = n; bsk = (mode == "cap" || mode == "sec" || mode == "vol") ? mode : ""; bsloc = loc
+    return
+  }
   if ((mode == "cap" || mode == "sec") && item) {
     jd = 1; x = unq(body)
     if (mode == "cap" && capbad(x)) emit("", loc)
@@ -667,7 +697,7 @@ function blk(line, st, loc,   n, item, body, n2, b2, x, ci, kk, rv, raw, m) {
   for (m in K) if (m + 0 > n2) delete K[m]
   lkn = n2
   raw = substr(body, ci + 1)
-  if (bsind(raw)) { bsi = n2; return }
+  if (bsind(raw)) { bsi = n2; bsk = bskind(kk, n2); bsloc = loc; return }
   if (flowtext(raw) != "") {
     FIND0 = (n2 == 0 || TOL)
     flowstart(flowtext(raw), kk, loc, 0, parent(n2))
@@ -694,7 +724,7 @@ FNR == 1 {
   if (mode == "vol") evalvol()
   for (m in K) delete K[m]
   mode = ""; modeind = -1; k8s = 0; sawsvc = 0; vtype = ""; vsrc = ""; vloc = ""; pk = ""
-  bsi = -1; lkn = -1; fbud = 20000; TOL = 0; qh = 1; qt = 0; qlo = 1; fmode = 0
+  bsi = -1; bsk = ""; lkn = -1; fbud = 20000; TOL = 0; qh = 1; qt = 0; qlo = 1; fmode = 0
   split("", QL); split("", QC)
 }
 { qt++; QL[qt] = $0; QC[qt] = FILENAME ":" FNR; drain() }
