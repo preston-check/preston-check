@@ -411,8 +411,39 @@ function parent(n,   m) { for (m = n - 1; m >= 0; m--) if (m in K) return K[m]; 
 # The indentation of the nearest key above column n (-1 if none); with item set, a key at column n itself counts, because a
 # sequence may sit at the same indentation as the key that owns it.
 function pidx(n, item,   m) { for (m = n - (item ? 0 : 1); m >= 0; m--) if (m in K) return m; return -1 }
+# Anchors and aliases. An anchor on a plain value or a one-line flow collection is remembered (ANK "v", text in ANT); an
+# anchored block sequence of plain items is remembered as a list (ANK "s"); anything else (a block mapping, a block scalar,
+# a flow collection that spans lines, a sequence of non-plain items) is ANK "x" and cannot be resolved. A block mapping
+# anchor needs no resolution: every audited key inside it is judged where it is written, and a merge key (<<: *base) only
+# brings those settings in. An alias that cannot be resolved where a value is read is reported as unreadable (U).
+function isalias(v) { return (v ~ /^\*[A-Za-z0-9_.-]+$/) }
+function vprops(v,   t, p) {
+  VAN = ""; sub(/^[ \t]+/, "", v)
+  while (v ~ /^[&!]/) {
+    p = v; sub(/[ \t].*$/, "", p)
+    if (p ~ /^&/) VAN = substr(p, 2)
+    t = v; sub(/^[&!][^ \t]*[ \t]*/, "", t)
+    if (t == v) break
+    v = t
+  }
+  return v
+}
+function aliasres(nm) {
+  ARES = ""
+  if (ANK[nm] == "v") { ARES = ANT[nm]; return 1 }
+  if (ANK[nm] == "s") { ARES = "[" ANT[nm] "]"; return 1 }
+  return 0
+}
+function dealias(v, loc) {
+  if (!isalias(v)) return v
+  if (aliasres(substr(v, 2))) return ARES
+  print "U " loc
+  return ALIASBAD
+}
+function anchorset(nm, kind, text) { ANK[nm] = kind; ANT[nm] = text }
 function isscalarkey(kk) { return (kk == "privileged" || kk == "network_mode" || kk == "pid" || kk == "ipc" || kk == "hostNetwork" || kk == "hostPID" || kk == "hostIPC" || kk == "use_api_socket" || kk == "user" || kk == "runAsUser" || kk == "runAsNonRoot" || kk == "allowPrivilegeEscalation") }
 function scalarkv(kk, rv, loc) {
+  rv = dealias(rv, loc); if (rv == ALIASBAD) return
   if (kk == "privileged") { if (yt(rv)) emit("", loc); return }
   if (kk == "network_mode" || kk == "pid" || kk == "ipc") { if (rv == "host") emit("", loc); return }
   if (kk == "hostNetwork" || kk == "hostPID" || kk == "hostIPC") { if (yt(rv)) emit("K", loc); return }
@@ -428,6 +459,7 @@ function evalvol() {
   vtype = ""; vsrc = ""; vloc = ""
 }
 function inlinelist(rv, kind, loc,   a, na, i, x) {
+  rv = dealias(rv, loc); if (rv == ALIASBAD) return
   x = rv; sub(/^\[/, "", x); sub(/\][ \t]*$/, "", x)
   na = split(x, a, ",")
   for (i = 1; i <= na; i++) {
@@ -473,13 +505,20 @@ function fscalar(t, i, n,   c, q, j, s, nx) {
 }
 function flowval(k, v, d, loc) {
   if (FN[d]) return
+  if (isalias(v)) { v = dealias(v, loc); if (v == ALIASBAD) return }
   if (FVI[d]) { if (k == "type") FVT[d] = v; else if (k == "source" || k == "src") FVS[d] = v }
   if (isscalarkey(k)) { scalarkv(k, v, loc); return }
+  if (k == "cap_add" || (k == "add" && FC[d - 1] == "capabilities")) { inlinelist(v, "cap", loc); return }
+  if (k == "security_opt") { inlinelist(v, "sec", loc); return }
   if (k == "path" && FC[d] == "hostPath") { if (sockbad(v)) emit("K", loc); return }
   if ((k == "apiVersion" || k == "kind") && d == 1 && FC[1] == "") k8s = 1
 }
-function flowitem(cx, v, d, loc,   x) {
+function flowitem(cx, v, d, loc,   x, a, na, i) {
   if (FN[d]) return
+  if (isalias(v)) {
+    v = dealias(v, loc); if (v == ALIASBAD) return
+    if (v ~ /^\[/) { x = v; sub(/^\[/, "", x); sub(/\][ \t]*$/, "", x); na = split(x, a, ","); for (i = 1; i <= na; i++) flowitem(cx, unq(a[i]), d, loc); return }
+  }
   if (cx == "cap_add" || (cx == "add" && FC[d - 1] == "capabilities")) { if (capbad(v)) emit("", loc); return }
   if (cx == "security_opt") { if (secbad(v)) emit("", loc); return }
   if (cx == "volumes") { x = v; sub(/:.*$/, "", x); if (sockbad(x)) emit("", loc) }
@@ -610,7 +649,11 @@ function flowstart(raw, ck, loc, asitem, par0,   r, t) {
   if (r == 1 || fbud <= 0) { TOL = 1; print "U " loc; return }
   fmode = 1; fbuf = t; fck = ck; floc = loc; fitem = asitem; fpar = par0; fn = 1; fqs = curq + 1
 }
-BEGIN { SQ = "\047"; DQ = "\042"; qh = 1; qt = 0; qlo = 1; bsi = -1; bsk = ""; lkn = -1; fbud = 20000; TOL = 0 }
+BEGIN {
+  SQ = "\047"; DQ = "\042"; ALIASBAD = "\001"; qh = 1; qt = 0; qlo = 1; bsi = -1; bsk = ""; lkn = -1; lkv = 0; fbud = 20000; TOL = 0
+  aopen = ""
+  KEYRE = "^(<<|[A-Za-z0-9_.-]+|\"[^\"]*\"|\047[^\047]*\047)[ \t]*:([ \t]|$)"
+}
 # Lines are fed through a queue so that the lines a failed flow value had buffered can be read again as block YAML.
 function drain(   q) {
   while (qh <= qt) {
@@ -645,10 +688,15 @@ function step(raw, loc,   line, st, r, cand) {
   blk(line, st, loc)
   if (cand) { print "M " loc; if (!jd) print "N " loc }
 }
-function blk(line, st, loc,   n, item, body, n2, b2, x, ci, kk, rv, raw, m) {
+function blk(line, st, loc,   n, item, body, n2, b2, x, kk, rv, raw, m, kb, rl, vv, an) {
   n = length(line) - length(st)
   item = 0; body = st; n2 = n
-  if (body ~ /^-([ \t]|$)/) { item = 1; b2 = body; sub(/^-[ \t]*/, "", b2); n2 = n + (length(body) - length(b2)); body = b2 }
+  if (body ~ /^-([ \t]|$)/) { item = 1; b2 = body; sub(/^-[ \t]*/, "", b2); n2 = n + (length(body) - length(b2)); body = b2; lkv = 0 }
+  if (aopen != "") anchorbody(n, item, body)
+  if (item) {
+    vv = vprops(body)
+    if (VAN != "") { if (vv != "" && vv !~ KEYRE && vv !~ /^[\[{|>*]/) anchorset(VAN, "v", unq(vv)); else if (vv !~ KEYRE) anchorset(VAN, "x", "") }
+  }
   if (pk != "") {
     if (n > pind && !item && body !~ /:([ \t]|$)/) { jd = 1; scalarkv(pk, unq(body), ploc); pk = ""; return }
     pk = ""
@@ -662,6 +710,7 @@ function blk(line, st, loc,   n, item, body, n2, b2, x, ci, kk, rv, raw, m) {
   }
   if ((mode == "cap" || mode == "sec") && item) {
     jd = 1; x = unq(body)
+    if (isalias(x)) { x = dealias(x, loc); if (x == ALIASBAD) return; if (x ~ /^\[/) { inlinelist(x, mode, loc); return } }
     if (mode == "cap" && capbad(x)) emit("", loc)
     if (mode == "sec" && secbad(x)) emit("", loc)
     return
@@ -686,29 +735,49 @@ function blk(line, st, loc,   n, item, body, n2, b2, x, ci, kk, rv, raw, m) {
     jd = 1
     evalvol()
     if (body !~ /^["\047]?(type|source|src|target|read_only|bind|volume|tmpfs|consistency)["\047]?[ \t]*:([ \t]|$)/ && body !~ /^["\047]?[A-Za-z0-9_.-]+["\047]?[ \t]*:([ \t]|$)/ || body ~ /^[A-Za-z0-9_.-]+:[^ \t]/) {
-      x = unq(body); sub(/:.*$/, "", x)
+      x = unq(body)
+      if (isalias(x)) {
+        x = dealias(x, loc); if (x == ALIASBAD) return
+        if (x ~ /^[\[{]/) { FIND0 = 0; flowstart(x, "volumes", loc, (x ~ /^\{/) ? 1 : 0, parent(n)); return }
+      }
+      sub(/:.*$/, "", x)
       if (sockbad(x)) emit("", loc)
       return
     }
   }
-  if (!match(body, /^([A-Za-z0-9_.-]+|"[^"]*"|\047[^\047]*\047)[ \t]*:([ \t]|$)/)) {
-    if (item ? indata(n) : (mode == "" && lkn >= 0 && n > lkn && body !~ /^[?:]([ \t]|$)/)) jd = 1
+  # A key may carry anchors and tags (&k privileged: true, !!str user: root); they belong to the key node, not to its name.
+  kb = body
+  while (kb ~ /^[&!][^ \t]*[ \t]+/) sub(/^[&!][^ \t]*[ \t]+/, "", kb)
+  if (!match(kb, KEYRE)) {
+    # A deeper line continues a plain scalar only when the key above it actually has one, and a line that holds a key
+    # (a ": " or a trailing colon) is never a continuation.
+    if (item ? indata(n) : (mode == "" && lkv && n > lkn && body !~ /^[?:]([ \t]|$)/ && body !~ /:([ \t]|$)/)) jd = 1
     return
   }
   jd = 1
-  ci = index(body, ":")
-  kk = substr(body, 1, ci - 1); sub(/[ \t]+$/, "", kk); gsub(/["\047]/, "", kk)
-  rv = unq(substr(body, ci + 1))
+  rl = RLENGTH
+  kk = substr(kb, 1, rl); sub(/[ \t]*:[ \t]?$/, "", kk); gsub(/["\047]/, "", kk)
+  raw = substr(kb, rl + 1)
+  rv = unq(raw)
   K[n2] = kk
   for (m in K) if (m + 0 > n2) delete K[m]
   lkn = n2
-  raw = substr(body, ci + 1)
+  lkv = (rv != "" && !bsind(raw) && flowtext(raw) == "") ? 1 : 0
+  vv = vprops(raw); an = VAN
+  if (an != "" && kk != "<<") {
+    if (bsind(raw)) anchorset(an, "x", "")
+    else if (vv == "" || vv ~ /^#/) { anchorset(an, "x", ""); aopen = an; aind = n2; afirst = -1; akind = "" }
+    else if (flowtext(raw) != "") anchorset(an, "v", flowtext(raw))
+    else anchorset(an, "v", unq(vv))
+  }
   if (bsind(raw)) { bsi = n2; bsk = bskind(kk, n2); bsloc = loc; return }
   if (flowtext(raw) != "") {
     FIND0 = (n2 == 0 || TOL)
-    flowstart(flowtext(raw), kk, loc, 0, parent(n2))
+    flowstart(flowtext(raw), (kk == "<<" ? "" : kk), loc, 0, parent(n2))
+    if (fmode && an != "") anchorset(an, "x", "")
     return
   }
+  if (kk == "<<") return
   if (n2 == 0 && kk == "services") sawsvc = 1
   if (n2 == 0 && (kk == "apiVersion" || kk == "kind")) k8s = 1
   if (isscalarkey(kk)) { if (rv == "") { pk = kk; pind = n2; ploc = loc } else scalarkv(kk, rv, loc); return }
@@ -721,17 +790,33 @@ function blk(line, st, loc,   n, item, body, n2, b2, x, ci, kk, rv, raw, m) {
     return
   }
   if (kk == "volumes" && rv == "") { mode = "vol"; modeind = n2; vtype = ""; vsrc = ""; vloc = ""; return }
+  if (kk == "volumes" && isalias(rv)) {
+    x = dealias(rv, loc); if (x == ALIASBAD) return
+    FIND0 = 0
+    if (x ~ /^\[/) flowstart(x, "volumes", loc, 0, parent(n2)); else { sub(/:.*$/, "", x); if (sockbad(x)) emit("", loc) }
+    return
+  }
   if (mode == "vol" && kk == "type") { vtype = rv; return }
   if (mode == "vol" && (kk == "source" || kk == "src")) { vsrc = rv; vloc = loc; return }
   if (kk == "path" && parent(n2) == "hostPath") { if (sockbad(rv)) emit("K", loc); return }
+}
+# What an anchored block node holds, read as its lines go by: a sequence of plain items is a list the alias can be resolved to;
+# anything else under the anchor is not resolvable.
+function anchorbody(n, item, body,   x) {
+  if (n <= aind && !(item && n == aind)) { aopen = ""; return }
+  if (afirst < 0) { afirst = n; akind = item ? "s" : "m"; if (item) anchorset(aopen, "s", "") }
+  if (akind != "s" || !item || n != afirst || ANK[aopen] != "s") return
+  x = vprops(body)
+  if (x == "" || x ~ /^[\[{|>*-]/ || x ~ KEYRE) { anchorset(aopen, "x", ""); return }
+  ANT[aopen] = ANT[aopen] (ANT[aopen] == "" ? "" : ", ") unq(x)
 }
 FNR == 1 {
   eofflush()
   if (mode == "vol") evalvol()
   for (m in K) delete K[m]
   mode = ""; modeind = -1; k8s = 0; sawsvc = 0; vtype = ""; vsrc = ""; vloc = ""; pk = ""
-  bsi = -1; bsk = ""; lkn = -1; fbud = 20000; TOL = 0; qh = 1; qt = 0; qlo = 1; fmode = 0
-  split("", QL); split("", QC)
+  bsi = -1; bsk = ""; lkn = -1; lkv = 0; fbud = 20000; TOL = 0; qh = 1; qt = 0; qlo = 1; fmode = 0; aopen = ""
+  split("", QL); split("", QC); split("", ANK); split("", ANT)
 }
 { qt++; QL[qt] = $0; QC[qt] = FILENAME ":" FNR; drain() }
 END { eofflush(); if (mode == "vol") evalvol() }
@@ -786,7 +871,7 @@ if [[ -n "$YAML_FILES" ]]; then
   fi
   if [[ -n "$yaml_u" ]]; then
     n=$(printf '%s\n' "$yaml_u" | wc -l | tr -d ' ')
-    record "WARN" "P-603 Value could not be read" "$n Compose or Kubernetes flow value(s) ({...} or [...], under any key) could not be parsed (unbalanced, nested deeper than 12 levels, or longer than 4096 characters, 200 lines or the 20000 lines a file may spend on multi-line values): they are reported and not judged clean, the lines they spanned are read again as block YAML, and the Compose and Kubernetes results are withheld" "$(printf '%s\n' "$yaml_u" | _pq_show)"
+    record "WARN" "P-603 Value could not be read" "$n Compose or Kubernetes flow value(s) ({...} or [...], under any key) could not be parsed (unbalanced, nested deeper than 12 levels, or longer than 4096 characters, 200 lines or the 20000 lines a file may spend on multi-line values), or an alias (*name) stands where a value is read and its anchor is not a plain value, a one-line flow collection or a block sequence of plain items written earlier in the same file: they are reported and not judged clean, the lines they spanned are read again as block YAML, and the Compose and Kubernetes results are withheld" "$(printf '%s\n' "$yaml_u" | _pq_show)"
   elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
     record "PASS" "P-603 Value could not be read" "Every flow value was read in full"
   fi

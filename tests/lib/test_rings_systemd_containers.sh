@@ -1263,3 +1263,84 @@ ctk5 no  $'  containers:\n    - name: a\n      securityContext:\n        { privi
 ctk5 no  $'  volumes:\n    - name: d\n      hostPath:\n        { path: /srv/data }'
 ct_all_judged deploy/compose.yaml $'services:\n  app:\n    image: x\n    cap_add:\n      [NET_RAW]\n    volumes:\n      ["/srv:/s"]'
 ct_all_judged deploy/pod.yaml $'apiVersion: v1\nkind: Pod\nspec:\n  containers:\n    - name: a\n      securityContext:\n        capabilities:\n          { drop: [ALL] }'
+
+# 2. Keys with anchors and tags, the merge key, aliases, and the dismissal of a deeper line as a "continuation".
+#    RAN (Compose v5.6.1): `&k privileged: true` and `!!str privileged: true` set privileged; `<<: {privileged: true}` merges
+#    it; a scalar alias (`privileged: *p`, `network_mode: *h`), a flow-list alias (`cap_add: *caps`) and a block-sequence
+#    alias all resolve to the anchored value. None of these was read, and a deeper line after a key with no value was
+#    dismissed as the continuation of a scalar that was never there.
+ctr2() { ct_case C "$1" deploy/compose.yaml "services:
+  app:
+$2"; }
+ctr2 yes $'    &k privileged: true'
+ctr2 yes $'    !!str privileged: true'
+ctr2 yes $'    &k !!str privileged: true'
+ctr2 yes $'    !!str &k network_mode: host'
+ctr2 yes $'    &k "user": root'
+ctr2 yes $'    &k cap_add: [SYS_ADMIN]'
+ctr2 yes $'    &k cap_add:\n      - SYS_ADMIN'
+ctr2 yes $'    &k security_opt:\n      - seccomp=unconfined'
+ctr2 yes $'    &k volumes:\n      - /var/run/docker.sock:/s'
+ctr2 yes $'    image: x\n    &k privileged: true'
+ctr2 yes $'    image: x\n    !!str pid: host'
+ctr2 no  $'    &k privileged: false'
+ctr2 no  $'    !!str user: "10001"'
+ctk5 yes $'  containers:\n    - name: a\n      securityContext:\n        &k privileged: true'
+ctk5 yes $'  containers:\n    - name: a\n      securityContext:\n        !!str runAsUser: 0'
+ctk5 no  $'  containers:\n    - name: a\n      securityContext:\n        &k privileged: false'
+# The merge key.
+ctr2 yes $'    <<: {privileged: true}\n    image: x'
+ctr2 yes $'    <<: {cap_add: [SYS_ADMIN]}'
+ctr2 yes $'    <<: [{privileged: true}, {user: "10001"}]'
+ctr2 yes $'    <<:\n      privileged: true'
+ctr2 yes $'    <<:\n      cap_add:\n        - SYS_ADMIN'
+ctr2 no  $'    <<: {privileged: false, user: "10001"}\n    image: x'
+ct_case C yes deploy/compose.yaml $'x-weak: &weak\n  privileged: true\nservices:\n  app:\n    <<: *weak\n    image: x'
+ct_case C yes deploy/compose.yaml $'x-weak: &weak {cap_add: [SYS_ADMIN]}\nservices:\n  app:\n    <<: *weak\n    image: x'
+ct_case C no  deploy/compose.yaml $'x-base: &base\n  restart: always\nservices:\n  app:\n    <<: *base\n    image: x'
+ct_all_judged deploy/compose.yaml $'x-base: &base\n  restart: always\nservices:\n  app:\n    <<: *base\n    image: x'
+# An alias stands for the value it names.
+ct_case C yes deploy/compose.yaml $'x-p: &p true\nservices:\n  app:\n    image: x\n    privileged: *p'
+ct_case C yes deploy/compose.yaml $'x-h: &h host\nservices:\n  app:\n    image: x\n    network_mode: *h'
+ct_case C yes deploy/compose.yaml $'x-h: &h host\nservices:\n  app:\n    image: x\n    pid: *h\n    ipc: *h'
+ct_case C yes deploy/compose.yaml $'x-u: &u root\nservices:\n  app:\n    image: x\n    user: *u'
+ct_case C yes deploy/compose.yaml $'x-u: &u "0"\nservices:\n  app:\n    image: x\n    user: *u'
+ct_case C yes deploy/compose.yaml $'x-caps: &caps [SYS_ADMIN]\nservices:\n  app:\n    image: x\n    cap_add: *caps'
+ct_case C yes deploy/compose.yaml $'x-caps: &caps\n  - SYS_ADMIN\nservices:\n  app:\n    image: x\n    cap_add: *caps'
+ct_case C yes deploy/compose.yaml $'x-caps: &caps\n- NET_RAW\n- ALL\nservices:\n  app:\n    image: x\n    cap_add: *caps'
+ct_case C yes deploy/compose.yaml $'x-sec: &sec ["seccomp=unconfined"]\nservices:\n  app:\n    image: x\n    security_opt: *sec'
+ct_case C yes deploy/compose.yaml $'x-v: &v ["/var/run/docker.sock:/s"]\nservices:\n  app:\n    image: x\n    volumes: *v'
+ct_case C yes deploy/compose.yaml $'x-v: &v\n  - /var/run/docker.sock:/s\nservices:\n  app:\n    image: x\n    volumes: *v'
+ct_case C yes deploy/compose.yaml $'x-c: &c SYS_ADMIN\nservices:\n  app:\n    image: x\n    cap_add:\n      - *c'
+ct_case C yes deploy/compose.yaml $'x-c: &c [SYS_ADMIN]\nservices:\n  app:\n    image: x\n    cap_add: [*c]'
+ct_case C yes deploy/compose.yaml $'x-p: &p true\nservices:\n  app: {image: x, privileged: *p}'
+ct_case C yes deploy/compose.yaml $'services:\n  app:\n    image: x\n    privileged: &p true\n  db:\n    image: y\n    privileged: *p'
+ct_case C yes deploy/compose.yaml $'x-vol: &vol {type: bind, source: /var/run/docker.sock, target: /s}\nservices:\n  app:\n    image: x\n    volumes:\n      - *vol'
+ct_case C no  deploy/compose.yaml $'x-u: &u "10001"\nservices:\n  app:\n    image: x\n    user: *u'
+ct_case C no  deploy/compose.yaml $'x-p: &p false\nservices:\n  app:\n    image: x\n    privileged: *p'
+ct_case C no  deploy/compose.yaml $'x-caps: &caps [NET_RAW]\nservices:\n  app:\n    image: x\n    cap_add: *caps'
+ct_case C no  deploy/compose.yaml $'x-caps: &caps\n  - NET_RAW\nservices:\n  app:\n    image: x\n    cap_add: *caps'
+ct_case K yes deploy/pod.yaml $'apiVersion: v1\nkind: Pod\nx-flag: &t true\nspec:\n  containers:\n    - name: a\n      securityContext:\n        allowPrivilegeEscalation: *t'
+ct_case K yes deploy/pod.yaml $'apiVersion: v1\nkind: Pod\nx-uid: &z 0\nspec:\n  containers:\n    - name: a\n      securityContext:\n        runAsUser: *z'
+ct_case K no  deploy/pod.yaml $'apiVersion: v1\nkind: Pod\nx-flag: &t false\nspec:\n  containers:\n    - name: a\n      securityContext:\n        allowPrivilegeEscalation: *t'
+# An alias this check cannot resolve is reported as unreadable, never judged clean.
+ct_unread() { # <expect yes|no> <relative file> <content>: a "Value could not be read" warning
+  local d out
+  d="$(rg_tree)"; printf '%s\n' "$3" | rg_put "$d" "$2"
+  out="$(rg_full "$CT" "$d")"
+  assert "P-603 U $1: $(printf '%s' "$3" | tr '\n' ' ' | cut -c1-100)" "$(rg_has "$out" WARN "Value could not be read")" "$1"
+  [[ "$1" == yes ]] && assert "P-603 U yes withholds the Compose PASS: $(printf '%s' "$3" | tr '\n' ' ' | cut -c1-60)" \
+    "$(printf '%s\n' "$out" | grep -cE '^REC:PASS\|P-603 (Compose|Kubernetes)' | tr -d ' ')" "0"
+  rm -rf "$d"
+}
+ct_unread yes deploy/compose.yaml $'x-b: &b\n  foo: bar\nservices:\n  app:\n    image: x\n    privileged: *b'
+ct_unread yes deploy/compose.yaml $'services:\n  app:\n    image: x\n    privileged: *nowhere'
+ct_unread yes deploy/compose.yaml $'x-caps: &caps [\n  SYS_ADMIN,\n  NET_RAW\n]\nservices:\n  app:\n    image: x\n    cap_add: *caps'
+ct_unread yes deploy/compose.yaml $'x-c: &c\n  - [SYS_ADMIN]\nservices:\n  app:\n    image: x\n    cap_add: *c'
+ct_unread no  deploy/compose.yaml $'x-u: &u "10001"\nservices:\n  app:\n    image: x\n    user: *u'
+# Continuation: a deeper line is a continuation only of a plain scalar that the key above it actually has.
+ct_judge deploy/compose.yaml $'services:\n  app:\n    my key: privileged' 1 1
+ct_judge deploy/compose.yaml $'services:\n  app:\n    image: x\n      my key: privileged' 1 1
+ct_judge deploy/compose.yaml $'services:\n  app:\n    image: x\n    description:\n      mentions privileged mode' 1 1
+ct_all_judged deploy/compose.yaml $'services:\n  app:\n    image: x\n    description: this note mentions privileged\n      and continues onto a second line about hostPath\n    restart: always'
+ct_all_judged deploy/compose.yaml $'services:\n  app:\n    image: x\n    description: >\n      this folded note mentions privileged\n      and hostPath'
