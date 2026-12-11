@@ -363,7 +363,10 @@ _p601_weak="$(printf '%s\n' "$_p601_out" | grep -E "^WEAKO?${_p601_tab}" | cut -
 _p601_keys="$(printf '%s\n' "$_p601_out" | grep -E "^WEAKO?${_p601_tab}" | cut -f3 | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
 _p601_ord=$(printf '%s\n' "$_p601_out" | grep -c "^WEAKO${_p601_tab}" || true)
 _p601_note=""
-[[ "$_p601_ord" -gt 0 ]] && _p601_note="; for $_p601_ord key(s) the value is weak only if a later wildcard line overrides an explicit assignment, which systemd-sysctl and procps sysctl do not do but a loader that applies lines in order would"
+if [[ "$_p601_ord" -gt 0 ]]; then
+  _p601_kn="keys"; [[ "$_p601_ord" -eq 1 ]] && _p601_kn="key"
+  _p601_note="; for $_p601_ord $_p601_kn the value is weak only if a later wildcard line overrides an explicit assignment, which systemd-sysctl and procps sysctl do not do but a loader that applies lines in order would"
+fi
 _p601_files=$(printf '%s\n' "$_p601_out" | grep -c "^FILE${_p601_tab}" || true)
 _p601_judged=$(printf '%s\n' "$_p601_out" | grep -c "^JUDGED${_p601_tab}" || true)
 
