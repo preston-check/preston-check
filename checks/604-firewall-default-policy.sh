@@ -123,9 +123,14 @@ _fin_parse_report() {
 # and no parsing is added for them: a chain or rule command that holds a shell expansion with a # in it (${VAR#x}, ${#x},
 # $#), a variable standing for a name, a multi-line `add chain ... {` body, a line over 4096 characters, a here-document
 # or an XML comment still open at the end of its file, and anything a shell builds at run time. A here-document is nft
-# text only when the command that opens it is nft reading stdin (nft -f - or -f /dev/stdin); any other here-document is
-# shell text. # is a comment in shell and rules files, <!-- --> only in .xml files, and a backslash escapes inside "..."
-# and outside quotes. Not run against a real shell: the quote and escape rules follow POSIX shell quoting.
+# text only when nft reads it: -f or --file (alone or in a cluster such as -nf) naming stdin, /dev/stdin, /dev/fd/0 or
+# /proc/self/fd/0, or a plain writer (cat or tee, optionally under sudo) putting it in a *.nft, *.nftables, *.rules or
+# nftables.conf file. Only the pipeline that holds the << decides that; a file named by a later command says nothing.
+# Any other here-document is shell text, and a quote or backslash touching a policy or verdict value in it (a shell reads
+# policy "drop" as a drop, nft refuses it) makes the file not judged. When the here-document word is not quoted the shell
+# expands the body first, so a ${VAR#x} or $# in a chain statement, or a variable as the policy, also makes it not judged.
+# # is a comment in shell and rules files, <!-- --> only in .xml files, and a backslash escapes inside "..." and outside
+# quotes. Not run against a real shell: the quote and escape rules follow POSIX shell quoting.
 
 # The default is what a ruleset does with traffic no rule names. An nftables base chain on the input or forward
 # hook must say drop (an unset policy is accept), and both address families must be covered. The rules are read
