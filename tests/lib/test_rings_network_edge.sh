@@ -1355,6 +1355,179 @@ assert "P-606 a JSON file with no selector keyword is not selected (no Parser co
 rm -rf "$rg_json_k"
 
 # ---------------------------------------------------------------------------
+# Third review round. One line can hold several things to judge, and the check must judge every one of them, never
+# only the first or the last: several forwardedHeaders mappings, nginx directives or list elements on a line; several
+# nft commands in one argument; a flow mapping holding several attributes. A brace or # inside a string or a comment
+# is text. What nft would reject is not the ruleset it appears to be, and a state that is still open at the end of the
+# file is not a pass.
+#
+# Re-checked against nftables 1.1.3 (`nft -c -f`, Debian container, with CAP_NET_ADMIN) while writing these. RAN:
+#   policy DROP, Drop, "drop", 'drop', 1, (empty), accept, (comma), reject, $x    syntax error
+#   policy drop; policy accept;  and the reverse, in one chain body              "you cannot set chain policy twice"
+#   TYPE filter ...   and   hook INPUT                                             syntax error / unknown chain hook
+#   add chain ... { ... } add rule ...   (nothing between them)                    syntax error
+#   add chain ... { ... }; add rule ...   and two chains separated by ;           accepted
+#   type filter hook input ...; type filter hook forward ...; in one chain body    accepted (which hook wins is not stated)
+# Not run: Traefik, nginx, Express, Gunicorn and CloudFormation behaviour.
+# ---------------------------------------------------------------------------
+# P-605: several forwardedHeaders mappings on one line.
+rg_fwd_case "two inline forwardedHeaders mappings, the first insecure"          yes traefik.yml 'x: {a: {forwardedHeaders: {insecure: true}}, b: {forwardedHeaders: {insecure: false}}}'
+rg_fwd_case "two inline forwardedHeaders mappings, the second insecure"         yes traefik.yml 'x: {a: {forwardedHeaders: {insecure: false}}, b: {forwardedHeaders: {insecure: true}}}'
+rg_fwd_case "three inline forwardedHeaders mappings, the middle one insecure"   yes traefik.yml 'x: {a: {forwardedHeaders: {insecure: false}}, b: {forwardedHeaders: {insecure: true}}, c: {forwardedHeaders: {insecure: false}}}'
+rg_fwd_case "three inline forwardedHeaders mappings, all safe"                  no  traefik.yml 'x: {a: {forwardedHeaders: {insecure: false}}, b: {forwardedHeaders: {trustedIPs: ["10.0.0.0/8"]}}, c: {forwardedHeaders: {insecure: false}}}'
+rg_fwd_case "JSON: the first mapping trusts 0.0.0.0/0, the second is private"   yes traefik.json '{"a":{"forwardedHeaders":{"trustedIPs":["0.0.0.0/0"]}},"b":{"forwardedHeaders":{"trustedIPs":["10.0.0.0/8"]}}}'
+rg_fwd_case "JSON: the first mapping is private, the second trusts ::/0"        yes traefik.json '{"a":{"forwardedHeaders":{"trustedIPs":["10.0.0.0/8"]}},"b":{"forwardedHeaders":{"trustedIPs":["::/0"]}}}'
+rg_fwd_case "a mapping that spans lines, then a second one insecure after its closing brace" yes traefik.yml $'forwardedHeaders: {\n  insecure: false\n}, other: {forwardedHeaders: {insecure: true}}'
+rg_fwd_case "a mapping that spans lines, then a second one safe after its closing brace"     no  traefik.yml $'forwardedHeaders: {\n  insecure: false\n}, other: {forwardedHeaders: {insecure: false}}'
+rg_fwd_case "a second mapping that itself spans lines after the first one closes"            yes traefik.yml $'forwardedHeaders: {\n  insecure: false\n}, other: {forwardedHeaders: {\n  insecure: true\n}}'
+rg_fwd_case "a comment after a closed mapping is not read"                      no  traefik.yml 'forwardedHeaders: {insecure: false} # insecure: true'
+# P-605: braces, # and quotes inside a mapping that is still open.
+rg_fwd_case "a } inside a double-quoted string does not close the mapping"      yes traefik.yml $'forwardedHeaders: {\n  note: "}",\n  insecure: true\n}'
+rg_fwd_case "a } inside a single-quoted string does not close the mapping"      yes traefik.yml $'forwardedHeaders: {\n  note: \'}\',\n  insecure: true\n}'
+rg_fwd_case "a } inside a trailing # comment does not close the mapping"        yes traefik.yml $'forwardedHeaders: {\n  trustedIPs: ["10.0.0.0/8"], # }\n  insecure: true\n}'
+rg_fwd_case "a } in a comment on the opening line does not close the mapping"   yes traefik.yml $'forwardedHeaders: { # }\n  insecure: true\n}'
+rg_fwd_case "a } inside a string on a one-line mapping does not close it"        yes traefik.yml 'forwardedHeaders: {note: "}", insecure: true}'
+rg_fwd_case "a # inside a string is not a comment"                               yes traefik.yml $'forwardedHeaders: {\n  note: "a # b",\n  insecure: true\n}'
+rg_fwd_case "nested braces do not end the mapping early"                         yes traefik.yml $'forwardedHeaders: {\n  inner: {a: 1},\n  insecure: true\n}'
+rg_fwd_case "an insecure true in a comment line inside the mapping is not read"  no  traefik.yml $'forwardedHeaders: {\n  # insecure: true\n  insecure: false\n}'
+rg_fwd_case "a line inside an open mapping is still judged by the other detectors" yes traefik.yml $'forwardedHeaders: {\n  insecure: false,\n  x: app.set(\'trust proxy\', true)\n}'
+rg_fwd_case "a closed mapping with braces in strings and insecure false is clean"  no  traefik.yml $'forwardedHeaders: {\n  note: "}",\n  insecure: false\n}'
+rg_noparse_case 605 "a closed mapping with braces in strings and insecure false"   traefik.yml $'forwardedHeaders: {\n  note: "}",\n  insecure: false\n}'
+rg_nopass_case 605 "a forwardedHeaders mapping still open at the end of the file" "Forwarded client address" traefik.yml $'forwardedHeaders: {\n  insecure: false'
+rg_nopass_case 605 "a string still open inside a mapping at the end of the file"  "Forwarded client address" traefik.yml $'forwardedHeaders: {\n  note: "abc,\n  insecure: false\n}'
+rg_two="$(mktemp -d)"
+printf '%s\n' $'forwardedHeaders: {\n  insecure: false' | rg_put "$rg_two" a/traefik.yml
+printf '%s\n' $'entryPoints:\n  web:\n    address: ":80"' | rg_put "$rg_two" b/traefik.yml
+rg_o="$(run_check_output "$(rg 605)" "$rg_two")"
+assert "P-605 a mapping left open by the first of two files is reported as Parser coverage" "$(rg_has "$rg_o" WARN "Parser coverage")" "yes"
+assert "P-605 a mapping left open by the first of two files is not carried into the second" "$(rg_has "$rg_o" WARN "Forwarded client address")" "no"
+assert "P-605 a mapping left open by the first of two files gives no PASS" "$(rg_has "$rg_o" PASS "Forwarded client address")" "no"
+rm -rf "$rg_two"
+# P-605: nginx directives and list elements, several to a line.
+rg_fwd_case "nginx: a second set_real_ip_from on the line is 0.0.0.0/0"          yes nginx.conf $'server {\n  set_real_ip_from 10.0.0.0/8; set_real_ip_from 0.0.0.0/0;\n  real_ip_header X-Forwarded-For;\n}'
+rg_fwd_case "nginx: set_real_ip_from and real_ip_header on one line"             yes nginx.conf 'set_real_ip_from 0.0.0.0/0; real_ip_header X-Forwarded-For;'
+rg_fwd_case "nginx: a second real_ip_header on the line names a forwarded header" yes nginx.conf $'set_real_ip_from 0.0.0.0/0;\nreal_ip_header proxy_protocol; real_ip_header X-Real-IP;'
+rg_fwd_case "nginx: a whole server block on one line"                             yes nginx.conf 'server { set_real_ip_from ::/0; real_ip_header X-Forwarded-For; }'
+rg_fwd_case "nginx: private ranges twice on a line are clean"                     no  nginx.conf 'set_real_ip_from 10.0.0.0/8; set_real_ip_from 172.16.0.0/12; real_ip_header X-Forwarded-For;'
+rg_fwd_case "nginx: 0.0.0.0/0 with a proxy_protocol header only is inert"         no  nginx.conf 'set_real_ip_from 0.0.0.0/0; real_ip_header proxy_protocol;'
+rg_fwd_case "Express trust proxy list with 0.0.0.0/0 second"                      yes src/a.js "app.set('trust proxy', ['10.0.0.0/8', '0.0.0.0/0']);"
+rg_fwd_case "Express trust proxy list with ::/0 last of three"                    yes src/a.js "app.set('trust proxy', ['loopback', '10.0.0.0/8', '::/0']);"
+rg_fwd_case "Express trust proxy list of private ranges is clean"                 no  src/a.js "app.set('trust proxy', ['loopback', '10.0.0.0/8', '172.16.0.0/12']);"
+rg_fwd_case "a 0.0.0.0/0 after the Express list closes is not the list's"         no  src/a.js "app.set('trust proxy', ['10.0.0.0/8']); allow('0.0.0.0/0');"
+rg_fwd_case "Gunicorn forwarded_allow_ips with * second in the list"              yes deploy/gunicorn.conf.py 'forwarded_allow_ips = "10.0.0.1,*"'
+rg_fwd_case "Gunicorn forwarded_allow_ips with * after a comma and a space"       yes deploy/gunicorn.conf.py 'forwarded_allow_ips = "10.0.0.1, *"'
+rg_fwd_case "FORWARDED_ALLOW_IPS with * last of three"                            yes .env 'FORWARDED_ALLOW_IPS=10.0.0.1,10.0.0.2,*'
+rg_fwd_case "a JSON-array Dockerfile CMD with * second in the list"               yes Dockerfile 'CMD ["gunicorn", "--forwarded-allow-ips", "10.0.0.1,*", "app:app"]'
+rg_fwd_case "a prefix wildcard is not *"                                          no  deploy/gunicorn.conf.py 'forwarded_allow_ips = "10.0.0.*"'
+rg_fwd_case "an unrelated * later on the command line is not the list's"          no  Dockerfile 'CMD gunicorn --forwarded-allow-ips 10.0.0.1 --access-logfile * app:app'
+
+# P-604: several nft commands in one shell argument or line, and what follows a chain body.
+RG_BODY_IN='type filter hook input priority 0; policy drop;'
+RG_BODY_FW='type filter hook forward priority 0; policy drop;'
+rg_nft_case "chain then rule in one quoted argument: the rule is judged"          "P-604 Unconditional accept," fw.sh "nft 'add chain inet filter input { $RG_BODY_IN }; add rule inet filter input accept'"
+rg_nft_case "rule then chain in one quoted argument: the rule is judged"          "P-604 Unconditional accept," fw.sh "nft 'add rule inet filter input accept; add chain inet filter input { $RG_BODY_IN }'"
+rg_nft_case "chain then a policy change in one quoted argument"                   "P-604 Base chain default policy," fw.sh "nft 'add chain inet filter input { $RG_BODY_IN }; chain inet filter input { policy accept; }'"
+rg_nft_case "two chains in one quoted argument, the second accepts"               "P-604 Base chain default policy," fw.sh "nft 'add chain inet filter input { $RG_BODY_IN }; add chain inet filter forward { type filter hook forward priority 0; policy accept; }'"
+rg_nft_case "two chains in one quoted argument, both drop: clean"                 "" fw.sh "nft 'add chain inet filter input { $RG_BODY_IN }; add chain inet filter forward { $RG_BODY_FW }'"
+rg_nft_case "a table, two chains and a matching rule in one argument: clean"      "" fw.sh "nft 'add table inet filter; add chain inet filter input { $RG_BODY_IN }; add rule inet filter input ct state established accept'"
+rg_nft_case "a double-quoted argument holding a chain and a bare accept rule"      "P-604 Unconditional accept," fw.sh "nft \"add chain inet filter input { $RG_BODY_IN }; add rule inet filter input accept\""
+rg_nft_case "a here-string holding a chain and a bare accept rule"                 "P-604 Unconditional accept," fw.sh "nft -f - <<< 'add chain inet filter input { $RG_BODY_IN }; add rule inet filter input accept'"
+rg_nft_case "an echo piped to nft holding a chain and a bare accept rule"          "P-604 Unconditional accept," fw.sh "echo 'add chain inet filter input { $RG_BODY_IN }; add rule inet filter input accept' | nft -f -"
+rg_nft_case "a flush after a rule in one quoted argument leaves the ruleset not judgeable"  "P-604 Ruleset not judgeable," fw.sh "table inet f { chain input { type filter hook input priority 0; policy drop; } }
+nft 'add rule inet f input ct state established accept; flush ruleset'"
+rg_nft_case "a ; inside an nft string is not a separator"                         "" fw.sh "nft 'add chain inet filter input { $RG_BODY_IN }; add rule inet filter input tcp dport 22 accept comment \"x; accept\"'"
+rg_nft_case "a backslash-escaped body and a second command"                       "P-604 Unconditional accept," fw.sh "nft add chain inet filter input \{ type filter hook input priority 0\; policy drop\; \}\; add rule inet filter input accept"
+rg_nochain_case "command text after a chain body with nothing between them (nft rejects it)" fw.sh "nft 'add chain inet filter input { $RG_BODY_IN } add rule inet filter input accept'"
+rg_nochain_case "a chain body that continues on the next line, holding a later policy" fw.sh $'add chain inet filter input { type filter hook input priority 0; policy drop;\npolicy accept; }'
+rg_pad4="$(printf 'x%.0s' $(seq 1 4200))"
+rg_nochain_case "a command line over the length cap holding a chain and a bare accept rule" cap.sh "nft add chain inet filter input '{ $RG_BODY_IN }'; echo $rg_pad4; nft add rule inet filter input accept"
+rg_els="$(printf '10.0.%d.1, ' $(seq 1 500))"
+rg_nft_case "a block-form ruleset on one line over the length cap is still read"   "" big.nft "table inet f { chain input { type filter hook input priority filter; policy drop; } set s { type ipv4_addr; elements = { ${rg_els}1.1.1.1 } } }"
+rg_nft_case "the same line with policy accept is still flagged"                    "P-604 Base chain default policy," big.nft "table inet f { chain input { type filter hook input priority filter; policy accept; } set s { type ipv4_addr; elements = { ${rg_els}1.1.1.1 } } }"
+
+# P-604: a policy or hook that nft does not read as written, and one stated twice.
+for rg_pv in 'DROP' 'Drop' '"drop"' '1' '' 'accept,' 'reject' '$p' 'drop foo' 'accept'; do
+  rg_nft_case "block form: policy ${rg_pv:-(empty)} is not a policy drop" "P-604 Base chain default policy," v.nft "table inet f {
+  chain input { type filter hook input priority 0; policy $rg_pv; }
+}"
+done
+for rg_pv in 'DROP' 'Drop' '"drop"' '1' '' 'accept,' 'reject' '$p' 'drop foo' 'accept'; do
+  rg_nft_case "a later command with policy ${rg_pv:-(empty)} does not leave the earlier drop in force" "P-604 Base chain default policy," v.sh "nft add chain inet filter input '{ $RG_BODY_IN }'
+nft chain inet filter input '{ policy $rg_pv; }'"
+done
+rg_nft_case "a policy \"drop\" quoted for nft inside shell single quotes is not a drop"  "P-604 Base chain default policy," v.sh "nft add chain inet filter input '{ type filter hook input priority 0; policy \"drop\"; }'"
+rg_nft_case "a policy \\\"drop\\\" quoted for nft inside shell double quotes is not a drop" "P-604 Base chain default policy," v.sh "nft add chain inet filter input \"{ type filter hook input priority 0; policy \\\"drop\\\"; }\""
+rg_nft_case "block form: policy drop then policy accept in one chain"             "P-604 Base chain default policy," v.nft $'table inet f {\n  chain input { type filter hook input priority 0; policy drop; policy accept; }\n}'
+rg_nft_case "block form: policy accept then policy drop in one chain (nft rejects it)" "P-604 Base chain default policy," v.nft $'table inet f {\n  chain input { type filter hook input priority 0; policy accept; policy drop; }\n}'
+rg_nft_case "command form: policy drop then policy accept in one body"             "P-604 Base chain default policy," v.sh "nft add chain inet filter input '{ type filter hook input priority 0; policy drop; policy accept; }'"
+rg_nft_case "command form: policy accept then policy drop in one body (nft rejects it)" "P-604 Base chain default policy," v.sh "nft add chain inet filter input '{ type filter hook input priority 0; policy accept; policy drop; }'"
+rg_nft_case "block form: lower-case policy drop and a comment is clean"           "" v.nft $'table inet f {\n  chain input { type filter hook input priority 0; policy drop; } # policy accept\n}'
+rg_nochain_case "hook INPUT in upper case (nft: unknown chain hook)"               v.nft $'table inet f {\n  chain input { type filter hook INPUT priority 0; policy drop; }\n}'
+rg_nochain_case "TYPE in upper case (nft: syntax error)"                           v.nft $'table inet f {\n  chain input { TYPE filter hook input priority 0; policy drop; }\n}'
+rg_nochain_case "POLICY in upper case is not read as a policy statement"           v.nft $'table inet f {\n  chain input { type filter hook input priority 0; POLICY drop; }\n}'
+rg_nochain_case "two type statements in one chain body (which hook wins is not stated)" v.nft $'table inet f {\n  chain input { type filter hook input priority 0; type filter hook forward priority 0; policy drop; }\n}'
+rg_nochain_case "command form: hook INPUT in upper case"                           v.sh "nft add chain inet filter input '{ type filter hook INPUT priority 0; policy drop; }'"
+rg_nochain_case "command form: two type statements in one body"                    v.sh "nft add chain inet filter input '{ type filter hook input priority 0; type filter hook forward priority 0; policy drop; }'"
+
+# P-606: a flow mapping holds several attributes on one line.
+rg_cfn_imds() {   # <description> <expected locations> <MetadataOptions lines, indented by 8 spaces>
+  rg_imds_case "$1" "$2" infra/t.yaml "Resources:
+  I:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: ami-1
+      MetadataOptions:
+$3"
+}
+rg_cfn_imds "CloudFormation flow mapping: tokens optional, hop limit 1"            "infra/t.yaml:7 " '        {HttpTokens: optional, HttpPutResponseHopLimit: 1}'
+rg_cfn_imds "CloudFormation flow mapping: tokens required, hop limit 5"            "infra/t.yaml:7 " '        {HttpTokens: required, HttpPutResponseHopLimit: 5}'
+rg_cfn_imds "CloudFormation flow mapping: tokens optional, hop limit 5"            "infra/t.yaml:7 " '        {HttpTokens: optional, HttpPutResponseHopLimit: 5}'
+rg_cfn_imds "CloudFormation flow mapping: hop limit first, then optional tokens"   "infra/t.yaml:7 " '        {HttpPutResponseHopLimit: 1, HttpTokens: optional}'
+rg_cfn_imds "CloudFormation flow mapping: quoted keys and values, tokens optional" "infra/t.yaml:7 " '        {"HttpTokens": "optional", "HttpEndpoint": "enabled"}'
+rg_cfn_imds "CloudFormation flow mapping: tokens required, hop limit 1 is clean"   none             '        {HttpTokens: required, HttpPutResponseHopLimit: 1}'
+rg_cfn_imds "CloudFormation flow mapping: tokens required alone is clean"          none             '        {HttpTokens: required}'
+rg_cfn_imds "CloudFormation flow mapping: a disabled endpoint is clean"            none             '        {HttpEndpoint: disabled, HttpTokens: optional}'
+rg_cfn_imds "CloudFormation flow mapping: a trailing comment after the closing brace is cut" none  '        {HttpTokens: required, HttpPutResponseHopLimit: 1} # optional'
+rg_cfn_inline() {   # <description> <expected locations> <the mapping, written on the MetadataOptions line>
+  rg_imds_case "$1" "$2" infra/t.yaml "Resources:
+  I:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: ami-1
+      MetadataOptions: $3"
+}
+rg_cfn_inline "CloudFormation: the mapping on the key's own line, tokens optional"        "infra/t.yaml:6 " '{HttpTokens: optional, HttpPutResponseHopLimit: 1}'
+rg_cfn_inline "CloudFormation: the mapping on the key's own line, hop limit 5"            "infra/t.yaml:6 " '{HttpTokens: required, HttpPutResponseHopLimit: 5}'
+rg_cfn_inline "CloudFormation: the mapping on the key's own line, required and 1 is clean" none            '{HttpTokens: required, HttpPutResponseHopLimit: 1}'
+rg_imds_case "CloudFormation: a mapping that spans lines, trailing commas, tokens optional" "infra/t.yaml:7 " infra/t.yaml 'Resources:
+  I:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: ami-1
+      MetadataOptions: {
+        HttpTokens: optional,
+        HttpPutResponseHopLimit: 1
+      }'
+rg_imds_case "CloudFormation: a mapping that spans lines, trailing commas, hop limit 4" "infra/t.yaml:8 " infra/t.yaml 'Resources:
+  I:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: ami-1
+      MetadataOptions: {
+        HttpTokens: required,
+        HttpPutResponseHopLimit: 4
+      }'
+rg_imds_case "CloudFormation: a mapping that spans lines, required and 1 is clean" none infra/t.yaml 'Resources:
+  I:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: ami-1
+      MetadataOptions: {
+        HttpTokens: required,
+        HttpPutResponseHopLimit: 1
+      }'
+
+# ---------------------------------------------------------------------------
 # Findings must not carry text from scanned files. A flagged line can hold a credential, and reports go to CI
 # artifacts. Two guards, as in the other incident families: every WARN findings argument is routed through
 # _pq_show (static), and a marker planted on a flagged line of each bad tree never reaches any output

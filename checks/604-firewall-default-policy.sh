@@ -122,8 +122,12 @@ _fin_parse_report() {
 # The default is what a ruleset does with traffic no rule names. An nftables base chain on the input or forward
 # hook must say drop (an unset policy is accept), and both address families must be covered. The rules are read
 # by one pass that keeps nested braces, so a set such as `ip saddr { a, b } tcp dport 22 accept` does not end a
-# chain early and a quoted string holding a brace or a # is not syntax. Findings are KIND file:line pairs.
+# chain early and a quoted string holding a brace or a # is not syntax. nftables is case-sensitive and takes a keyword or
+# a value exactly as written, so a ruleset that spells one differently (policy DROP, "drop", 1, hook INPUT) is not
+# the ruleset it appears to be. Findings are KIND file:line pairs.
 AWK_NFT='
+BEGIN { split("", SEG); split("", BST) }
+function bad_here() { print "BAD " pf ":" FNR }
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
 function reset_file() {
   depth = 0; defined = 0; carry = ""; stcond = 0; np = 0; unreliable = 0; nbase = 0; ndorm = 0; ncmd = 0
@@ -134,13 +138,11 @@ function hookof(s) {
   if (!match(s, /hook[ \t]+[a-z]+/)) return ""
   s = substr(s, RSTART, RLENGTH); sub(/^hook[ \t]+/, "", s); return s
 }
-function polof(s) {
-  if (!match(s, /policy[ \t]+(accept|drop)/)) return ""
-  s = substr(s, RSTART, RLENGTH); sub(/^policy[ \t]+/, "", s); return s
-}
 function isfam(s) { return (s ~ /^(ip|ip6|inet|arp|bridge|netdev)$/) }
 # A chain is one thing however often it is named: the block form, the add chain command and a later chain command
 # that only changes the policy are merged under (family, table, chain), a later mention overriding only what it states.
+# A policy that is stated but not literally accept or drop is stated as "invalid", never left out: leaving it out would
+# let an earlier drop stand over a command nft rejects.
 function merge_chain(k, fam, h, p, ln, unc) {
   if (!(k in ckl)) { cord[++ncmd] = k; ckl[k] = ln; ckf[k] = fam; ckh[k] = ""; ckp[k] = "" }
   if (h != "") ckh[k] = h
@@ -191,7 +193,27 @@ function strip_rule(s,   r, rest) {
   }
   return r
 }
-function stmt(buf,   s, r, h, p) {
+# The two fields of a chain body that are judged, read exactly as nft reads them. A keyword (type, hook, policy) or a
+# hook name spelled in any other case makes the file not judgeable; a policy that is not literally accept
+# or drop, or is stated twice (nft refuses "you cannot set chain policy twice"), is stored as invalid so the chain is
+# flagged; a second type statement leaves it unstated which hook applies. Returns 1 when the statement was one of these.
+function chain_field(so, s,   h, v) {
+  if (s ~ /^type([ \t]|$)/) {
+    if (so !~ /^type[ \t]/ || (s ~ /(^|[ \t])hook[ \t]/ && so !~ /(^|[ \t])hook[ \t]+[a-z]+([ \t]|$)/)) { bad_here(); return 1 }
+    if (++ch_ntype > 1) bad_here()
+    h = hookof(s)
+    if (h != "") { ch_hook = h; if (h == "input" || h == "forward") njudged++ }
+    return 1
+  }
+  if (s ~ /^policy([ \t]|$)/) {
+    if (so !~ /^policy([ \t]|$)/) { bad_here(); return 1 }
+    if (++ch_npol > 1) { ch_pol = "invalid"; return 1 }
+    if (so ~ /^policy[ \t]+(accept|drop)$/) { v = so; sub(/^policy[ \t]+/, "", v); ch_pol = v } else ch_pol = "invalid"
+    return 1
+  }
+  return 0
+}
+function stmt(buf,   s, r) {
   s = tolower(trim(buf))
   # A statement ends at a newline or a semicolon. When the parser is back at chain depth, an empty buffer is a
   # terminator too (the text after a closing set brace), so a match condition cannot leak into the next statement.
@@ -202,8 +224,7 @@ function stmt(buf,   s, r, h, p) {
   }
   if (ctx[depth] == "table") { if (s ~ /^flags[ \t]+dormant/) tb_dorm = 1; return }
   if (ctx[depth] != "chain") return
-  if (s ~ /^type[ \t]/) { h = hookof(s); if (h != "") ch_hook = h; if (h == "input" || h == "forward") njudged++; return }
-  if (s ~ /^policy[ \t]+/) { p = s; sub(/^policy[ \t]+/, "", p); sub(/[ \t].*$/, "", p); ch_pol = p; return }
+  if (chain_field(trim(buf), s)) return
   if (s ~ /^(flags|priority|comment|devices)[ \t]/) return
   r = strip_rule(s)
   if (r == "accept" && !stcond && ch_unc == 0) ch_unc = FNR
@@ -226,7 +247,7 @@ function open_ctx(buf,   h, w, n) {
   }
   if (ctx[depth] == "table" && h ~ /^chain[ \t]+[A-Za-z0-9_.-]+$/) {
     n = split(h, w, /[ \t]+/); ch_name = w[2]
-    depth++; ctx[depth] = "chain"; ch_hook = ""; ch_pol = ""; ch_line = FNR; ch_unc = 0; stcond = 0
+    depth++; ctx[depth] = "chain"; ch_hook = ""; ch_pol = ""; ch_ntype = 0; ch_npol = 0; ch_line = FNR; ch_unc = 0; stcond = 0
     return
   }
   if (ctx[depth] == "chain") stcond = 1
@@ -239,10 +260,11 @@ function close_ctx() {
   if (depth == 0) table_done()
 }
 # A line holds several shell commands. It is cut at ; && || | & and at a redirection, outside quotes, backslash
-# escapes and braces (the body of a chain is braced, and an nft script puts its own semicolons inside it).
+# escapes and braces (the body of a chain is braced, and an nft script puts its own semicolons inside it). A line over
+# the length cap is not cut at all (-1): reading only part of it would judge the part and miss the rest.
 function split_cmds(raw,   n, i, ch, q, bd, esc, cur, len) {
   len = length(raw)
-  if (len > 4096) { CM[1] = raw; return 1 }
+  if (len > 4096) return -1
   n = 0; q = ""; bd = 0; esc = 0; cur = ""
   for (i = 1; i <= len; i++) {
     ch = substr(raw, i, 1)
@@ -262,23 +284,81 @@ function split_cmds(raw,   n, i, ch, q, bd, esc, cur, len) {
   CM[++n] = cur
   return n
 }
+# What the shell hands to nft: quotes and backslash escapes removed the way a shell removes them, so a quote that is
+# inside the other kind of quote stays, and reaches nft as the string quote it is (nft then rejects policy "drop").
+function unshell(s,   i, n, ch, q, out, nx) {
+  n = length(s); q = ""; out = ""
+  for (i = 1; i <= n; i++) {
+    ch = substr(s, i, 1)
+    if (q == "\047") { if (ch == q) q = ""; else out = out ch; continue }
+    if (q == "\"") {
+      if (ch == "\"") { q = ""; continue }
+      if (ch == "\\") {
+        nx = substr(s, i + 1, 1)
+        if (nx == "\"" || nx == "\\" || nx == "$" || nx == "`") { out = out nx; i++; continue }
+      }
+      out = out ch; continue
+    }
+    if (ch == "\047" || ch == "\"") { q = ch; continue }
+    if (ch == "\\") { out = out substr(s, i + 1, 1); i++; continue }
+    out = out ch
+  }
+  return out
+}
+# nft reads commands separated by a semicolon or a newline, with braces for a body and "..." for a string; a # that
+# starts a word ends the line. Fills A[1..n] with the commands and returns n.
+function nft_split(c, A,   n, i, len, ch, q, bd, cur) {
+  n = 0; q = 0; bd = 0; cur = ""; len = length(c)
+  for (i = 1; i <= len; i++) {
+    ch = substr(c, i, 1)
+    if (q) { cur = cur ch; if (ch == "\"") q = 0; continue }
+    if (ch == "\"") { q = 1; cur = cur ch; continue }
+    if (ch == "#" && (cur == "" || cur ~ /[ \t]$/)) break
+    if (ch == "{") bd++
+    else if (ch == "}") { if (bd > 0) bd-- }
+    else if (ch == ";" && bd == 0) { A[++n] = cur; cur = ""; continue }
+    cur = cur ch
+  }
+  A[++n] = cur
+  return n
+}
+# The position of the brace that closes a body whose opening brace has just been read, or 0 when the text ends first.
+function body_end(s,   i, len, ch, q, d) {
+  len = length(s); q = 0; d = 1
+  for (i = 1; i <= len; i++) {
+    ch = substr(s, i, 1)
+    if (q) { if (ch == "\"") q = 0; continue }
+    if (ch == "\"") { q = 1; continue }
+    if (ch == "{") d++
+    else if (ch == "}") { d--; if (d == 0) return i }
+  }
+  return 0
+}
+function chain_body(body,   n, i, so) {
+  n = nft_split(body, BST)
+  for (i = 1; i <= n; i++) { so = trim(BST[i]); if (so != "") chain_field(so, tolower(so)) }
+}
 # The command forms: nft add chain [family] table name { type ...; policy ...; }, nft chain [family] table name
 # { policy ...; } and nft add|insert|replace rule [family] table chain [position|index|handle N] <rule>, with or
 # without sudo, a path to nft and flags, with the body single- or double-quoted or with its braces and semicolons
-# backslash-escaped. Quoting and escapes are removed (never blanked) so that what the shell would hand to nft is what
-# is read. An omitted family is ip. A chain written this way is judged when the file ends, so a rule added later can
-# still be attached to it. A name that is a shell variable cannot be read and is left out.
-function cmd_one(c,   w, n, k, fam, tb, nm, m, rest, i, j, rt, h, p) {
-  gsub(/\\/, "", c); gsub(/[\047"]/, " ", c); sub(/[ \t]*#.*$/, "", c)
+# backslash-escaped. One argument can hold several commands (a quoted add chain, then a semicolon, then add rule), so what the shell hands
+# to nft is cut at semicolons and every command is read. Text that follows a chain body inside its command, or a body
+# that is not closed on the line, is not judgeable. An omitted family is ip. A chain written this way is judged when
+# the file ends, so a rule added later can still be attached to it. A name that is a shell variable cannot be read and
+# is left out.
+function cmd_seg(c,   w, n, k, fam, tb, nm, rest, i, j, rt, hd, tl, e) {
   if (match(c, /(^|[^A-Za-z0-9_])chain[ \t]+((ip6|ip|inet|arp|bridge|netdev)[ \t]+)?[A-Za-z0-9_.-]+[ \t]+[A-Za-z0-9_.-]+[ \t]*[{]/)) {
-    m = substr(c, RSTART + RLENGTH); rest = substr(c, RSTART, RLENGTH)
+    hd = substr(c, RSTART + RLENGTH); rest = substr(c, RSTART, RLENGTH)
     sub(/[ \t]*[{]$/, "", rest); sub(/^[^c]*chain[ \t]+/, "", rest)
     n = split(rest, w, /[ \t]+/)
     if (isfam(w[1])) { fam = w[1]; tb = w[2]; nm = w[3] } else { fam = "ip"; tb = w[1]; nm = w[2] }
     k = fam SUBSEP tb SUBSEP nm
-    m = tolower(m); h = hookof(m); p = polof(m)
-    if (h == "input" || h == "forward") njudged++
-    merge_chain(k, fam, h, p, FNR, 0)
+    e = body_end(hd)
+    if (e == 0) { if (trim(hd) != "") bad_here() }
+    else { tl = trim(substr(hd, e + 1)); hd = substr(hd, 1, e - 1); if (tl != "") bad_here() }
+    ch_hook = ""; ch_pol = ""; ch_ntype = 0; ch_npol = 0
+    chain_body(hd)
+    merge_chain(k, fam, ch_hook, ch_pol, FNR, 0)
     return 1
   }
   if (match(c, /(^|[^A-Za-z0-9_])(add|insert|replace)[ \t]+rule[ \t]+[^ \t]/)) {
@@ -298,6 +378,13 @@ function cmd_one(c,   w, n, k, fam, tb, nm, m, rest, i, j, rt, h, p) {
     return 1
   }
   return 0
+}
+function cmd_one(c,   n, i, got, used) {
+  n = nft_split(unshell(c), SEG); got = 0
+  for (i = 1; i <= n; i++) { used[i] = cmd_seg(SEG[i]); if (used[i]) got = 1 }
+  # A command that is neither a chain nor a rule (a flush or a delete) is still read for what it does to the ruleset.
+  if (got) for (i = 1; i <= n; i++) if (!used[i]) stmt(SEG[i])
+  return got
 }
 function flush_cmd(   i, k, kk) {
   for (i = 1; i <= ncmd; i++) {
@@ -335,6 +422,7 @@ FNR == 1 { if (inf) file_end(); reset_file(); inf = 1; pf = FILENAME; json = (FI
   if (json) next
   if (depth == 0) {
     nc = split_cmds(line); got = 0
+    if (nc < 0 && u ~ /(^|[^a-z0-9_])(nft|add|create|insert|replace)([^a-z0-9_]|$)/ && u ~ /(^|[^a-z0-9_])(chain|rule)([^a-z0-9_]|$)/) bad_here()
     for (ci = 1; ci <= nc; ci++) { cons[ci] = 0; if (trim(CM[ci]) != "" && cmd_one(CM[ci])) { cons[ci] = 1; got = 1 } }
     if (got) { for (ci = 1; ci <= nc; ci++) if (!cons[ci]) stmt(CM[ci]); next }
   }
@@ -405,7 +493,7 @@ else
     nft_cov="$(printf '%s' "$nft_cov" | sed '/^$/d')"
     if [[ -n "$nft_pol" ]]; then
       cnt=$(printf '%s\n' "$nft_pol" | wc -l | tr -d ' ')
-      record "WARN" "P-604 Base chain default policy" "$cnt base chain(s) on the input or forward hook have no policy or policy accept: nftables treats an unset policy as accept, so traffic no rule names is let through. Say policy drop and add named exceptions" "$(printf '%s\n' "$nft_pol" | _pq_show)"
+      record "WARN" "P-604 Base chain default policy" "$cnt base chain(s) on the input or forward hook have no policy, policy accept, or a policy that nftables would not read as written (it is case-sensitive: drop, not DROP or a quoted drop or a number; and a policy may be stated once): nftables treats an unset policy as accept, so traffic no rule names is let through. Say policy drop and add named exceptions" "$(printf '%s\n' "$nft_pol" | _pq_show)"
     fi
     if [[ -n "$nft_cov" ]]; then
       cnt=$(printf '%s\n' "$nft_cov" | wc -l | tr -d ' ')

@@ -126,17 +126,24 @@ _fin_parse_report() {
 AWK_IMDS='
 function ind(s,  m) { m = s; sub(/[^ \t].*$/, "", m); return length(m) }
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
-function val(l,   v) { v = l; sub(/^[^=:]*[=:][ \t]*/, "", v); sub(/[ \t]*(#.*)?$/, "", v); gsub(/["\047]/, "", v); return tolower(v) }
+# The value that follows the attribute name just matched, up to a comma, a closing brace or a comment: a flow mapping
+# holds several attributes on one line, and the value of one is not the rest of the line.
+function flowval(l,   v) {
+  v = substr(l, RSTART + RLENGTH); sub(/^[ \t]*/, "", v)
+  sub(/[ \t]*#.*$/, "", v); sub(/[ \t]*[,}].*$/, "", v)
+  gsub(/["\047]/, "", v); return tolower(v)
+}
 function note_cand(n) { cn[curf]++; if (!(curf in cfl)) cfl[curf] = n }
 function begin_res(line_no) { has_mo = 0; dyn_mo = 0; mo_line = 0; tok = ""; tok_line = 0; tok_unk = 0; hop = ""; hop_line = 0; hop_unk = 0; ep = ""; res_line = line_no }
+# Every attribute on the line is read, in any order: one line can name the tokens, the endpoint and the hop limit.
 function mo_facts(l) {
-  if (l ~ /http_tokens[\047"]?[ \t]*[=:]/ || l ~ /httptokens[\047"]?[ \t]*:/) {
-    tok = val(l); tok_line = FNR
+  if (match(l, /http_tokens[\047"]?[ \t]*[=:]/) || match(l, /httptokens[\047"]?[ \t]*:/)) {
+    tok = flowval(l); tok_line = FNR
     if (tok != "optional" && tok != "required") tok_unk = 1
-  } else if (l ~ /http_endpoint[\047"]?[ \t]*[=:]/ || l ~ /httpendpoint[\047"]?[ \t]*:/) {
-    ep = val(l)
-  } else if (l ~ /http_put_response_hop_limit[\047"]?[ \t]*[=:]/ || l ~ /httpputresponsehoplimit[\047"]?[ \t]*:/) {
-    hop = val(l); hop_line = FNR
+  }
+  if (match(l, /http_endpoint[\047"]?[ \t]*[=:]/) || match(l, /httpendpoint[\047"]?[ \t]*:/)) ep = flowval(l)
+  if (match(l, /http_put_response_hop_limit[\047"]?[ \t]*[=:]/) || match(l, /httpputresponsehoplimit[\047"]?[ \t]*:/)) {
+    hop = flowval(l); hop_line = FNR
     if (hop !~ /^[0-9]+$/) hop_unk = 1
   }
 }
@@ -187,7 +194,12 @@ FNR == 1 {
   }
   if (yres) {
     if (lq !~ /^[ \t]*$/ && ind(line) < yti) { judge(); yres = 0; next }
-    if (lq ~ /^[ \t]*metadataoptions[ \t]*:/) { has_mo = 1; mo_line = FNR; next }
+    if (lq ~ /^[ \t]*metadataoptions[ \t]*:/) {
+      has_mo = 1; mo_line = FNR
+      fv = lq; sub(/^[ \t]*metadataoptions[ \t]*:[ \t]*/, "", fv)
+      if (fv != "") mo_facts(fv)
+      next
+    }
     mo_facts(lq)
   }
 }

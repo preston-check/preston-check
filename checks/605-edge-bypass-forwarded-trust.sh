@@ -121,56 +121,87 @@ _fin_parse_report() {
 
 # A client address read from a forwarded header is only as true as the peers allowed to write it. Findings are
 # TRUST, NGXW (nginx set_real_ip_from for the whole internet) and NGXH (nginx real_ip_header naming a forwarded
-# header) file:line pairs; an NGXW line only counts when some file reads the address from such a header.
+# header) file:line pairs; an NGXW line only counts when some file reads the address from such a header. A line can
+# hold several things to judge (several forwardedHeaders mappings, several nginx directives, several list elements),
+# so every one is read, never the first or the last. UNJUDGED marks a forwardedHeaders mapping that is still open at
+# the end of its file.
 AWK_FWD='
 function ind(s,  m) { m = s; sub(/[^ \t].*$/, "", m); return length(m) }
-# The position of the brace that closes a mapping which is open at depth d just before fl, or 0 when fl does not
-# close it (fdep then holds the depth still open at the end of fl).
-function flow_end(fl, d,   i, n, ch) {
-  n = length(fl)
-  for (i = 1; i <= n; i++) {
-    ch = substr(fl, i, 1)
-    if (ch == "{") d++
-    else if (ch == "}") { d--; if (d == 0) return i }
-  }
-  fdep = d; return 0
-}
+function emit() { if (!hit) { hit = 1; print "TRUST " FILENAME ":" FNR } }
 function flow_scan(s) {
-  if (s ~ /insecure[ \t]*[:=][ \t]*true/ || s ~ /0\.0\.0\.0\/0|::\/0/) print "TRUST " FILENAME ":" FNR
+  if (s ~ /insecure[ \t]*[:=][ \t]*true/ || s ~ /0\.0\.0\.0\/0|::\/0/) emit()
 }
-FNR == 1 { hdr = 0; hdr_ind = 0; toml = 0; hflow = 0; hfd = 0 }
+# A forwardedHeaders mapping written inline is read character by character, because only the characters say where it
+# ends: a } inside a quoted string or after a # is text, not the end. fdep is the number of braces open, fq the quote
+# that is open (a string may run on to the next line), and FTXT the text this call covered on the line, quotes dropped
+# and a # comment cut. It returns the position after the brace that closes the mapping, or 0 when the line ends with
+# the mapping still open.
+function flow_read(s, from,   i, n, ch) {
+  n = length(s); FTXT = ""
+  for (i = from; i <= n; i++) {
+    ch = substr(s, i, 1)
+    if (fq != "") {
+      if (ch == "\\" && fq == "\"") { FTXT = FTXT substr(s, i + 1, 1); i++; continue }
+      if (ch == fq) fq = ""; else FTXT = FTXT ch
+      continue
+    }
+    if (ch == "\047" || ch == "\"") { fq = ch; continue }
+    if (ch == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[ \t]/)) return 0
+    if (ch == "{") fdep++
+    else if (ch == "}") { fdep--; if (fdep == 0) return i + 1 }
+    FTXT = FTXT ch
+  }
+  return 0
+}
+FNR == 1 {
+  if (inf && hflow) print "UNJUDGED " pf ":" hopen
+  inf = 1; pf = FILENAME
+  hdr = 0; hdr_ind = 0; toml = 0; hflow = 0; fdep = 0; fq = ""
+}
 {
   line = $0; sub(/\r$/, "", line)
   if (line ~ /^[ \t]*(#|\/\/|\*|\/\*)/) next
   l = tolower(line)
   lq = l; gsub(/["\047]/, "", lq)
+  hit = 0; pos = 1
+  # The rest of a mapping left open by an earlier line, then every further forwardedHeaders mapping on this line.
   if (hflow) {
-    e = flow_end(lq, hfd)
-    if (e > 0) { flow_scan(substr(lq, 1, e - 1)); hflow = 0 } else { flow_scan(lq); hfd = fdep }
-    next
+    p = flow_read(l, 1); flow_scan(FTXT)
+    if (p > 0) { hflow = 0; pos = p }
   }
-  if (l ~ /trust[ \t_]*proxy[\047"]?[ \t]*[,:=][ \t]*[\[\047"]*(true|0\.0\.0\.0\/0|::\/0)([^a-z0-9_.]|$)/) { print "TRUST " FILENAME ":" FNR; next }
-  if (l ~ /app\.proxy[ \t]*=[ \t]*true([^a-z0-9_]|$)/) { print "TRUST " FILENAME ":" FNR; next }
-  if (l ~ /enable\([\047"]trust[ \t_]*proxy[\047"]\)/) { print "TRUST " FILENAME ":" FNR; next }
-  if (l ~ /forwarded[-_]allow[-_]ips[ \t=:,\047"]+\*/) { print "TRUST " FILENAME ":" FNR; next }
-  if (l ~ /forwardedheaders\.insecure[ \t]*[=:][ \t]*true/) { print "TRUST " FILENAME ":" FNR; next }
-  if (l ~ /trusted_proxies[^#]*(0\.0\.0\.0\/0|::\/0)/) { print "TRUST " FILENAME ":" FNR; next }
-  if (l ~ /^[ \t]*set_real_ip_from[ \t]+(0\.0\.0\.0\/0|::\/0)[ \t]*;/) { print "NGXW " FILENAME ":" FNR; next }
-  if (l ~ /^[ \t]*real_ip_header[ \t]+(x-forwarded-for|x-real-ip)[ \t]*;/) { print "NGXH " FILENAME ":" FNR; next }
+  while (!hflow && pos <= length(l) && match(substr(l, pos), /forwardedheaders["\047]?[ \t]*[:=][ \t]*[{]/)) {
+    st = pos + RSTART + RLENGTH - 1
+    fdep = 1; fq = ""; hopen = FNR
+    p = flow_read(l, st); flow_scan(FTXT)
+    if (p == 0) hflow = 1; else pos = p
+  }
+  if (l ~ /trust[ \t_]*proxy[\047"]?[ \t]*[,:=][ \t]*[\[\047"]*(true|0\.0\.0\.0\/0|::\/0)([^a-z0-9_.]|$)/) { emit(); next }
+  # An Express list names every trusted range: 0.0.0.0/0 or ::/0 anywhere in it trusts every peer.
+  if (match(l, /trust[ \t_]*proxy[\047"]?[ \t]*[,:=][ \t]*\[[^]]*]/) && substr(l, RSTART, RLENGTH) ~ /(^|[^0-9.])(0\.0\.0\.0\/0|::\/0)/) { emit(); next }
+  if (l ~ /app\.proxy[ \t]*=[ \t]*true([^a-z0-9_]|$)/) { emit(); next }
+  if (l ~ /enable\([\047"]trust[ \t_]*proxy[\047"]\)/) { emit(); next }
+  if (l ~ /forwarded[-_]allow[-_]ips[ \t=:,\047"]+\*/) { emit(); next }
+  # Gunicorn and Uvicorn take a comma-separated list, and a * in any position trusts every peer.
+  if (match(l, /forwarded[-_]allow[-_]ips[ \t=:,\047"]+/)) {
+    fv = substr(l, RSTART + RLENGTH); sub(/[ \t]#.*$/, "", fv); sub(/[\047"].*$/, "", fv)
+    if (fv ~ /(^|,)[ \t]*\*[ \t]*(,|$)/) { emit(); next }
+  }
+  if (l ~ /forwardedheaders\.insecure[ \t]*[=:][ \t]*true/) { emit(); next }
+  if (l ~ /trusted_proxies[^#]*(0\.0\.0\.0\/0|::\/0)/) { emit(); next }
+  # nginx allows several directives on a line, and a line can hold both halves of the pair.
+  ngx = 0
+  if (l ~ /(^|[;{}])[ \t]*set_real_ip_from[ \t]+(0\.0\.0\.0\/0|::\/0)[ \t]*;/) { print "NGXW " FILENAME ":" FNR; ngx = 1 }
+  if (l ~ /(^|[;{}])[ \t]*real_ip_header[ \t]+(x-forwarded-for|x-real-ip)[ \t]*;/) { print "NGXH " FILENAME ":" FNR; ngx = 1 }
+  if (ngx) next
   if (l ~ /^\[.*forwardedheaders\][ \t]*$/) { toml = 1; hdr = 0; next }
   if (l ~ /^\[/) toml = 0
-  if (lq ~ /forwardedheaders[ \t]*[:=][ \t]*[{]/) {
-    fl = lq; sub(/^.*forwardedheaders[ \t]*[:=][ \t]*[{]/, "", fl)
-    e = flow_end(fl, 1)
-    if (e > 0) flow_scan(substr(fl, 1, e - 1)); else { flow_scan(fl); hflow = 1; hfd = fdep }
-    next
-  }
   if (lq ~ /^[ \t]*forwardedheaders[ \t]*:[ \t]*$/) { hdr = 1; hdr_ind = ind(line); next }
   if (hdr && l !~ /^[ \t]*$/ && ind(line) <= hdr_ind) hdr = 0
   if (hdr || toml) {
-    if (lq ~ /insecure[ \t]*[:=][ \t]*true/ || lq ~ /0\.0\.0\.0\/0|::\/0/) print "TRUST " FILENAME ":" FNR
+    if (lq ~ /insecure[ \t]*[:=][ \t]*true/ || lq ~ /0\.0\.0\.0\/0|::\/0/) emit()
   }
 }
+END { if (inf && hflow) print "UNJUDGED " pf ":" hopen }
 '
 
 # The origin side of the edge. EDGE marks an edge configured in front of an origin, BIND marks evidence that the
@@ -311,6 +342,10 @@ if [[ -z "$fwd_files" ]]; then
   record "SKIP" "P-605 Forwarded client address trusted from any peer" "No proxy or forwarded-header configuration found"
 else
   fwd_out=""; _fin_awk fwd_out "$fwd_files" "$AWK_FWD"
+  # A forwardedHeaders mapping that never closes is not judgeable, whatever else is found.
+  while IFS= read -r _u; do
+    [[ -n "$_u" ]] && _fin_note_fail "${_u%:*}"
+  done <<< "$(printf '%s\n' "$fwd_out" | sed -n 's/^UNJUDGED //p')"
   fwd_hits="$(printf '%s\n' "$fwd_out" | sed -n 's/^TRUST //p')"
   # An nginx set_real_ip_from for the whole internet is inert until some file reads the address from a header.
   if [[ -n "$(printf '%s\n' "$fwd_out" | sed -n 's/^NGXH //p')" ]]; then
