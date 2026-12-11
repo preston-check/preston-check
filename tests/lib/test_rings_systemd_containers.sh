@@ -1731,3 +1731,19 @@ r5_finding yes deploy/compose.yml $'services:\n  web:\n    image: x\n    securit
 r5_finding yes deploy/compose.yml $'services:\n  web:\n    image: x\n    volumes:\n      - !!str\n        /var/run/docker.sock:/s'
 r5_judged yes deploy/compose.yml $'x-cap: &cap SYS_ADMIN\nservices:\n  web:\n    image: x\n    cap_add:\n      -\n        *cap'
 
+# 2. A quoted short flag and a command continued over lines are read on any spelling of the runtime.
+r5_rts=('docker' '"$RT"' '$RT' 'sudo docker' 'docker.exe')
+r5_flags=('--privileged' '"--privileged"' '-u root' '"-uroot"' '"-u" root' '-v /var/run/docker.sock:/s' '"-v" /var/run/docker.sock:/s')
+for r5_rt in "${r5_rts[@]}"; do
+  for r5_fl in "${r5_flags[@]}"; do
+    r5_judged yes scripts/run.sh "$r5_rt run $r5_fl img"
+    r5_judged yes scripts/run.sh "$r5_rt \\"$'\n'"  run $r5_fl img"
+    r5_judged yes scripts/run.sh "$r5_rt run \\"$'\n'"  $r5_fl img"
+    r5_judged yes scripts/run.sh "$r5_rt run \\"$'\n'"  --name x \\"$'\n'"  $r5_fl \\"$'\n'"  img"
+    r5_judged yes scripts/run.sh "$r5_rt \\"$'\n'"  run \\"$'\n'"  $r5_fl \\"$'\n'"  img"
+  done
+done
+r5_judged yes scripts/run.sh $'docker \\\n  --context c \\\n  run --privileged img'
+r5_judged no scripts/run.sh $'docker run --rm \\\n  --name x \\\n  img'
+r5_judged no scripts/run.sh $'echo start \\\n  && ls'
+

@@ -347,7 +347,7 @@ function precheck(cs, i,   k, tk, prev) {
 # is a segment between separators and must be judged on its own: one judged docker run on a line must not excuse another
 # command on it. M counts a candidate line; N reports one on which a candidate command was not judged, was dismissed on purpose
 # (echo, printf, ...) or was not parsed at all.
-function scan(s,   ls, candl, g, ncand, unj, ok) {
+function scan(s, cut,   ls, candl, g, ncand, unj, ok) {
   ls = tolower(s)
   candl = (ls ~ RUNRE || (ls ~ RTRE && ls ~ /--privileged/))
   anyj = 0; shortcut = 0; nseg = 0
@@ -357,6 +357,7 @@ function scan(s,   ls, candl, g, ncand, unj, ok) {
   if (candl || ncand > 0) {
     print "M " locof(0)
     ok = (shortcut || (ncand > 0 ? (unj == 0) : anyj))
+    if (cut) ok = 0
     if (!ok) print "N " locof(0)
   }
 }
@@ -477,12 +478,15 @@ BEGIN {
   RUNRE = "(" RTRE ")[ \t]+(container[ \t]+)?(run|create)([ \t]|$)"
   QRE = "(" RTRE ")[ \t]+(container[ \t]+)?(run|create)"
   SUBRE = "(\\$\\(|`)[ \t]*(sudo[ \t]+)?(" RTRE ")[ \t]+(container[ \t]+)?(run|create)"
-  FLAGRE = "--(" FLRE ")|(^|[ \t])-[A-Za-z]*[uv]|(docker|podman|containerd)\\.sock"
+  # The widening flags are one pattern, built in the shell and shared with the file selector: an optional quote, then a long flag
+  # from the list or a short option cluster that ends in u or v.
+  if (ENVIRON["CT_FLAG_ERE"] == "") { BAD = 1; exit 2 }
+  FLAGRE = "--(" FLRE ")|(^|[ \t])" ENVIRON["CT_FLAG_ERE"] "|(docker|podman|containerd)\\.sock"
   VALOPT = " --add-host --annotation --attach --blkio-weight --blkio-weight-device --cap-add --cap-drop --cgroup-parent --cgroupns --cidfile --cpu-period --cpu-quota --cpu-rt-period --cpu-rt-runtime --cpu-shares --cpus --cpuset-cpus --cpuset-mems --detach-keys --device --device-cgroup-rule --device-read-bps --device-read-iops --device-write-bps --device-write-iops --dns --dns-option --dns-search --domainname --entrypoint --env --env-file --expose --gpus --group-add --health-cmd --health-interval --health-retries --health-start-interval --health-start-period --health-timeout --hostname --ip --ip6 --ipc --isolation --label --label-file --link --link-local-ip --log-driver --log-opt --mac-address --memory --memory-reservation --memory-swap --memory-swappiness --mount --name --net --net-alias --network --network-alias --oom-score-adj --pid --pids-limit --platform --publish --pull --restart --runtime --security-opt --shm-size --stop-signal --stop-timeout --storage-opt --sysctl --tmpfs --ulimit --umask --user --userns --uts --volume --volume-driver --volumes-from --workdir "
   BOOLOPT = " --detach --disable-content-trust --help --init --interactive --no-healthcheck --oom-kill-disable --privileged --publish-all --quiet --read-only --rm --sig-proxy --tty --use-api-socket "
   nt = 0
 }
-FNR == 1 { if (acc != "") scan(acc); acc = ""; npl = 0 }
+FNR == 1 { if (acc != "") scan(acc, 1); acc = ""; npl = 0 }
 {
   line = $0; sub(/\r$/, "", line)
   st = line; sub(/^[ \t]+/, "", st)
@@ -490,10 +494,16 @@ FNR == 1 { if (acc != "") scan(acc); acc = ""; npl = 0 }
   if (acc == "" && st == "") next
   if (acc == "") { npl = 0; accf = FILENAME }
   npl++; PLO[npl] = length(acc); PLN[npl] = FNR
-  if (line ~ /\\$/) { t = line; sub(/\\$/, " ", t); acc = acc t; next }
+  # A command continued over lines is read as one. One that runs past 200 lines, or that is still open at the end of the file, is
+  # cut where it stops and counted as not judged: what comes after the cut could be anything.
+  if (line ~ /\\$/) {
+    t = line; sub(/\\$/, " ", t); acc = acc t
+    if (npl >= 200) { scan(acc, 1); acc = ""; npl = 0 }
+    next
+  }
   scan(acc line); acc = ""; npl = 0
 }
-END { if (BAD) exit 2; if (acc != "") scan(acc) }
+END { if (BAD) exit 2; if (acc != "") scan(acc, 1) }
 '
 
 # Compose and Kubernetes: a line-based reader with an indentation stack. Explicit privilege is reported where it is
@@ -1006,9 +1016,13 @@ _ct_rt="${CT_RUNTIMES// /|}"; _ct_fl="${CT_RUN_FLAGS// /|}"
 # a runtime socket, so a runtime this check cannot name (a variable) is still opened. A word may be quoted ("docker" "run"), and a
 # short option may come straight after run (run -v, run -u0, run -itv...).
 _ct_rx1="($_ct_rt)[\"']?[^#]*[[:space:]][\"']?(run|create)[\"']?([[:space:]]|\$)"
-_ct_rx2="(^|[[:space:]])[\"']?(run|create)[\"']?[[:space:]](.*[[:space:]])?[\"']?(--($_ct_fl)|-[A-Za-z]*[uv])"
+CT_FLAG_ERE="[\"']?(--($_ct_fl)|-[A-Za-z]*[uv])"; export CT_FLAG_ERE
+_ct_rx2="(^|[[:space:]])[\"']?(run|create)[\"']?[[:space:]](.*[[:space:]])?$CT_FLAG_ERE"
 _ct_rx3="(^|[[:space:]])[\"']?(run|create)[\"']?[[:space:]].*(docker|podman|containerd)\\.sock"
-RUN_FILES="$(_pq_files -i "$_ct_rx1|$_ct_rx2|$_ct_rx3" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" --include='*.mk' | grep -vE '(^|/)Dockerfile[^/]*$' || true)"
+# A command continued over lines can carry run or create on one line and the flag on a later one, so a line that has run or create
+# and ends in a backslash selects the file too; the awk pass joins the lines and decides.
+_ct_rx4="(^|[[:space:]])[\"']?(run|create)[\"']?([[:space:]].*)?\\\\\$"
+RUN_FILES="$(_pq_files -i "$_ct_rx1|$_ct_rx2|$_ct_rx3|$_ct_rx4" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" --include='*.mk' | grep -vE '(^|/)Dockerfile[^/]*$' || true)"
 _ct_loose=""
 for _ct_w in $CT_SCALAR_KEYS $CT_LIST_KEYS $CT_CONTEXT_KEYS $CT_SOCKET_WORDS; do
   case " $CT_SHORT_KEYS " in *" $_ct_w "*) continue ;; esac
