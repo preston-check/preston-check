@@ -1682,6 +1682,160 @@ rg_nopass_case 604 "nft script: policy drop;#c hides the closing brace, so the b
   $'add table inet f\nadd chain inet f input { type filter hook input priority 0; policy drop;#c\n}'
 rg_nft_case "nft script: a # inside a string is text (the accept after it is read)" "P-604 Unconditional accept," fw.nft \
   $'add table inet f\nadd chain inet f input { type filter hook input priority 0; policy drop; }\nadd rule inet f input comment "a#b" accept'
+# P-605: forwarded-allow-ips. A quoted value runs to its closing quote, where whitespace belongs to an element; a bare
+# value is a shell word or an environment-file value, so a wildcard element directly after a comma and then more text is
+# still a wildcard element. The wildcard is tried first, second, in the middle and last, every key style, both quote
+# kinds, and with a trailing comment.
+rg_fai() {   # <style: env|py|cli|clieq> <quote: none|dq|sq> <value> <yes|no>
+  local style="$1" q="$2" v="$3" want="$4" val file line
+  case "$q" in none) val="$v" ;; dq) val="\"$v\"" ;; sq) val="'$v'" ;; esac
+  case "$style" in
+    env)   file=.env;                      line="FORWARDED_ALLOW_IPS=$val" ;;
+    py)    file=deploy/gunicorn.conf.py;   line="forwarded_allow_ips = $val" ;;
+    cli)   file=Dockerfile;                line="CMD gunicorn --forwarded-allow-ips $val app:app" ;;
+    clieq) file=Dockerfile;                line="CMD gunicorn --forwarded-allow-ips=$val app:app" ;;
+  esac
+  rg_fwd_case "forwarded-allow-ips [$style, $q] $v" "$want" "$file" "$line"
+}
+for rg_st in env cli clieq; do
+  for rg_pair in '*|yes' '*,10.0.0.1|yes' '10.0.0.1,*,10.0.0.2|yes' '10.0.0.1,*|yes' '10.0.0.1,* extra|yes' '10.0.0.*|no' '10.0.0.1,10.0.0.2|no'; do
+    rg_fai "$rg_st" none "${rg_pair%|*}" "${rg_pair#*|}"
+  done
+done
+for rg_st in env py cli; do
+  for rg_q in dq sq; do
+    for rg_pair in '*|yes' '*,10.0.0.1|yes' '10.0.0.1, *|yes' '10.0.0.1,*,10.0.0.2|yes' '10.0.0.1,*|yes' '10.0.0.1,* extra|no' '10.0.0.*|no'; do
+      [[ "$rg_st" == py && "$rg_q" == sq ]] && continue
+      rg_fai "$rg_st" "$rg_q" "${rg_pair%|*}" "${rg_pair#*|}"
+    done
+  done
+done
+rg_fwd_case "forwarded-allow-ips: a bare wildcard with a trailing comment is read"            yes .env 'FORWARDED_ALLOW_IPS=10.0.0.1,*  # trust all'
+rg_fwd_case "forwarded-allow-ips: a wildcard that appears only in the trailing comment is not read" no .env 'FORWARDED_ALLOW_IPS=10.0.0.1  # was ,*'
+rg_fwd_case "forwarded-allow-ips: two occurrences on a line, the first safe and the second a wildcard + word" yes Dockerfile 'CMD gunicorn --forwarded-allow-ips 10.0.0.1 --forwarded-allow-ips 10.0.0.2,* app:app'
+rg_fwd_case "forwarded-allow-ips: two occurrences on a line, the first a wildcard + word and the second safe" yes Dockerfile 'CMD gunicorn --forwarded-allow-ips 10.0.0.1,* a --forwarded-allow-ips 10.0.0.2 app:app'
+rg_fwd_case "forwarded-allow-ips: two safe occurrences on a line are clean"                    no  Dockerfile 'CMD gunicorn --forwarded-allow-ips 10.0.0.1 --forwarded-allow-ips 10.0.0.2 app:app'
+rg_fwd_case "forwarded-allow-ips: a * after an unrelated flag is not the list's"               no  Dockerfile 'CMD gunicorn --forwarded-allow-ips 10.0.0.1,10.0.0.2 --access-logfile * app:app'
+
+# P-605: trust proxy. The value is an array (which can run over several lines), one string holding a comma-separated
+# list, a bare token, or items on the lines after the key. 0.0.0.0/0 or ::/0 anywhere in the list trusts every peer.
+rg_tp() {   # <description> <yes|no> <content>   (a JavaScript file)
+  rg_fwd_case "trust proxy: $1" "$2" src/app.js "$3"
+}
+for rg_pair in \
+  "'0.0.0.0/0'|yes" "'10.0.0.0/8, 0.0.0.0/0'|yes" "'0.0.0.0/0, 10.0.0.0/8'|yes" "'10.0.0.0/8, ::/0, 172.16.0.0/12'|yes" \
+  "'10.0.0.0/8,172.16.0.0/12'|no" "\"::/0\"|yes" "\"10.0.0.0/8, ::/0\"|yes" "'loopback, ::/0'|yes" "'loopback, linklocal, uniquelocal'|no" \
+  "['10.0.0.0/8', '0.0.0.0/0']|yes" "['0.0.0.0/0', '10.0.0.0/8']|yes" "['10.0.0.0/8', '172.16.0.0/12']|no" "1|no" "'loopback'|no"; do
+  rg_tp "app.set string/array value ${rg_pair%|*}" "${rg_pair#*|}" "app.set('trust proxy', ${rg_pair%|*});"
+done
+rg_tp "a wildcard after the string closes is not the list's"                                     no  "app.set('trust proxy', '10.0.0.0/8'); allow('0.0.0.0/0');"
+rg_tp "a wildcard in a trailing // comment is not read"                                          no  "app.set('trust proxy', '10.0.0.0/8'); // was 0.0.0.0/0"
+rg_tp "a wildcard before a trailing // comment is read"                                          yes "app.set('trust proxy', '10.0.0.0/8, 0.0.0.0/0'); // all"
+rg_tp "two settings on a line, the first safe and the second a wildcard string"                  yes "app.set('trust proxy', 1); app.set('trust proxy', '0.0.0.0/0');"
+rg_tp "two settings on a line, the first a wildcard string and the second safe"                  yes "app.set('trust proxy', '10.0.0.0/8, ::/0'); app.set('trust proxy', 1);"
+rg_tp "two safe settings on a line"                                                              no  "app.set('trust proxy', 1); app.set('trust proxy', 'loopback');"
+rg_tp "an array that opens on the key line, the wildcard alone on a later line (last)"           yes $'app.set(\'trust proxy\', [\n  \'10.0.0.0/8\',\n  \'0.0.0.0/0\'\n]);'
+rg_tp "an array that opens on the key line, the wildcard alone on a later line (first)"          yes $'app.set(\'trust proxy\', [\n  \'0.0.0.0/0\',\n  \'10.0.0.0/8\'\n]);'
+rg_tp "an array that opens on the key line, the wildcard alone on a later line (middle)"         yes $'app.set(\'trust proxy\', [\n  \'10.0.0.0/8\',\n  \'::/0\',\n  \'172.16.0.0/12\'\n]);'
+rg_tp "an array over several lines holding only private ranges"                                  no  $'app.set(\'trust proxy\', [\n  \'10.0.0.0/8\',\n  \'172.16.0.0/12\'\n]);'
+rg_tp "an array whose wildcard is in a comment line inside it"                                   no  $'app.set(\'trust proxy\', [\n  \'10.0.0.0/8\',\n  // \'0.0.0.0/0\',\n  \'172.16.0.0/12\'\n]);'
+rg_tp "an array whose wildcard is in a trailing comment inside it"                               no  $'app.set(\'trust proxy\', [\n  \'10.0.0.0/8\', // 0.0.0.0/0\n  \'172.16.0.0/12\'\n]);'
+rg_tp "a wildcard after a multi-line array closes is not the list's"                             no  $'app.set(\'trust proxy\', [\n  \'10.0.0.0/8\'\n]); allow(\'0.0.0.0/0\');'
+rg_tp "the value on the line after the key (string)"                                             yes $'app.set(\'trust proxy\',\n  \'10.0.0.0/8, 0.0.0.0/0\');'
+rg_tp "the value on the line after the key (array)"                                              yes $'app.set(\'trust proxy\',\n  [\'10.0.0.0/8\', \'0.0.0.0/0\']);'
+rg_tp "the value on the line after the key (private)"                                            no  $'app.set(\'trust proxy\',\n  [\'10.0.0.0/8\']);'
+rg_tp "Fastify trustProxy array with the wildcard last"                                          yes "const f = fastify({ trustProxy: ['10.0.0.0/8', '0.0.0.0/0'] });"
+rg_tp "trust_proxy assignment holding a string list with the wildcard first"                     yes "trust_proxy = \"0.0.0.0/0, 10.0.0.1\""
+rg_nopass_case 605 "an array that never closes" "Forwarded client address" src/app.js $'app.set(\'trust proxy\', [\n  \'10.0.0.0/8\','
+rg_fwd_case "trust proxy: YAML string list with the wildcard last"       yes config.yml 'trust proxy: "10.0.0.0/8,0.0.0.0/0"'
+rg_fwd_case "trust proxy: YAML unquoted list with the wildcard last"     yes config.yml 'trust proxy: 10.0.0.0/8, 0.0.0.0/0'
+rg_fwd_case "trust proxy: YAML unquoted private list"                    no  config.yml 'trust proxy: 10.0.0.0/8, 172.16.0.0/12'
+rg_fwd_case "trust proxy: YAML flow list on the next line"               yes config.yml $'trust proxy:\n  [10.0.0.0/8, 0.0.0.0/0]'
+rg_fwd_case "trust proxy: YAML block sequence, the wildcard last"        yes config.yml $'trust proxy:\n  - 10.0.0.0/8\n  - 0.0.0.0/0'
+rg_fwd_case "trust proxy: YAML block sequence, the wildcard first"       yes config.yml $'trust proxy:\n  - 0.0.0.0/0\n  - 10.0.0.0/8'
+rg_fwd_case "trust proxy: YAML block sequence with dashes at the key indent" yes config.yml $'trust proxy:\n- 10.0.0.0/8\n- ::/0'
+rg_fwd_case "trust proxy: YAML block sequence of private ranges"         no  config.yml $'trust proxy:\n  - 10.0.0.0/8\n  - 172.16.0.0/12'
+rg_fwd_case "trust proxy: a wildcard in the YAML key after the sequence is not the sequence's" no config.yml $'trust proxy:\n  - 10.0.0.0/8\nallow: 0.0.0.0/0'
+rg_fwd_case "trust proxy: a wildcard in a YAML comment item is not read"  no  config.yml $'trust proxy:\n  - 10.0.0.0/8\n  # - 0.0.0.0/0\n  - 172.16.0.0/12'
+
+# Item 7, P-605 forwarded-header parser: a setting is read after its trailing comment is cut, quote-aware.
+rg_fwd_case "nginx: a commented set_real_ip_from 0.0.0.0/0 after a private one is not read"  no  nginx.conf $'set_real_ip_from 10.0.0.0/8; # set_real_ip_from 0.0.0.0/0;\nreal_ip_header X-Forwarded-For;'
+rg_fwd_case "nginx: a trailing comment after set_real_ip_from 0.0.0.0/0 does not hide it"     yes nginx.conf $'set_real_ip_from 0.0.0.0/0; # everyone\nreal_ip_header X-Forwarded-For;'
+rg_fwd_case "nginx: a commented real_ip_header is not read"                                   no  nginx.conf $'set_real_ip_from 0.0.0.0/0;\nreal_ip_header proxy_protocol; # real_ip_header X-Forwarded-For;'
+rg_fwd_case "Traefik TOML: insecure false with a commented insecure true is clean"            no  traefik.toml $'[entryPoints.web.forwardedHeaders]\n  insecure = false # insecure = true'
+rg_fwd_case "Traefik TOML: insecure true with a trailing comment is read"                     yes traefik.toml $'[entryPoints.web.forwardedHeaders]\n  insecure = true # dev only'
+rg_fwd_case "Traefik YAML: a trustedIPs 0.0.0.0/0 in a trailing comment is not read"          no  traefik.yml $'forwardedHeaders:\n  trustedIPs: ["10.0.0.0/8"] # not 0.0.0.0/0'
+rg_fwd_case "JavaScript: trust proxy true in a trailing // comment is not read"                no  src/app.js "app.set('trust proxy', 1); // was app.set('trust proxy', true)"
+rg_fwd_case "JavaScript: a # inside a string is text and the setting after it is read"         yes src/app.js "app.set('x', 'a#b'); app.set('trust proxy', true);"
+rg_fwd_case "Dockerfile: ENV with FORWARDED_ALLOW_IPS=* and a trailing comment is read"        yes Dockerfile $'ENV FORWARDED_ALLOW_IPS=* # trust the load balancer'
+
+# Item 7, P-605 origin parser: comments are cut before an attribute or a binding is read.
+rg_sg_cm() {   # <from_port> <to_port> <protocol> <cidr>: an ingress rule with a comment of the given form after every attribute
+  printf 'resource "aws_security_group" "o" {\n  ingress {\n    from_port   = %s\n    to_port     = %s\n    protocol    = "%s"\n    cidr_blocks = ["%s"]\n  }\n}\n' "$1" "$2" "$3" "$4"
+}
+for rg_form in '# note' '// note' '/* note */'; do
+  rg_org_case "origin: an open 443 ingress with a [$rg_form] after every attribute is flagged" yes infra/a.tf "$RG_CF
+$(printf 'resource "aws_security_group" "o" {\n  ingress {\n    from_port   = 443 %s\n    to_port     = 443 %s\n    protocol    = "tcp" %s\n    cidr_blocks = ["0.0.0.0/0"] %s\n  }\n}\n' "$rg_form" "$rg_form" "$rg_form" "$rg_form")"
+  rg_org_case "origin: a private ingress whose comment [$rg_form] names the whole internet is clean" no infra/a.tf "$RG_CF
+$(printf 'resource "aws_security_group" "o" {\n  ingress {\n    from_port   = 443\n    to_port     = 443\n    protocol    = "tcp"\n    cidr_blocks = ["10.0.0.0/8"] %s\n  }\n}\n' "${rg_form%note*}\"0.0.0.0/0\" ${rg_form#*note}")"
+done
+rg_org_case "origin: an every-protocol ingress with a // comment after the protocol is flagged" yes infra/a.tf "$RG_CF
+$(printf 'resource "aws_security_group" "o" {\n  ingress {\n    protocol    = "-1" // all\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n')"
+rg_org_case "origin: an ingress block inside a multi-line block comment is not a rule" no infra/a.tf "$RG_CF
+$(printf '/*\nresource "aws_security_group" "old" {\n  ingress {\n    from_port   = 443\n    to_port     = 443\n    protocol    = "tcp"\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n*/\nresource "aws_security_group" "o" {\n  name = "o"\n}\n')"
+rg_nopass_case 605 "origin: a block comment still open at the end of the file" "Origin reachable without the edge" infra/a.tf "$RG_CF
+/* never closed"
+rg_bind_cm="$(mktemp -d)"
+printf '%s\n' "$RG_CF" "$(rg_sg_cm 443 443 tcp 0.0.0.0/0)" '# ssl_client_certificate would bind this' > /dev/null
+{ printf '%s\n' "$RG_CF"; rg_sg_cm 443 443 tcp 0.0.0.0/0; printf 'x = 1 # authenticated_origin_pull\n'; } | rg_put "$rg_bind_cm" infra/a.tf
+assert "P-605 origin: a binding named only in a trailing comment is not evidence that the origin is bound" \
+  "$(rg_records "$(rg 605)" "$rg_bind_cm" | grep -c 'binding exists elsewhere')" "0"
+{ printf '%s\n' "$RG_CF"; rg_sg_cm 443 443 tcp 0.0.0.0/0; printf 'ssl_client_certificate = "x"\n'; } | rg_put "$rg_bind_cm" infra/b.tf
+assert "P-605 origin: a binding written as a setting is still reported as present" \
+  "$(rg_records "$(rg 605)" "$rg_bind_cm" | grep -c 'binding exists elsewhere')" "1"
+rm -rf "$rg_bind_cm"
+
+# Item 7, P-606 egress parser: comments are cut before an attribute is read, so a comment can neither hide an open
+# egress rule (an unreadable protocol makes the rule "not guessed at") nor invent one.
+rg_eg_tf() {   # <protocol line suffix> <cidr line suffix> <cidr>
+  printf 'resource "aws_security_group" "a" {\n  egress {\n    from_port = 0\n    to_port = 0\n    protocol = "-1"%s\n    cidr_blocks = ["%s"]%s\n  }\n}' "$1" "$3" "$2"
+}
+for rg_form in '# note' '// note' '/* note */'; do
+  rg_egress_case "egress: a [$rg_form] after the protocol does not hide an open rule"          yes infra/a.tf "$(rg_eg_tf " $rg_form" "" 0.0.0.0/0)"
+  rg_egress_case "egress: a [$rg_form] after the cidr list does not hide an open rule"         yes infra/a.tf "$(rg_eg_tf "" " $rg_form" 0.0.0.0/0)"
+  rg_egress_case "egress: a [$rg_form] after the protocol and the cidr list of a private rule is clean" no infra/a.tf "$(rg_eg_tf " $rg_form" " $rg_form" 10.0.0.0/8)"
+done
+rg_egress_case "egress: a private cidr list with a commented \"0.0.0.0/0\" is clean (#)"     no  infra/a.tf "$(rg_eg_tf "" ' # ["0.0.0.0/0"]' 10.0.0.0/8)"
+rg_egress_case "egress: a private cidr list with a commented \"0.0.0.0/0\" is clean (//)"    no  infra/a.tf "$(rg_eg_tf "" ' // ["0.0.0.0/0"]' 10.0.0.0/8)"
+rg_egress_case "egress: a private cidr list with a commented \"0.0.0.0/0\" is clean (/* */)" no  infra/a.tf "$(rg_eg_tf "" ' /* ["0.0.0.0/0"] */' 10.0.0.0/8)"
+rg_egress_case "egress: an egress block inside a multi-line block comment is not a rule"     no  infra/a.tf $'resource "aws_security_group" "a" {\n  /*\n  egress {\n    protocol = "-1"\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n  */\n}'
+rg_egress_case "egress: a // comment inside a multi-line cidr list is not an element"        no  infra/a.tf $'resource "aws_security_group" "a" {\n  egress {\n    protocol = "-1"\n    cidr_blocks = [\n      "10.0.0.0/8", // "0.0.0.0/0"\n    ]\n  }\n}'
+rg_egress_case "egress: a real element after a // comment line inside the list is read"      yes infra/a.tf $'resource "aws_security_group" "a" {\n  egress {\n    protocol = "-1"\n    cidr_blocks = [\n      "10.0.0.0/8", // private\n      "0.0.0.0/0",  // world\n    ]\n  }\n}'
+rg_egress_case "egress cfn: a commented CidrIp 0.0.0.0/0 after a private one is clean"        no  infra/t.yaml $'Resources:\n  A:\n    Type: AWS::EC2::SecurityGroup\n    Properties:\n      SecurityGroupEgress:\n        - IpProtocol: -1\n          CidrIp: 10.0.0.0/8 # CidrIp: 0.0.0.0/0'
+rg_egress_case "egress cfn: an open rule with trailing comments is flagged"                   yes infra/t.yaml $'Resources:\n  A:\n    Type: AWS::EC2::SecurityGroup\n    Properties:\n      SecurityGroupEgress:\n        - IpProtocol: -1 # all\n          CidrIp: 0.0.0.0/0 # world'
+rg_egress_case "egress cfn: a commented protocol does not turn a tcp rule into every protocol" no  infra/t.yaml $'Resources:\n  A:\n    Type: AWS::EC2::SecurityGroup\n    Properties:\n      SecurityGroupEgress:\n        - IpProtocol: tcp # IpProtocol: -1\n          CidrIp: 0.0.0.0/0'
+rg_nopass_case 606 "egress: a block comment still open at the end of the file" "Unrestricted egress" infra/a.tf $'resource "aws_security_group" "a" {\n}\n/* never closed'
+
+# Item 7, P-604 legacy defaults: a # at the start of a word outside quotes and an XML comment are not settings.
+rg_cmd_case "legacy: a commented iptables ACCEPT after a DROP default is clean"      no  scripts/fw.sh 'iptables -P INPUT DROP # iptables -P INPUT ACCEPT'
+rg_cmd_case "legacy: an ACCEPT default with a trailing comment is flagged"           yes scripts/fw.sh 'iptables -P INPUT ACCEPT # temporary'
+rg_cmd_case "legacy: a commented ufw allow after a deny default is clean"            no  scripts/fw.sh 'ufw default deny incoming # ufw default allow incoming'
+rg_cmd_case "legacy: ufw default allow incoming with a trailing comment is flagged"  yes scripts/fw.sh 'ufw default allow incoming # dev box'
+rg_cmd_case "legacy: a # inside quotes is text and the default after it is read"     yes scripts/fw.sh 'echo "a #b"; iptables -P INPUT ACCEPT'
+rg_cmd_case "legacy: a DROP default with a comment naming ACCEPT is clean"           no  etc/default/ufw 'DEFAULT_INPUT_POLICY="DROP" # was ="ACCEPT"'
+rg_cmd_case "legacy: a firewalld zone inside a one-line XML comment is not a zone"   no  firewalld/zones/open.xml '<!-- <zone target="ACCEPT"></zone> -->'
+rg_cmd_case "legacy: a firewalld zone inside a multi-line XML comment is not a zone" no  firewalld/zones/open.xml $'<!--\n<zone target="ACCEPT"></zone>\n-->'
+rg_cmd_case "legacy: a firewalld zone after a closed XML comment on the same line is read" yes firewalld/zones/open.xml '<!-- old --><zone target="ACCEPT"></zone>'
+rg_cmd_case "legacy: a firewalld zone before an XML comment on the same line is read" yes firewalld/zones/open.xml '<zone target="ACCEPT"></zone><!-- open -->'
+
+# Structure: the comment stripper is one definition, carried verbatim by every awk program that uses it.
+rg_unc_dir="$(mktemp -d)"
+for rg_n in 605 606; do
+  awk -v d="$rg_unc_dir" -v n="$rg_n" '/# uncomment:begin/ { c++; f = d "/" n "-" c; p = 1 } p { print > f } /# uncomment:end/ { p = 0 }' "$(rg $rg_n)"
+done
+assert "P-605 and P-606 carry the comment stripper four times (two awk programs each)" "$(find "$rg_unc_dir" -type f | wc -l | tr -d ' ')" "4"
+assert "every copy of the comment stripper is byte-identical" "$(cksum "$rg_unc_dir"/* | awk '{ print $1 " " $2 }' | sort -u | wc -l | tr -d ' ')" "1"
+rm -rf "$rg_unc_dir"
 # round-4 cases end
 
 # ---------------------------------------------------------------------------

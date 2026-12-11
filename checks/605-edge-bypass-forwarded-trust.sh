@@ -127,6 +127,40 @@ _fin_parse_report() {
 # the end of its file.
 AWK_FWD='
 function ind(s,  m) { m = s; sub(/[^ \t].*$/, "", m); return length(m) }
+# uncomment:begin (byte-identical in P-605 and P-606; the structure test enforces it)
+# Cuts a comment off a line, outside quotes, and returns what is left: a setting is never read from a comment (a
+# trailing "# http_endpoint = disabled" is not one, and neither is a commented-out CIDR). HCL (hclf true) has # and //
+# anywhere outside a string and /* */ blocks that run across lines (cmt_blk is carried to the next line, cmt_open is
+# the line that opened it); every other format has # at the start of a word and // after whitespace. A quote opens a
+# string unless a letter or digit comes right before it (an apostrophe), and a backslash escapes inside "...".
+function uncomment(s, hclf,   i, n, ch, nx, pv, q, out, e) {
+  n = length(s); out = ""; q = ""; i = 1
+  if (cmt_blk) {
+    e = index(s, "*/")
+    if (e == 0) return ""
+    i = e + 2; cmt_blk = 0
+  }
+  for (; i <= n; i++) {
+    ch = substr(s, i, 1); nx = substr(s, i + 1, 1); pv = (i == 1) ? " " : substr(s, i - 1, 1)
+    if (q != "") {
+      out = out ch
+      if (ch == "\\" && q == "\"") { out = out nx; i++ }
+      else if (ch == q) q = ""
+      continue
+    }
+    if (ch == "\"" || (ch == "\047" && !hclf && pv !~ /[A-Za-z0-9_]/)) { q = ch; out = out ch; continue }
+    if (ch == "#" && (hclf || pv ~ /[ \t]/)) break
+    if (ch == "/" && nx == "/" && (hclf || pv ~ /[ \t]/)) break
+    if (hclf && ch == "/" && nx == "*") {
+      e = index(substr(s, i + 2), "*/")
+      if (e == 0) { cmt_blk = 1; cmt_open = FNR; break }
+      i = i + e + 2; out = out " "; continue
+    }
+    out = out ch
+  }
+  return out
+}
+# uncomment:end
 function emit() { if (!hit) { hit = 1; print "TRUST " FILENAME ":" FNR } }
 function flow_scan(s) {
   if (s ~ /insecure[ \t]*[:=][ \t]*true/ || s ~ /0\.0\.0\.0\/0|::\/0/) emit()
@@ -153,14 +187,36 @@ function flow_read(s, from,   i, n, ch) {
   }
   return 0
 }
+# Whether a list of trusted ranges trusts every peer: a range of 0.0.0.0/0 or ::/0 anywhere in it.
+function wild(v) { return (v ~ /(^|[^0-9.])(0\.0\.0\.0\/0|::\/0)/) }
+# A trust proxy list written as an array can run over several lines (tpd: it is still open, tpline: where it opened).
+function tp_array(s,   e) {
+  e = index(s, "]")
+  if (e == 0) { if (!tpd) tpline = FNR; tpd = 1; return wild(s) }
+  tpd = 0; return wild(substr(s, 1, e - 1))
+}
+# The value of a trust proxy setting: an array, a quoted string (a comma-separated list is one string, read to its closing
+# quote), or a bare token. Returns 1 when it trusts every peer.
+function tp_value(v,   c, i) {
+  sub(/^[ \t]+/, "", v)
+  if (v == "") return 0
+  c = substr(v, 1, 1)
+  if (c == "[") return tp_array(substr(v, 2))
+  if (c == "\047" || c == "\"") { v = substr(v, 2); i = index(v, c); if (i > 0) v = substr(v, 1, i - 1); return wild(v) }
+  sub(/[);].*$/, "", v)
+  return wild(v)
+}
 FNR == 1 {
   if (inf && hflow) print "UNJUDGED " pf ":" hopen
+  if (inf && tpd) print "UNJUDGED " pf ":" tpline
+  tpd = 0; tpnext = 0; tpy = -1
   inf = 1; pf = FILENAME
   hdr = 0; hdr_ind = 0; toml = 0; hflow = 0; fdep = 0; fq = ""
 }
 {
   line = $0; sub(/\r$/, "", line)
   if (line ~ /^[ \t]*(#|\/\/|\*|\/\*)/) next
+  if (!hflow) line = uncomment(line, 0)
   l = tolower(line)
   lq = l; gsub(/["\047]/, "", lq)
   hit = 0; pos = 1
@@ -176,15 +232,34 @@ FNR == 1 {
     if (p == 0) hflow = 1; else pos = p
   }
   if (l ~ /trust[ \t_]*proxy[\047"]?[ \t]*[,:=][ \t]*[\[\047"]*(true|0\.0\.0\.0\/0|::\/0)([^a-z0-9_.]|$)/) { emit(); next }
-  # An Express list names every trusted range: 0.0.0.0/0 or ::/0 anywhere in it trusts every peer.
-  if (match(l, /trust[ \t_]*proxy[\047"]?[ \t]*[,:=][ \t]*\[[^]]*]/) && substr(l, RSTART, RLENGTH) ~ /(^|[^0-9.])(0\.0\.0\.0\/0|::\/0)/) { emit(); next }
+  # A trust proxy list names every trusted range, and 0.0.0.0/0 or ::/0 anywhere in it trusts every peer, whether it is an
+  # array, one comma-separated string, or items on the lines after the key. A value on the next line is read when it comes.
+  if (tpd) { if (tp_array(l)) { emit(); next } }
+  else if (tpnext) {
+    if (l !~ /^[ \t]*$/) { tpnext = 0; if (tp_value(l)) { emit(); next } }
+  }
+  if (tpy >= 0 && l !~ /^[ \t]*$/) {
+    if (l ~ /^[ \t]*-/ && ind(line) >= tpy) { if (wild(l)) { emit(); next } }
+    else tpy = -1
+  }
+  tpl = l
+  while (match(tpl, /trust[ \t_]*proxy[\047"]?[ \t]*[,:=][ \t]*/)) {
+    tsep = substr(tpl, RSTART, RLENGTH); tv = substr(tpl, RSTART + RLENGTH); tpl = tv
+    if (tv ~ /^[ \t]*$/) { tpnext = FNR; if (tsep ~ /:/) tpy = ind(line); continue }
+    if (tp_value(tv)) { emit(); next }
+  }
   if (l ~ /app\.proxy[ \t]*=[ \t]*true([^a-z0-9_]|$)/) { emit(); next }
   if (l ~ /enable\([\047"]trust[ \t_]*proxy[\047"]\)/) { emit(); next }
   if (l ~ /forwarded[-_]allow[-_]ips[ \t=:,\047"]+\*/) { emit(); next }
   # Gunicorn and Uvicorn take a comma-separated list, and a * in any position trusts every peer.
-  if (match(l, /forwarded[-_]allow[-_]ips[ \t=:,\047"]+/)) {
-    fv = substr(l, RSTART + RLENGTH); sub(/[ \t]#.*$/, "", fv); sub(/[\047"].*$/, "", fv)
-    if (fv ~ /(^|,)[ \t]*\*[ \t]*(,|$)/) { emit(); next }
+  # A quoted value runs to its closing quote, where whitespace is part of an element. A bare value is a shell word or an
+  # environment-file value, and a * directly after a comma and then whitespace is a wildcard element followed by the next
+  # word, so it is read as one. Every occurrence on the line is read.
+  rest = l
+  while (match(rest, /forwarded[-_]allow[-_]ips[ \t=:,\047"]+/)) {
+    fsep = substr(rest, RSTART, RLENGTH); fv = substr(rest, RSTART + RLENGTH); rest = fv
+    sub(/[ \t]#.*$/, "", fv); sub(/[\047"].*$/, "", fv)
+    if (fsep ~ /[\047"]/ ? (fv ~ /(^|,)[ \t]*\*[ \t]*(,|$)/) : (fv ~ /(^|,)[ \t]*\*([ \t]|,|$)/)) { emit(); next }
   }
   if (l ~ /forwardedheaders\.insecure[ \t]*[=:][ \t]*true/) { emit(); next }
   if (l ~ /trusted_proxies[^#]*(0\.0\.0\.0\/0|::\/0)/) { emit(); next }
@@ -201,7 +276,7 @@ FNR == 1 {
     if (lq ~ /insecure[ \t]*[:=][ \t]*true/ || lq ~ /0\.0\.0\.0\/0|::\/0/) emit()
   }
 }
-END { if (inf && hflow) print "UNJUDGED " pf ":" hopen }
+END { if (inf && hflow) print "UNJUDGED " pf ":" hopen; if (inf && tpd) print "UNJUDGED " pf ":" tpline }
 '
 
 # The origin side of the edge. EDGE marks an edge configured in front of an origin, BIND marks evidence that the
@@ -213,7 +288,42 @@ END { if (inf && hflow) print "UNJUDGED " pf ":" hopen }
 AWK_ORIGIN='
 function ind(s,  m) { m = s; sub(/[^ \t].*$/, "", m); return length(m) }
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+# uncomment:begin (byte-identical in P-605 and P-606; the structure test enforces it)
+# Cuts a comment off a line, outside quotes, and returns what is left: a setting is never read from a comment (a
+# trailing "# http_endpoint = disabled" is not one, and neither is a commented-out CIDR). HCL (hclf true) has # and //
+# anywhere outside a string and /* */ blocks that run across lines (cmt_blk is carried to the next line, cmt_open is
+# the line that opened it); every other format has # at the start of a word and // after whitespace. A quote opens a
+# string unless a letter or digit comes right before it (an apostrophe), and a backslash escapes inside "...".
+function uncomment(s, hclf,   i, n, ch, nx, pv, q, out, e) {
+  n = length(s); out = ""; q = ""; i = 1
+  if (cmt_blk) {
+    e = index(s, "*/")
+    if (e == 0) return ""
+    i = e + 2; cmt_blk = 0
+  }
+  for (; i <= n; i++) {
+    ch = substr(s, i, 1); nx = substr(s, i + 1, 1); pv = (i == 1) ? " " : substr(s, i - 1, 1)
+    if (q != "") {
+      out = out ch
+      if (ch == "\\" && q == "\"") { out = out nx; i++ }
+      else if (ch == q) q = ""
+      continue
+    }
+    if (ch == "\"" || (ch == "\047" && !hclf && pv !~ /[A-Za-z0-9_]/)) { q = ch; out = out ch; continue }
+    if (ch == "#" && (hclf || pv ~ /[ \t]/)) break
+    if (ch == "/" && nx == "/" && (hclf || pv ~ /[ \t]/)) break
+    if (hclf && ch == "/" && nx == "*") {
+      e = index(substr(s, i + 2), "*/")
+      if (e == 0) { cmt_blk = 1; cmt_open = FNR; break }
+      i = i + e + 2; out = out " "; continue
+    }
+    out = out ch
+  }
+  return out
+}
+# uncomment:end
 function note_cand(n) { cn[curf]++; if (!(curf in cfl)) cfl[curf] = n }
+function unclosed() { cn[curf]++; if (!(curf in cfl)) cfl[curf] = cmt_open }
 function reset_rule() { r_dir = ""; r_from = ""; r_to = ""; r_proto = ""; r_world = 0; r_wline = 0; r_unk = 0; incidr = 0; r_bind = 0 }
 function eval_rule(   f, t) {
   if (hcl) jn[curf]++
@@ -260,6 +370,8 @@ function yaml_attr(l,   v) {
 }
 FNR == 1 {
   if (started && yitem) eval_rule()
+  if (started && cmt_blk) unclosed()
+  cmt_blk = 0
   started = 1; curf = FILENAME; hcl = (FILENAME ~ /\.tf$/); json = (FILENAME ~ /\.json$/); depth = 0; res_type = ""; in_nested = 0; hd = ""; yitem = 0; ydir = ""; ylist_ind = -1; ylr = 0; ylr_ind = 0; loose_sg = 0
   reset_rule()
 }
@@ -267,6 +379,7 @@ FNR == 1 {
   line = $0; sub(/\r$/, "", line)
   if (hd != "") { if (trim(line) == hd) hd = ""; next }
   if (line ~ /^[ \t]*(#|\/\/)/) next
+  if (!json) { line = uncomment(line, hcl); if (line ~ /^[ \t]*$/) next }
   l = tolower(line)
   lq = l; gsub(/["\047]/, "", lq)
   if (l ~ /authenticated_origin_pull|ssl_client_certificate|ssl_verify_client/) print "BIND " FILENAME ":" FNR
@@ -330,6 +443,7 @@ FNR == 1 {
 }
 END {
   if (started && yitem) eval_rule()
+  if (started && cmt_blk) unclosed()
   for (f in cn) if (cn[f] > jn[f]) print "UNJUDGED " f ":" cfl[f]
 }
 '

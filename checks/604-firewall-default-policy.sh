@@ -473,10 +473,33 @@ END { if (inf) file_end() }
 # *table section, and only the filter table's INPUT and FORWARD matter (mangle and raw chains accept by design).
 # A firewalld zone named trusted accepts by definition. Findings are LEGACY file:line pairs.
 AWK_FWL='
-FNR == 1 { tbl = "" }
+# A comment is not a setting: a # at the start of a word, outside quotes, ends the line, and an XML comment (one line or
+# several) is not a zone.
+function cut_hash(s,   i, n, ch, q) {
+  n = length(s); q = ""
+  for (i = 1; i <= n; i++) {
+    ch = substr(s, i, 1)
+    if (q != "") { if (ch == q) q = ""; continue }
+    if (ch == "\"" || ch == "\047") q = ch
+    else if (ch == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[ \t]/)) return substr(s, 1, i - 1)
+  }
+  return s
+}
+function cut_xml(s,   e) {
+  if (xcm) { e = index(s, "-->"); if (e == 0) return ""; s = substr(s, e + 3); xcm = 0 }
+  while (match(s, /<!--/)) {
+    e = index(substr(s, RSTART + 4), "-->")
+    if (e == 0) { xcm = 1; return substr(s, 1, RSTART - 1) }
+    s = substr(s, 1, RSTART - 1) " " substr(s, RSTART + 4 + e + 2)
+  }
+  return s
+}
+FNR == 1 { tbl = ""; xcm = 0 }
 {
   line = $0; sub(/\r$/, "", line)
   if (line ~ /^[ \t]*(#|\/\/)/) next
+  line = cut_xml(cut_hash(line))
+  if (line ~ /^[ \t]*$/) next
   if (line ~ /^\*[a-z]+/) { tbl = line; sub(/^\*/, "", tbl); sub(/[^a-z].*$/, "", tbl); next }
   if (line ~ /^COMMIT/) { tbl = ""; next }
   if (tbl == "filter" && line ~ /^:(INPUT|FORWARD)[ \t]+ACCEPT/) { print "LEGACY " FILENAME ":" FNR; next }
