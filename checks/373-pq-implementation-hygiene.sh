@@ -106,4 +106,31 @@ else
   else
     record "PASS" "P-373 Derandomised encapsulation" "No derandomised encapsulation outside tests"
   fi
+
+  # A hybrid is only as good as its combiner. Hashing only the two shared secrets round-trips and binds nothing; the
+  # published constructions (X-Wing, the HPKE hybrid KEMs) bind the ciphertexts and the public key as well. A file
+  # that holds both a classical key-agreement and an ML-KEM or Kyber operation and derives a key with a hash or KDF,
+  # and names no published construction, is combining them by hand. A TLS group name (X25519MLKEM768) is the
+  # library's own combiner and does not count.
+  COMB_CLASSIC='x25519|ecdh|curve25519'
+  COMB_PQ='mlkem|ml_kem|ml-kem|kyber'
+  COMB_KDF='hkdf|kdf|sha-?(256|384|512)|sha3|blake2|[.]digest|digest[(]'
+  COMB_SAFE='x-?wing|x_wing|hpke|x25519mlkem768|x25519kyber768|secp256r1mlkem768|secp384r1mlkem1024'
+  comb=""
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    grep -qiE "$COMB_CLASSIC" "$f" 2>/dev/null || continue
+    grep -qiE "$COMB_PQ" "$f" 2>/dev/null || continue
+    grep -qiE "$COMB_KDF" "$f" 2>/dev/null || continue
+    grep -qiE "$COMB_SAFE" "$f" 2>/dev/null && continue
+    ln="$(grep -niE "$COMB_PQ" "$f" 2>/dev/null | head -1 | cut -d: -f1)"
+    comb="${comb}${f}:${ln:-1}"$'\n'
+  done <<< "$pqfiles"
+  comb="$(printf '%s' "$comb" | grep -v '^$' || true)"
+  if [[ -n "$comb" ]]; then
+    n=$(printf '%s\n' "$comb" | wc -l | tr -d ' ')
+    record "WARN" "P-373 Hand-written hybrid combiner" "$n file(s) combine a classical key agreement with ML-KEM by hand and name no published hybrid construction: a combiner that hashes only the two shared secrets binds neither ciphertext nor public key. Use X-Wing or an HPKE hybrid KEM" "$(printf '%s\n' "$comb" | _pq_show)"
+  else
+    record "PASS" "P-373 Hand-written hybrid combiner" "No hand-written hybrid combiner found"
+  fi
 fi

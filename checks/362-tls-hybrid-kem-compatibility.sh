@@ -76,7 +76,7 @@ _pq_show() {
 }
 # --- pqc-common:end
 
-SURFACE_RE='ssl_protocols|ssl_ciphers|ssl_ecdh_curve|SSLProtocol|SSLCipherSuite|tls\.Config|tls\.Listen|ListenAndServeTLS|https\.createServer|tls\.createServer|SSLContext|ssl_context|ssl-default-bind|ssl-min-ver|ssl-max-ver|jdk\.tls|tls_minimum_protocol_version|tls_maximum_protocol_version|TLS_RSA_WITH_|ecdh_curves|CurvePreferences'
+SURFACE_RE='ssl_protocols|ssl_ciphers|ssl_ecdh_curve|SSLProtocol|SSLCipherSuite|tls\.Config|tls\.Listen|ListenAndServeTLS|https\.createServer|tls\.createServer|SSLContext|ssl_context|ssl-default-bind|ssl-min-ver|ssl-max-ver|jdk\.tls|tls_minimum_protocol_version|tls_maximum_protocol_version|TLS_RSA_WITH_|ecdh_curves|CurvePreferences|tlsmlkem|tlssecpmlkem|rustls|kx_groups|set1_groups_list'
 PQ_GROUP_RE='MLKEM|mlkem|Kyber|kyber'
 
 surface="$(_pq_files "$SURFACE_RE" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" | head -1)"
@@ -97,7 +97,7 @@ else
 fi
 
 # B. Key-exchange groups pinned to a classical list.
-pin_lines="$(_pq_scan 'ssl_ecdh_curve|ssl_conf_command[[:space:]]+(Groups|Curves)|SSLOpenSSLConfCmd[[:space:]]+(Curves|Groups)|ssl-default-bind-curves|ecdh_curves:|ecdhCurve:|jdk\.tls\.namedGroups|set_ecdh_curve\(|[[:space:]]curves[[:space:]]+[A-Za-z0-9:_-]+' "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" | grep -vE "$PQ_GROUP_RE" || true)"
+pin_lines="$(_pq_scan 'ssl_ecdh_curve|ssl_conf_command[[:space:]]+(Groups|Curves)|SSLOpenSSLConfCmd[[:space:]]+(Curves|Groups)|ssl-default-bind-curves|ecdh_curves:|ecdhCurve:|jdk\.tls\.namedGroups|set_ecdh_curve\(|SSL_(CTX_)?set1_groups_list\(|[[:space:]]curves[[:space:]]+[A-Za-z0-9:_-]+' "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" | grep -vE "$PQ_GROUP_RE" || true)"
 go_pin=""
 while IFS= read -r f; do
   [[ -n "$f" ]] || continue
@@ -114,6 +114,35 @@ else
   else
     record "PASS" "P-362 Classical-only key-exchange groups" "No classical-only group pin found; platform defaults apply"
   fi
+fi
+
+# B2. Runtime switches that turn the hybrid off without an error. Go negotiates X25519MLKEM768 by default from 1.24
+# (and the P-256 and P-384 hybrids from 1.26); GODEBUG=tlsmlkem=0 or tlssecpmlkem=0, a //go:debug directive or a
+# godebug line in go.mod reverts the default configuration to a classical group. A comment line does not count,
+# but the //go:debug directive has no space after the slashes.
+switch="$(_pq_scan 'tlsmlkem[[:space:]]*=[[:space:]]*0|tlssecpmlkem[[:space:]]*=[[:space:]]*0' "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" "${_PQ_DEPS[@]}" | grep -vE ':[0-9]+:[[:space:]]*#' | grep -vE ':[0-9]+:[[:space:]]*//[[:space:]]' || true)"
+if [[ -n "$switch" ]]; then
+  n=$(printf '%s\n' "$switch" | wc -l | tr -d ' ')
+  record "WARN" "P-362 Runtime switches that disable the hybrid" "$n setting(s) turn off Go's default hybrid ML-KEM key exchange (tlsmlkem=0 or tlssecpmlkem=0); the default configuration then negotiates a classical group and nothing logs it" "$(printf '%s\n' "$switch" | _pq_show)"
+else
+  record "PASS" "P-362 Runtime switches that disable the hybrid" "No runtime switch disables the hybrid key exchange"
+fi
+
+# B3. rustls: the ring provider has no post-quantum group, and a custom kx_groups list that omits the hybrid
+# offers none. The aws-lc-rs provider puts X25519MLKEM768 first by default; the old prefer-post-quantum feature is
+# obsolete and has no effect.
+rs_ring="$(_pq_scan 'rustls[^#]*["'"'"']ring["'"'"']|crypto::ring|crypto::\{(ring|[^}]*[ ,]ring)[,} ]' --include='*.rs' --include='Cargo.toml' | grep -vE ':[0-9]+:[[:space:]]*(#|//)' | grep -viE 'aws[-_]lc' || true)"
+rs_kx=""
+while IFS= read -r f; do
+  [[ -n "$f" ]] || continue
+  grep -qiE 'MLKEM|Kyber' "$f" 2>/dev/null && continue
+  ln="$(grep -nE 'kx_groups[[:space:]]*[:=]' "$f" 2>/dev/null | head -1 | cut -d: -f1)"
+  [[ -n "$ln" ]] && rs_kx="${rs_kx}${f}:${ln}"$'\n'
+done <<< "$(_pq_files 'kx_groups[[:space:]]*[:=]' --include='*.rs')"
+rs="$(printf '%s\n%s\n' "$rs_ring" "$rs_kx" | grep -v '^$' || true)"
+if [[ -n "$rs" ]]; then
+  n=$(printf '%s\n' "$rs" | wc -l | tr -d ' ')
+  record "WARN" "P-362 Provider without a post-quantum group" "$n rustls setting(s) select the ring provider or a key-exchange group list with no ML-KEM hybrid: the hybrid is not offered and nothing logs it" "$(printf '%s\n' "$rs" | _pq_show)"
 fi
 
 # C. Static RSA key exchange: recorded sessions decrypt once the key is ever obtained.

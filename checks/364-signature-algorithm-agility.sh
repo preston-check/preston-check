@@ -20,7 +20,7 @@ cwe: 327
 tags: pqc
 false_positive_rate: medium
 performance_class: fast
-origin: Shor's algorithm recovers RSA, ECDSA and EdDSA private keys from public keys. NIST IR 8547 (draft) proposes deprecating 112-bit RSA and ECC by 2030 and disallowing all quantum-vulnerable signatures by 2035; FIPS 204 (ML-DSA) and FIPS 205 (SLH-DSA) are the standardised replacements.
+origin: Shor's algorithm recovers RSA, ECDSA and EdDSA private keys from public keys. NIST IR 8547 (final, October 2026) deprecates quantum-vulnerable signature and key-establishment algorithms after 2030 and disallows them after 2035; FIPS 204 (ML-DSA) and FIPS 205 (SLH-DSA) are the standardised replacements.
 PRESTON_META
 
 echo "P-364: Signature Algorithm Agility"

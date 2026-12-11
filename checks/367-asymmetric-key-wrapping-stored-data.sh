@@ -76,8 +76,8 @@ _pq_show() {
 }
 # --- pqc-common:end
 
-WRAP_RE='crypto\.(publicEncrypt|privateDecrypt)\(|RSA_PKCS1_(OAEP_)?PADDING|Cipher\.getInstance\([[:space:]]*"RSA(/[A-Z]+/(OAEP|PKCS1)[A-Za-z0-9-]*)?"|padding\.OAEP\(|PKCS1_OAEP|rsa\.encrypt\(|rsa\.(EncryptOAEP|EncryptPKCS1v15)|[Ee]cies|crypto_box_seal|SealedBox|box\.SealAnonymous|["'"'"'](RSA-OAEP(-256)?|RSA1_5|ECDH-ES(\+A(128|192|256)KW)?)["'"'"']|RSAES_OAEP_SHA_(1|256)|RSA_DECRYPT_OAEP_[0-9]+_SHA(1|256)|age1[a-z0-9]{50,}|gpg2?[[:space:]]+.*--encrypt|sops[[:space:]].*--(pgp|age)'
-KEMW_RE='ML[-_ ]?KEM|MLKEM|FrodoKEM|Classic[-_ ]?McEliece|X-?Wing|OQS_KEM|liboqs|@noble/post-quantum|crystals[-_ ]?kyber|pqc[-_]?kyber|X25519Kyber|Kyber(512|768|1024)'
+WRAP_RE='crypto\.(publicEncrypt|privateDecrypt)\(|RSA_PKCS1_(OAEP_)?PADDING|Cipher\.getInstance\([[:space:]]*"RSA(/[A-Z]+/(OAEP|PKCS1)[A-Za-z0-9-]*)?"|padding\.OAEP\(|PKCS1_OAEP|rsa\.encrypt\(|rsa\.(EncryptOAEP|EncryptPKCS1v15)|[Ee]cies|crypto_box_seal|SealedBox|box\.SealAnonymous|["'"'"'](RSA-OAEP(-256)?|RSA1_5|ECDH-ES(\+A(128|192|256)KW)?)["'"'"']|RSAES_OAEP_SHA_(1|256)|RSA_DECRYPT_OAEP_[0-9]+_SHA(1|256)|age1([a-oq-z0-9]|p[a-pr-z0-9]|pq[a-z02-9])[a-z0-9]{50,}|gpg2?[[:space:]]+.*--encrypt|sops[[:space:]].*--(pgp|age)'
+KEMW_RE='age1pq1[a-z0-9]{20,}|AGE-SECRET-KEY-PQ-1|age-keygen[[:space:]]+-pq|ML[-_ ]?KEM|MLKEM|FrodoKEM|Classic[-_ ]?McEliece|X-?Wing|OQS_KEM|liboqs|@noble/post-quantum|crystals[-_ ]?kyber|pqc[-_]?kyber|X25519Kyber|Kyber(512|768|1024)'
 
 wrap="$(_pq_scan "$WRAP_RE" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}")"
 if [[ -z "$wrap" ]]; then
@@ -90,4 +90,30 @@ else
   else
     record "WARN" "P-367 Asymmetric key wrapping" "$n site(s) protect data or keys with a classical public key and no ML-KEM hybrid: anything retained for years is exposed to harvest-now-decrypt-later" "$(printf '%s\n' "$wrap" | _pq_show)"
   fi
+fi
+
+# A post-quantum age recipient begins age1pq1 (age 1.3.0 and later) and a classical one cannot: the bech32
+# alphabet has no digit 1. A file addressed to both is only as strong as the classical recipient, because a
+# quantum adversary uses that door, and the age specification says the kinds SHOULD NOT share a file.
+AGE_PQ_RECIP='age1pq1[a-z0-9]{20,}'
+AGE_CLASSIC_RECIP='age1([a-oq-z0-9]|p[a-pr-z0-9]|pq[a-z02-9])[a-z0-9]{50,}'
+mixed="$(_pq_scan "$AGE_PQ_RECIP" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" | grep -E "$AGE_CLASSIC_RECIP" || true)"
+while IFS= read -r f; do
+  [[ -n "$f" ]] || continue
+  grep -qE "$AGE_CLASSIC_RECIP" "$f" 2>/dev/null && mixed="${mixed}"$'\n'"${f}:1"
+done <<< "$(_pq_files "$AGE_PQ_RECIP" --include='*recipient*')"
+mixed="$(printf '%s\n' "$mixed" | grep -v '^$' || true)"
+if [[ -n "$mixed" ]]; then
+  n=$(printf '%s\n' "$mixed" | wc -l | tr -d ' ')
+  record "WARN" "P-367 Mixed recipient kinds" "$n place(s) address one file to both a post-quantum and a classical age recipient: it is only as strong as the classical one. Plan a flag day per artifact class and re-encrypt what is stored" "$(printf '%s\n' "$mixed" | _pq_show)"
+fi
+
+# A pinned tool older than age 1.3.0 cannot create a post-quantum recipient, so every backup it writes is
+# harvestable whatever recipient policy is written down.
+V_OLD='v?(0\.[0-9]+|1\.[0-2])([^0-9]|$)'
+PIN_RE="(^|[^A-Za-z0-9])AGE[_-]?(VERSION|TAG|RELEASE)[[:space:]]*[=:][[:space:]]*[\"']?${V_OLD}|filippo\.io/age[^[:space:]@]*[[:space:]@]+${V_OLD}|FiloSottile/age/releases/download/${V_OLD}|(^|[^A-Za-z0-9])age-${V_OLD}"
+pins="$(_pq_scan "$PIN_RE" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" "${_PQ_DEPS[@]}")"
+if [[ -n "$pins" ]]; then
+  n=$(printf '%s\n' "$pins" | wc -l | tr -d ' ')
+  record "WARN" "P-367 Pinned tool without post-quantum recipients" "$n pin(s) of age older than 1.3.0, the first release with post-quantum recipients: backups written by it cannot be sealed to a post-quantum key" "$(printf '%s\n' "$pins" | _pq_show)"
 fi
