@@ -269,6 +269,25 @@ ssh_case yes 'Host *
 ssh_case no  'Host *
   KexAlgorithms mlkem768x25519-sha256,curve25519-sha256'
 
+# A leading - removes algorithms from the default list, and the default list is where the hybrid comes from: removing
+# it (by name or by a glob that matches it) leaves a classical group to be negotiated. + and ^ only add or prepend.
+ssh_remove_case() { # <expect yes|no> <KexAlgorithms value>
+  local d; d="$(pcb_tree)"; printf 'Host *\n  KexAlgorithms %s\n' "$2" | pcb_put "$d" config/ssh_config
+  local out; out="$(pcb_full "$(pcb 363)" "$d")"
+  assert "ssh: KexAlgorithms $2 -> hybrid removed flagged: $1" "$(pcb_has "$out" WARN "hybrid removed")" "$1"
+  [[ "$1" == yes ]] && assert "ssh: KexAlgorithms $2 -> never a PASS for the key exchange" "$(pcb_has "$out" PASS "SSH key exchange")" "no"
+  rm -rf "$d"
+}
+ssh_remove_case yes '-mlkem768x25519-sha256'
+ssh_remove_case yes '-sntrup761*'
+ssh_remove_case yes '-mlkem*,sntrup*'
+ssh_remove_case yes '-*25519*'
+ssh_remove_case yes '-sntrup761x25519-sha512@openssh.com'
+ssh_remove_case no  '-diffie-hellman-group1-sha1'
+ssh_remove_case no  '-ecdh-sha2-nistp256,diffie-hellman-group14-sha1'
+ssh_remove_case no  '+diffie-hellman-group14-sha256'
+ssh_remove_case no  '^mlkem768x25519-sha256'
+
 # ssh-keygen (chapter 4, "where cryptography hides": CI workflows, Makefiles and deploy scripts). OpenSSH has no
 # post-quantum signature key type yet, so every generated key is a forgery-class exposure; fingerprinting and
 # known_hosts maintenance are not key generation.

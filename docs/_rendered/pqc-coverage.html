@@ -474,12 +474,15 @@ no runtime switch, no static RSA suites</td>
 <td>P-363</td>
 <td>SSH, VPN and IPsec Key Exchange</td>
 <td>medium</td>
-<td><code>KexAlgorithms</code> pins without a PQ hybrid or with a
+<td><code>KexAlgorithms</code> pins without a PQ hybrid, with a
 classical group listed before it (the first group both sides support
-wins), <code>ssh-keygen</code> commands that generate classical keys
-(forgery class; OpenSSH has no post-quantum key type yet), RSA/DSA host
-keys, IKE without an additional key exchange, WireGuard peers without a
-preshared key</td>
+wins), or with a leading <code>-</code> that removes the hybrid from the
+defaults (by name or by a matching pattern); <code>+</code> and
+<code>^</code> keep the defaults and are not findings,
+<code>ssh-keygen</code> commands that generate classical keys (forgery
+class; OpenSSH has no post-quantum key type yet), RSA/DSA host keys, IKE
+without an additional key exchange, WireGuard peers without a preshared
+key</td>
 <td>A PQ hybrid KEX, an IKE additional exchange, or a preshared key on
 every peer</td>
 </tr>

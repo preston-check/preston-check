@@ -83,28 +83,46 @@ emitted=0
 kex="$(_pq_scan '(^|[[:space:]])KexAlgorithms[[:space:]=]' "${_PQ_CONF[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
 if [[ -n "$kex" ]]; then
   emitted=1
-  kex_classical="$(printf '%s\n' "$kex" | grep -viE 'mlkem|sntrup761' || true)"
+  # One classification per value. A plain list replaces the defaults, so it must name a hybrid, and the client sends
+  # it in order: the first algorithm the server also supports wins, so a hybrid listed after a classical group is
+  # never chosen. A leading + (append) or ^ (prepend) keeps the default list, whose first entry is already a hybrid.
+  # A leading - removes algorithms from that default list: removing the hybrid, by name or by a glob that matches it,
+  # leaves a classical group to be negotiated.
+  kex_class="$(printf '%s\n' "$kex" | LC_ALL=C awk '{
+      split($0, f, ":"); loc = f[1] ":" f[2]
+      t = $0; sub(/^[^:]*:[^:]*:/, "", t); t = tolower(t)
+      if (!match(t, /kexalgorithms[ \t=]+/)) next
+      v = substr(t, RSTART + RLENGTH); sub(/^[ \t]+/, "", v); sub(/[ \t#].*$/, "", v)
+      c = substr(v, 1, 1)
+      if (c == "+" || c == "^") next
+      if (c == "-") {
+        v = substr(v, 2); n = split(v, it, ",")
+        for (i = 1; i <= n; i++) {
+          g = it[i]; gsub(/[.]/, "[.]", g); gsub(/[*]/, ".*", g); gsub(/[?]/, ".", g); g = "^" g "$"
+          if ("mlkem768x25519-sha256" ~ g || "sntrup761x25519-sha512" ~ g || "sntrup761x25519-sha512@openssh.com" ~ g) { print "REMOVED " loc; break }
+        }
+        next
+      }
+      if (v !~ /mlkem|sntrup761/) { print "NOHYBRID " loc; next }
+      split(v, a, ","); if (a[1] !~ /mlkem|sntrup761/) print "ORDER " loc
+    }')"
+  kex_classical="$(printf '%s\n' "$kex_class" | sed -n 's/^NOHYBRID //p')"
+  kex_order="$(printf '%s\n' "$kex_class" | sed -n 's/^ORDER //p')"
+  kex_removed="$(printf '%s\n' "$kex_class" | sed -n 's/^REMOVED //p')"
   if [[ -n "$kex_classical" ]]; then
     n=$(printf '%s\n' "$kex_classical" | wc -l | tr -d ' ')
     record "WARN" "P-363 SSH key exchange" "$n KexAlgorithms pin(s) with no post-quantum hybrid (mlkem768x25519-sha256, sntrup761x25519-sha512)" "$(printf '%s\n' "$kex_classical" | _pq_show)"
   fi
-  # The client sends its list in order and the first algorithm the server also supports wins, so a hybrid listed
-  # after a classical group is never chosen. A leading + (append), ^ (prepend) or - (remove) modifies the default
-  # list, whose first entry is already a hybrid, and is not an ordering claim.
-  kex_order="$(printf '%s\n' "$kex" | grep -iE 'mlkem|sntrup761' | awk '{
-      t = $0; sub(/^[^:]*:[^:]*:/, "", t); t = tolower(t)
-      if (!match(t, /kexalgorithms[ \t=]+/)) next
-      v = substr(t, RSTART + RLENGTH); sub(/^[ \t]+/, "", v)
-      if (v ~ /^[+^-]/) next
-      split(v, a, /[, \t]+/)
-      if (a[1] !~ /mlkem|sntrup761/) { split($0, f, ":"); print f[1] ":" f[2] }
-    }' || true)"
   if [[ -n "$kex_order" ]]; then
     n=$(printf '%s\n' "$kex_order" | wc -l | tr -d ' ')
     record "WARN" "P-363 SSH key-exchange order" "$n KexAlgorithms list(s) put a classical group before the post-quantum hybrid: the first group both sides support is negotiated, so the hybrid is never used" "$(printf '%s\n' "$kex_order" | _pq_show)"
   fi
-  if [[ -z "$kex_classical" && -z "$kex_order" ]]; then
-    record "PASS" "P-363 SSH key exchange" "KexAlgorithms lists a post-quantum hybrid first"
+  if [[ -n "$kex_removed" ]]; then
+    n=$(printf '%s\n' "$kex_removed" | wc -l | tr -d ' ')
+    record "WARN" "P-363 SSH hybrid removed" "$n KexAlgorithms line(s) start with - and remove the post-quantum hybrid from the defaults (by name or by a pattern that matches it): a classical group is negotiated instead" "$(printf '%s\n' "$kex_removed" | _pq_show)"
+  fi
+  if [[ -z "$kex_classical" && -z "$kex_order" && -z "$kex_removed" ]]; then
+    record "PASS" "P-363 SSH key exchange" "KexAlgorithms keeps a post-quantum hybrid and lists it first"
   fi
 fi
 
