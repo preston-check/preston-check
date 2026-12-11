@@ -1,0 +1,7 @@
+# Fixture: the table is defined and then deleted, so the rules shown are not the rules in force.
+table ip legacy {
+  chain input {
+    type filter hook input priority filter; policy drop;
+  }
+}
+delete table ip legacy

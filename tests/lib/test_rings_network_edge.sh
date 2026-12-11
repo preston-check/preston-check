@@ -1,0 +1,977 @@
+# shellcheck shell=bash
+###############################################################################
+# tests/lib/test_rings_network_edge.sh — Behavioural tests for the network and
+# edge half of the Security Rings family: P-604 firewall default policy, P-605
+# edge bypass and forwarded-header trust, P-606 metadata service and egress.
+#
+# The Security Rings Cookbook (written 2026-12-10) is the oracle for the tables
+# below: its quoted input chain is the clean P-604 fixture and each mutant
+# weakens one line, requiring exactly the matching finding.
+#
+# Re-checked against the real tools while writing these (manually, in a Debian
+# container; CI does not run Docker):
+#   RAN  nftables 1.1.3 with CAP_NET_ADMIN: a chain loaded with no policy is
+#        listed as `policy accept`; `flags dormant` and the replace idiom (table X,
+#        delete table X, table X {...}) load, twice; a `delete table` after a
+#        definition leaves an empty ruleset; `nft -c -f` accepted all seven nft
+#        fixture files under testdata/rings-firewall-*.
+#   RAN  the published CloudFormation resource specification (version 275.0.0):
+#        MetadataOptions exists on AWS::EC2::Instance and on
+#        AWS::AutoScaling::LaunchConfiguration, and under LaunchTemplateData on a
+#        launch template, so all three can be judged.
+# Not run here: sshd, nginx, Traefik, Caddy, Gunicorn and Uvicorn behaviour, and
+# how a container runtime's published ports interact with an input-only ruleset.
+#
+# Fixture trees under testdata/ (not tests/, which the checks exclude):
+#   rings-firewall-*, rings-edge-*, rings-metadata-*   bad / clean / empty
+# Each bad tree carries a RINGSMARK marker on a flagged line; each clean tree
+# carries the look-alikes and a tests/ directory using every pattern on purpose.
+###############################################################################
+
+echo "--- Security rings: network and edge check tests ---"
+
+source "$ROOT/lib/check_metadata.sh"
+
+RG_CHECKS="$ROOT/checks"
+RG_IDS="604 605 606"
+
+rg() { ls "$RG_CHECKS"/"$1"-*.sh | head -1; }
+rg_tree_of() { echo "$ROOT/testdata/rings-$1-$2"; }
+case_name() { case "$1" in 604) echo firewall ;; 605) echo edge ;; 606) echo metadata ;; esac; }
+
+# rg_records <check_file> <fixture_dir>: REC|status|label lines, then FINDING:<finding> lines.
+rg_records() {
+  _HARNESS_FIXTURE="$2" _HARNESS_CHECK="$1" bash --noprofile --norc <<'RGREC' 2>/dev/null
+unset -f grep 2>/dev/null || true
+record() { printf 'REC|%s|%s|%s\n' "$1" "$2" "$3"; [[ -n "${4:-}" ]] && printf '%s\n' "$4" | sed 's/^/FINDING:/'; return 0; }
+SOURCE_DIR="$_HARNESS_FIXTURE"
+source "$_HARNESS_CHECK"
+RGREC
+}
+
+# rg_strict <check_file> <fixture_dir>: as the real runner executes a check, under pipefail.
+rg_strict() {
+  _HARNESS_FIXTURE="$2" _HARNESS_CHECK="$1" bash --noprofile --norc <<'RGSTRICT' 2>/dev/null
+unset -f grep 2>/dev/null || true
+set -uo pipefail
+record() { printf 'RESULT:%s:%s\n' "$1" "$2"; }
+SOURCE_DIR="$_HARNESS_FIXTURE"
+source "$_HARNESS_CHECK"
+RGSTRICT
+}
+
+# rg_has <output> <status> <label fragment>: yes or no, over run_check_output lines.
+rg_has() { printf '%s\n' "$1" | grep -F "RESULT:$2:" | grep -qF "$3" && echo yes || echo no; }
+# rg_labels <output> <status>: the sorted labels carrying that status, one line.
+rg_labels() { printf '%s\n' "$1" | grep -F "RESULT:$2:" | cut -d: -f3- | LC_ALL=C sort | tr '\n' ',' ; }
+
+# assert_rg_absent <description> <check_file> <fixture_dir> <status> <label>
+assert_rg_absent() {
+  local desc="$1" check_file="$2" fixture="$3" status="$4" label="$5" out hit
+  out=$(run_check_output "$check_file" "$fixture")
+  hit=$(printf '%s\n' "$out" | grep -F "RESULT:$status:" | grep -F "$label" || true)
+  if [[ -z "$hit" ]]; then
+    PASS=$((PASS+1)); echo "  PASS: $desc"
+  else
+    FAIL=$((FAIL+1)); FAIL_NAMES+=("$desc"); echo "  FAIL: $desc"
+    printf '%s\n' "$hit" | sed 's/^/      /'
+  fi
+}
+
+# assert_rg_quiet <description> <check_file> <fixture_dir>: no WARN and no FAIL.
+assert_rg_quiet() {
+  local desc="$1" check_file="$2" fixture="$3" out bad
+  out=$(run_check_output "$check_file" "$fixture")
+  bad=$(printf '%s\n' "$out" | grep -E '^RESULT:(WARN|FAIL):' || true)
+  if [[ -z "$bad" ]]; then
+    PASS=$((PASS+1)); echo "  PASS: $desc"
+  else
+    FAIL=$((FAIL+1)); FAIL_NAMES+=("$desc"); echo "  FAIL: $desc"
+    printf '%s\n' "$bad" | sed 's/^/      /'
+  fi
+}
+
+rg_put() { mkdir -p "$(dirname "$1/$2")"; cat > "$1/$2"; }   # rg_put <dir> <relative path> < content
+
+# ---------------------------------------------------------------------------
+# Structure: the shared helper blocks are byte-identical in every check, the
+# metadata contract holds, and no construct bash 3.2 or BSD tools lack is used.
+# ---------------------------------------------------------------------------
+RG_SCAN_REF=$(sed -n '/# --- pqc-common:begin/,/# --- pqc-common:end/p' "$RG_CHECKS/361-pq-key-exchange-readiness.sh" | sed '1d;$d' | cksum)
+RG_PARSE_REF=$(sed -n '/# --- fin-parse:begin/,/# --- fin-parse:end/p' "$RG_CHECKS/580-cross-account-cloud-trust.sh" | cksum)
+assert_true "the reference scan helper body from P-361 is non-empty" \
+  "$([[ -n "$(sed -n '/# --- pqc-common:begin/,/# --- pqc-common:end/p' "$RG_CHECKS/361-pq-key-exchange-readiness.sh" | sed '1d;$d')" ]] && echo true || echo false)"
+assert_true "the reference parser-coverage block from P-580 is non-empty" \
+  "$([[ -n "$(sed -n '/# --- fin-parse:begin/,/# --- fin-parse:end/p' "$RG_CHECKS/580-cross-account-cloud-trust.sh")" ]] && echo true || echo false)"
+
+for n in $RG_IDS; do
+  f="$(rg $n)"
+  assert "P-$n shared helper body is identical to P-361's" \
+    "$(sed -n '/# --- scan-common:begin/,/# --- scan-common:end/p' "$f" | sed '1d;$d' | cksum)" "$RG_SCAN_REF"
+  assert "P-$n parser-coverage block is identical to P-580's" \
+    "$(sed -n '/# --- fin-parse:begin/,/# --- fin-parse:end/p' "$f" | cksum)" "$RG_PARSE_REF"
+  assert "P-$n carries the scan-common and fin-parse markers exactly once each" \
+    "$(grep -cE '^# --- (scan-common|fin-parse):(begin|end)' "$f")" "4"
+  assert "P-$n runs every awk parser through _fin_awk (one xargs awk call, in the helper)" \
+    "$(grep -c 'xargs -0 awk' "$f" | tr -d ' ')" "1"
+  assert "P-$n has no pipe into grep -q (an early-exiting reader under pipefail)" \
+    "$(grep -cE '\|[[:space:]]*(grep|egrep)[[:space:]]+-[a-zA-Z]*q' "$f" | tr -d ' ')" "0"
+  assert "P-$n ends by reporting parser coverage" "$(tail -n 1 "$f")" "_fin_parse_report \"P-$n\""
+  assert "P-$n passes no file list through the environment (ENVIRON names are small constants)" \
+    "$(grep -oh 'ENVIRON\["[A-Za-z_]*"\]' "$f" | sort -u | tr '\n' ' ')" \
+    "$(grep -oh 'ENVIRON\["[A-Za-z_]*"\]' "$f" | sort -u | grep -E 'ENVIRON\["(PFX|SKIP)"\]' | tr '\n' ' ')"
+  bare=$(sed '/# --- scan-common:begin/,/# --- scan-common:end/d;/# --- fin-parse:begin/,/# --- fin-parse:end/d' "$f" \
+    | grep -cE "(^|[|;({][[:space:]]*|=\"[^\"]*\"[[:space:]]+|C[[:space:]]+)awk[[:space:]]+[-'\"]" | tr -d ' ')
+  assert "P-$n runs no awk outside _fin_awk and the shared helpers" "$bare" "0"
+  # Program text is data: a single-quoted literal, never built from anything scanned.
+  assert "P-$n awk programs are single-quoted literals (AWK_* variables, none interpolated)" \
+    "$(grep -E '^AWK_[A-Z_]+=' "$f" | grep -vcE "^AWK_[A-Z_]+='$" | tr -d ' ')" "0"
+  assert "P-$n never interpolates a variable into a sed or awk program" \
+    "$(grep -E 'sed( -[A-Za-z]+)* "[^"]*\$[{(A-Za-z_]|awk( -[A-Za-z]+)* "[^"]*\$[{(A-Za-z_]' "$f" | grep -vcE '_fin_awk|_fin_filter|ENVIRON|xargs -0 awk|PFX=' | tr -d ' ')" "0"
+  bad=$(grep -nE 'grep[^|]* -[A-Za-z]*P|declare -A|mapfile|readarray|\$\{[A-Za-z_]+\^\^|\$\{[A-Za-z_]+,,|sed -i|(^|[^A-Za-z0-9_-])eval[[:space:]]' "$f" | grep -v '^[0-9]*:[[:space:]]*#' || true)
+  assert "P-$n uses no grep -P, associative arrays, mapfile, case expansion, sed -i or eval" "$bad" ""
+  assert "P-$n has no \\b word boundary in a pattern" "$(grep -c '\\b' "$f" | tr -d ' ')" "0"
+  assert "P-$n uses no gawk-only function" \
+    "$(grep -cE '(^|[^A-Za-z0-9_])(gensub|strftime|systime|asort|asorti|patsplit|tolower_|toupper_)[[:space:]]*\(' "$f" | tr -d ' ')" "0"
+done
+
+for n in $RG_IDS; do
+  f="$(rg $n)"
+  parse_check_metadata "$f"
+  assert "P-$n id matches its filename"         "$META_ID" "P-$n"
+  assert "P-$n is tagged security-rings"        "$([[ ",$META_TAGS," == *,security-rings,* ]] && echo yes || echo no)" "yes"
+  assert "P-$n is a free static-grep check"     "$META_MIN_TIER/$META_RUNTIME_CLASS" "free/static-grep"
+  assert "P-$n applies to any language"         "$META_LANGUAGES" "any"
+  assert "P-$n is version 1.0.0 added in 1.9.0" "$META_VERSION/$META_ADDED_IN" "1.0.0/1.9.0"
+  assert "P-$n is an infrastructure check"      "$META_CATEGORY" "infra-scan"
+  assert "P-$n declares framework controls"     "$([[ -n "$META_FRAMEWORKS" && "$META_FRAMEWORKS" == *:* ]] && echo yes || echo no)" "yes"
+  assert "P-$n declares a CWE"                  "$([[ -n "$META_CWE" ]] && echo yes || echo no)" "yes"
+  assert "P-$n origin says reported"            "$(printf '%s' "$META_ORIGIN" | grep -qiE 'reported' && echo yes || echo no)" "yes"
+  assert "P-$n origin cites the Security Rings Cookbook" "$(printf '%s' "$META_ORIGIN" | grep -qF 'Security Rings Cookbook' && echo yes || echo no)" "yes"
+  assert "P-$n has a false-positive rate" \
+    "$([[ "$META_FALSE_POSITIVE_RATE" == high || "$META_FALSE_POSITIVE_RATE" == medium || "$META_FALSE_POSITIVE_RATE" == low ]] && echo yes || echo no)" "yes"
+done
+for pair in "604:ring2-network" "605:ring1-edge" "606:ring2-network"; do
+  parse_check_metadata "$(rg "${pair%%:*}")"
+  assert "P-${pair%%:*} carries its ring tag ${pair##*:}" "$([[ ",$META_TAGS," == *,${pair##*:},* ]] && echo yes || echo no)" "yes"
+done
+parse_check_metadata "$(rg 605)"
+assert "P-605 declares a high false-positive rate (the origin site is a heuristic)" "$META_FALSE_POSITIVE_RATE" "high"
+parse_check_metadata "$(rg 606)"
+assert "P-606 declares a high false-positive rate (an allow-all egress is the usual default)" "$META_FALSE_POSITIVE_RATE" "high"
+
+# ---------------------------------------------------------------------------
+# Bad trees: every site finds something, at the expected status and place.
+# ---------------------------------------------------------------------------
+RG_FW_BAD="$(rg_tree_of firewall bad)";   RG_FW_CLEAN="$(rg_tree_of firewall clean)";   RG_FW_EMPTY="$(rg_tree_of firewall empty)"
+RG_ED_BAD="$(rg_tree_of edge bad)";       RG_ED_CLEAN="$(rg_tree_of edge clean)";       RG_ED_EMPTY="$(rg_tree_of edge empty)"
+RG_MD_BAD="$(rg_tree_of metadata bad)";   RG_MD_CLEAN="$(rg_tree_of metadata clean)";   RG_MD_EMPTY="$(rg_tree_of metadata empty)"
+
+assert_warns "P-604 bad: base chains with policy accept and no policy"       "$(rg 604)" "$RG_FW_BAD" "Base chain default policy"
+assert_warns "P-604 bad: an input chain only in an ip table"                 "$(rg 604)" "$RG_FW_BAD" "Address-family coverage"
+assert_warns "P-604 bad: an unconditional accept in a drop-policy chain"     "$(rg 604)" "$RG_FW_BAD" "Unconditional accept"
+assert_warns "P-604 bad: a delete after the table is defined"                "$(rg 604)" "$RG_FW_BAD" "Ruleset not judgeable"
+assert_warns "P-604 bad: iptables, ufw, iptables-save and firewalld defaults" "$(rg 604)" "$RG_FW_BAD" "Legacy firewall defaults"
+
+assert_warns "P-605 bad: forwarded headers trusted from every peer"          "$(rg 605)" "$RG_ED_BAD" "Forwarded client address trusted from any peer"
+assert_warns "P-605 bad: an origin open to the world behind an unbound edge" "$(rg 605)" "$RG_ED_BAD" "Origin reachable without the edge"
+
+assert_warns "P-606 bad: no metadata_options, optional tokens, wide hops"    "$(rg 606)" "$RG_MD_BAD" "Instance metadata service"
+assert_warns "P-606 bad: allow-all egress in HCL and CloudFormation"         "$(rg 606)" "$RG_MD_BAD" "Unrestricted egress"
+
+# The exact locations, so a check that flags the wrong line fails (line numbers are those of the fixtures).
+rg_locs() { rg_records "$(rg "$1")" "$2" | sed -n 's/^FINDING://p' | sed "s#^$2/##" | LC_ALL=C sort | tr '\n' ' '; }
+assert "P-604 reports exactly these locations on the bad tree" \
+  "$(rg_locs 604 "$RG_FW_BAD")" \
+  "etc/default/ufw:2 etc/iptables/rules.v4:7 firewall/delete-after.nft:3 firewall/delete-after.nft:7 firewall/ip-only.nft:3 firewall/open-policy.nft:3 firewall/open-policy.nft:7 firewall/unconditional.nft:3 firewall/unconditional.nft:6 firewalld/zones/open.xml:2 scripts/firewall.sh:3 scripts/firewall.sh:4 scripts/firewall.sh:5 scripts/firewall.sh:6 "
+assert "P-605 reports exactly these locations on the bad tree" \
+  "$(rg_locs 605 "$RG_ED_BAD")" \
+  "Caddyfile:3 Dockerfile:2 Dockerfile:3 deploy/gunicorn.conf.py:2 deploy/nginx.conf:3 deploy/traefik.yml:5 infra/edge.tf:13 infra/edge.tf:21 infra/edge.tf:35 infra/template.yaml:11 infra/template.yaml:23 src/server.js:4 src/server.js:5 src/server.js:6 "
+assert "P-606 reports exactly these locations on the bad tree" \
+  "$(rg_locs 606 "$RG_MD_BAD")" \
+  "infra/instances.tf:13 infra/instances.tf:2 infra/instances.tf:23 infra/instances.tf:31 infra/network.tf:15 infra/network.tf:26 infra/network.tf:9 infra/template.yaml:12 infra/template.yaml:26 infra/template.yaml:3 "
+
+# ---------------------------------------------------------------------------
+# Clean trees: the handled counterpart and the look-alikes pass, and a tests/
+# directory that uses every flagged pattern on purpose is excluded.
+# ---------------------------------------------------------------------------
+assert_passes "P-604 clean: the cookbook's default-drop ruleset and the look-alikes" "$(rg 604)" "$RG_FW_CLEAN" "nftables base chains"
+assert_passes "P-604 clean: DROP defaults, the trusted zone and mangle ACCEPT"       "$(rg 604)" "$RG_FW_CLEAN" "Legacy firewall defaults"
+assert_passes "P-605 clean: hop counts, private ranges, commented-out forms"         "$(rg 605)" "$RG_ED_CLEAN" "Forwarded client address trusted from any peer"
+assert_passes "P-605 clean: an edge whose origin is bound by a prefix list and header" "$(rg 605)" "$RG_ED_CLEAN" "Origin reachable without the edge"
+assert_passes "P-606 clean: required tokens, a disabled endpoint, variables, dynamic" "$(rg 606)" "$RG_MD_CLEAN" "Instance metadata service"
+assert_passes "P-606 clean: narrowed egress, ingress rules and variable protocols"   "$(rg 606)" "$RG_MD_CLEAN" "Unrestricted egress"
+for n in $RG_IDS; do
+  assert_rg_quiet "P-$n clean tree raises no WARN or FAIL" "$(rg $n)" "$(rg_tree_of "$(case_name $n)" clean)"
+done
+
+# ---------------------------------------------------------------------------
+# Empty trees: prose only means nothing to report.
+# ---------------------------------------------------------------------------
+assert_skips "P-604 empty tree skips" "$(rg 604)" "$RG_FW_EMPTY" "Firewall default policy"
+assert_skips "P-605 empty tree skips the forwarded-header site" "$(rg 605)" "$RG_ED_EMPTY" "Forwarded client address"
+assert_skips "P-605 empty tree skips the origin site"           "$(rg 605)" "$RG_ED_EMPTY" "Origin reachable"
+assert_skips "P-606 empty tree skips the metadata site"         "$(rg 606)" "$RG_MD_EMPTY" "Instance metadata service"
+assert_skips "P-606 empty tree skips the egress site"           "$(rg 606)" "$RG_MD_EMPTY" "Unrestricted egress"
+for n in $RG_IDS; do
+  assert_rg_quiet "P-$n empty tree raises no WARN or FAIL" "$(rg $n)" "$(rg_tree_of "$(case_name $n)" empty)"
+done
+
+# ---------------------------------------------------------------------------
+# The cookbook as oracle, P-604. The input chain is quoted from chapter 4 recipe 2; each mutant changes one thing
+# and must produce exactly its finding. The weakened ruleset for each was also accepted by `nft -c` in a container.
+# ---------------------------------------------------------------------------
+rg_nft_wrap() { printf 'table %s ring2 {\n%s\n}\n' "$1" "$2"; }
+RG_COOKBOOK_INPUT='  chain input {
+      type filter hook input priority filter; policy drop;
+
+       iif "lo" accept
+       ct state invalid drop
+       ct state established,related accept
+  }'
+RG_COOKBOOK_FWD='  chain forward {
+      type filter hook forward priority filter; policy drop;
+  }'
+
+rg_nft_case() {   # <description> <expected WARN labels, comma-terminated> <file name> <content>
+  local d out; d="$(mktemp -d)"
+  printf '%s\n' "$4" | rg_put "$d" "firewall/$3"
+  out="$(run_check_output "$(rg 604)" "$d")"
+  assert "P-604 $1" "$(rg_labels "$out" WARN)" "$2"
+  rm -rf "$d"
+}
+rg_nft_case "the cookbook's input and forward chains pass clean" "" ring2.nft "$(rg_nft_wrap inet "$RG_COOKBOOK_INPUT
+$RG_COOKBOOK_FWD")"
+rg_nft_case "mutant: input policy accept is exactly the policy finding" "P-604 Base chain default policy," ring2.nft \
+  "$(rg_nft_wrap inet "$(printf '%s' "$RG_COOKBOOK_INPUT" | sed 's/policy drop/policy accept/')
+$RG_COOKBOOK_FWD")"
+rg_nft_case "mutant: no policy word at all is the policy finding (an unset policy is accept)" "P-604 Base chain default policy," ring2.nft \
+  "$(rg_nft_wrap inet "$(printf '%s' "$RG_COOKBOOK_INPUT" | sed 's/ policy drop;//')
+$RG_COOKBOOK_FWD")"
+rg_nft_case "mutant: a forward chain with no policy is the policy finding" "P-604 Base chain default policy," ring2.nft \
+  "$(rg_nft_wrap inet "$RG_COOKBOOK_INPUT
+  chain forward {
+      type filter hook forward priority filter;
+  }")"
+rg_nft_case "mutant: the same chains in an ip table leave IPv6 open" "P-604 Address-family coverage," ring2.nft \
+  "$(rg_nft_wrap ip "$RG_COOKBOOK_INPUT
+$RG_COOKBOOK_FWD")"
+rg_nft_case "an ip table plus an ip6 table covers both families" "" ring2.nft \
+  "$(rg_nft_wrap ip "$RG_COOKBOOK_INPUT")
+$(rg_nft_wrap ip6 "$RG_COOKBOOK_INPUT")"
+rg_nft_case "mutant: a bare counter accept is an unconditional accept" "P-604 Unconditional accept," ring2.nft \
+  "$(rg_nft_wrap inet "$(printf '%s' "$RG_COOKBOOK_INPUT" | sed 's/ct state invalid drop/ct state invalid drop\n       counter accept/')
+$RG_COOKBOOK_FWD")"
+rg_nft_case "mutant: a logged accept is an unconditional accept" "P-604 Unconditional accept," ring2.nft \
+  "$(rg_nft_wrap inet "$(printf '%s' "$RG_COOKBOOK_INPUT" | sed 's/ct state invalid drop/ct state invalid drop\n       log prefix "in: " level info accept/')
+$RG_COOKBOOK_FWD")"
+rg_nft_case "a conditional accept with a set whose braces sit inside the rule passes" "" ring2.nft \
+  "$(rg_nft_wrap inet "$(printf '%s' "$RG_COOKBOOK_INPUT" | sed 's/ct state invalid drop/ip saddr { 192.0.2.0\/24, 198.51.100.0\/24 } tcp dport 22 accept/')
+$RG_COOKBOOK_FWD")"
+rg_nft_case "a multi-line set definition does not end the chain early" "P-604 Base chain default policy," ring2.nft \
+  'table inet ring2 {
+  set admins {
+    type ipv4_addr
+    elements = { 192.0.2.1,
+                 192.0.2.2 }
+  }
+  chain input {
+    type filter hook input priority filter;
+    ip saddr @admins accept
+  }
+}'
+rg_nft_case "a chain whose opening brace is on the next line is still read" "P-604 Base chain default policy," ring2.nft \
+  'table inet ring2
+{
+  chain input
+  {
+    type filter hook input priority filter; policy accept;
+  }
+}'
+rg_nft_case "the one-line command form with policy drop passes" "" cmd.nft \
+  'add table inet filter
+add chain inet filter input { type filter hook input priority 0; policy drop; }
+add chain inet filter forward { type filter hook forward priority 0; policy drop; }'
+rg_nft_case "the one-line command form with no policy is the policy finding" "P-604 Base chain default policy," cmd.nft \
+  'add table inet filter
+add chain inet filter input { type filter hook input priority 0; }'
+rg_nft_case "a dormant table hooks nothing and is not counted" "" ring2.nft \
+  'table inet parked {
+  flags dormant;
+  chain input { type filter hook input priority filter; policy accept; }
+}
+table inet live {
+  chain input { type filter hook input priority filter; policy drop; }
+}'
+rg_nft_case "a flush ruleset before the tables is fine" "" ring2.nft \
+  "flush ruleset
+$(rg_nft_wrap inet "$RG_COOKBOOK_INPUT")"
+rg_nft_case "the replace idiom (declare, delete, define) is fine" "" ring2.nft \
+  "table inet ring2
+delete table inet ring2
+$(rg_nft_wrap inet "$RG_COOKBOOK_INPUT")"
+rg_nft_case "a delete after the table is defined makes the ruleset not judgeable" "P-604 Ruleset not judgeable," ring2.nft \
+  "$(rg_nft_wrap inet "$RG_COOKBOOK_INPUT")
+delete table inet ring2"
+rg_nft_case "a flush table after the definition makes it not judgeable too" "P-604 Ruleset not judgeable," ring2.nft \
+  "$(rg_nft_wrap inet "$RG_COOKBOOK_INPUT")
+flush table inet ring2"
+rg_nft_case "a commented-out policy accept is not read" "" ring2.nft \
+  "$(rg_nft_wrap inet "$(printf '%s' "$RG_COOKBOOK_INPUT" | sed 's/iif "lo" accept/iif "lo" accept # policy accept/')")"
+rg_nft_case "a brace and a hash inside a quoted log prefix are not syntax" "" ring2.nft \
+  "$(rg_nft_wrap inet "$(printf '%s' "$RG_COOKBOOK_INPUT" | sed 's/ct state invalid drop/log prefix "drop #{1}: " level info/')")"
+rg_nft_case "an output chain with policy accept is not judged" "" ring2.nft \
+  "$(rg_nft_wrap inet "$RG_COOKBOOK_INPUT
+$RG_COOKBOOK_FWD
+  chain output { type filter hook output priority filter; policy accept; }")"
+rg_nft_case "a NAT prerouting chain with policy accept is not input or forward" "" ring2.nft \
+  'table ip nat {
+  chain prerouting { type nat hook prerouting priority dstnat; policy accept; }
+}'
+
+# Unbalanced braces: the file does not say what it appears to say, so the result is Parser coverage, never a pass.
+rg_ub="$(mktemp -d)"
+printf 'table inet ring2 {\n  chain input {\n    type filter hook input priority filter; policy drop;\n}\n' | rg_put "$rg_ub" firewall/unbalanced.nft
+rg_ub_out="$(run_check_output "$(rg 604)" "$rg_ub")"
+assert "P-604 reports an unbalanced ruleset as Parser coverage" "$(rg_has "$rg_ub_out" WARN "Parser coverage")" "yes"
+assert "P-604 records no nftables PASS for an unbalanced ruleset" "$(rg_has "$rg_ub_out" PASS "nftables base chains")" "no"
+assert "P-604 names the unbalanced file" \
+  "$(rg_records "$(rg 604)" "$rg_ub" | grep -c 'FINDING:.*unbalanced.nft:1')" "1"
+rm -rf "$rg_ub"
+
+# iptables-save keeps defaults on :CHAIN POLICY lines; only the filter table's INPUT and FORWARD count.
+rg_ipt_case() {   # <description> <expect yes|no> <content>
+  local d out; d="$(mktemp -d)"
+  printf '%s\n' "$3" | rg_put "$d" etc/iptables/rules.v4
+  out="$(run_check_output "$(rg 604)" "$d")"
+  assert "P-604 $1" "$(rg_has "$out" WARN "Legacy firewall defaults")" "$2"
+  rm -rf "$d"
+}
+rg_ipt_case "iptables-save: filter INPUT ACCEPT is flagged"          yes $'*filter\n:INPUT ACCEPT [0:0]\n:FORWARD DROP [0:0]\nCOMMIT'
+rg_ipt_case "iptables-save: filter FORWARD ACCEPT is flagged"        yes $'*filter\n:INPUT DROP [0:0]\n:FORWARD ACCEPT [0:0]\nCOMMIT'
+rg_ipt_case "iptables-save: filter OUTPUT ACCEPT is not judged"      no  $'*filter\n:INPUT DROP [0:0]\n:FORWARD DROP [0:0]\n:OUTPUT ACCEPT [0:0]\nCOMMIT'
+rg_ipt_case "iptables-save: mangle and nat INPUT ACCEPT are not filter" no $'*mangle\n:INPUT ACCEPT [0:0]\nCOMMIT\n*nat\n:PREROUTING ACCEPT [0:0]\nCOMMIT\n*filter\n:INPUT DROP [0:0]\n:FORWARD DROP [0:0]\nCOMMIT'
+rg_ipt_case "iptables-save: a table that ended before the filter table does not leak its state" yes $'*mangle\n:INPUT ACCEPT [0:0]\nCOMMIT\n*filter\n:INPUT ACCEPT [0:0]\nCOMMIT'
+
+rg_cmd_case() {   # <description> <expect yes|no> <file> <content>
+  local d out; d="$(mktemp -d)"
+  printf '%s\n' "$4" | rg_put "$d" "$3"
+  out="$(run_check_output "$(rg 604)" "$d")"
+  assert "P-604 $1" "$(rg_has "$out" WARN "Legacy firewall defaults")" "$2"
+  rm -rf "$d"
+}
+rg_cmd_case "iptables -P INPUT ACCEPT in a script is flagged"        yes scripts/fw.sh 'iptables -P INPUT ACCEPT'
+rg_cmd_case "ip6tables -P FORWARD ACCEPT is flagged"                 yes scripts/fw.sh 'ip6tables -P FORWARD ACCEPT'
+rg_cmd_case "iptables -P OUTPUT ACCEPT is not judged"                no  scripts/fw.sh 'iptables -P OUTPUT ACCEPT'
+rg_cmd_case "iptables -P INPUT DROP is clean"                        no  scripts/fw.sh 'iptables -P INPUT DROP'
+rg_cmd_case "a commented-out iptables default is not read"           no  scripts/fw.sh '# iptables -P INPUT ACCEPT'
+rg_cmd_case "ufw default allow incoming is flagged"                  yes scripts/fw.sh 'ufw default allow incoming'
+rg_cmd_case "ufw default deny incoming is clean"                     no  scripts/fw.sh 'ufw default deny incoming'
+rg_cmd_case "DEFAULT_INPUT_POLICY ACCEPT is flagged"                 yes etc/default/ufw 'DEFAULT_INPUT_POLICY="ACCEPT"'
+rg_cmd_case "DEFAULT_FORWARD_POLICY DROP is clean"                   no  etc/default/ufw 'DEFAULT_FORWARD_POLICY="DROP"'
+rg_cmd_case "a firewalld zone with target ACCEPT is flagged"         yes firewalld/zones/open.xml '<zone target="ACCEPT"></zone>'
+rg_cmd_case "the trusted zone accepts by definition"                 no  firewalld/zones/trusted.xml '<zone target="ACCEPT"></zone>'
+rg_cmd_case "a zone with target %%REJECT%% is clean"                 no  firewalld/zones/public.xml '<zone target="%%REJECT%%"></zone>'
+
+# Where nft is installed and allowed to run, it must agree that the clean ruleset is valid. Without nft, or without
+# CAP_NET_ADMIN (which `nft -c` needs to read the kernel's state), this prints SKIPPED and asserts nothing.
+if command -v nft >/dev/null 2>&1 && nft -c -f "$RG_FW_CLEAN/firewall/ring2.nft" >/dev/null 2>&1; then
+  assert "nft -c accepts every nft fixture of the firewall trees" \
+    "$(for f in "$RG_FW_BAD"/firewall/*.nft "$RG_FW_CLEAN"/firewall/*.nft; do nft -c -f "$f" >/dev/null 2>&1 || echo "$f"; done | tr '\n' ' ')" ""
+else
+  echo "  SKIPPED: nft is absent or may not run here; the fixtures were accepted by nft -c 1.1.3 in a container"
+fi
+
+# ---------------------------------------------------------------------------
+# P-605 mutants and look-alikes.
+# ---------------------------------------------------------------------------
+rg_fwd_case() {   # <description> <expect yes|no> <file> <content>
+  local d out; d="$(mktemp -d)"
+  printf '%s\n' "$4" | rg_put "$d" "$3"
+  out="$(run_check_output "$(rg 605)" "$d")"
+  assert "P-605 $1" "$(rg_has "$out" WARN "Forwarded client address")" "$2"
+  rm -rf "$d"
+}
+rg_fwd_case "Express trust proxy true is flagged"               yes src/a.js "app.set('trust proxy', true);"
+rg_fwd_case "Express trust proxy with a double-quoted key"      yes src/a.js 'app.set("trust proxy", true)'
+rg_fwd_case "Express trust proxy 0.0.0.0/0 is flagged"          yes src/a.js "app.set('trust proxy', '0.0.0.0/0');"
+rg_fwd_case "Express trust proxy as a list of 0.0.0.0/0"        yes src/a.js "app.set('trust proxy', ['0.0.0.0/0']);"
+rg_fwd_case "Express enable('trust proxy') is flagged"          yes src/a.js "app.enable('trust proxy');"
+rg_fwd_case "Fastify trustProxy: true is flagged"               yes src/a.js 'const f = fastify({ trustProxy: true });'
+rg_fwd_case "Koa app.proxy = true is flagged"                   yes src/a.js 'app.proxy = true;'
+rg_fwd_case "a config object with 'trust proxy': true"          yes config/server.js "module.exports = { 'trust proxy': true };"
+rg_fwd_case "trust proxy 1 (a hop count) is clean"              no  src/a.js "app.set('trust proxy', 1);"
+rg_fwd_case "trust proxy loopback is clean"                     no  src/a.js "app.set('trust proxy', 'loopback');"
+rg_fwd_case "trust proxy true in a // comment is not read"      no  src/a.js "// app.set('trust proxy', true);"
+rg_fwd_case "the word true elsewhere on the line is not read"   no  src/a.js "app.set('trust proxy', 'trueclient');"
+rg_fwd_case "Gunicorn forwarded_allow_ips = * is flagged"       yes deploy/gunicorn.conf.py 'forwarded_allow_ips = "*"'
+rg_fwd_case "a Gunicorn command line with * is flagged"         yes Dockerfile 'CMD gunicorn --forwarded-allow-ips="*" app:app'
+rg_fwd_case "Uvicorn --forwarded-allow-ips '*' is flagged"      yes Dockerfile "CMD uvicorn app:app --forwarded-allow-ips '*'"
+rg_fwd_case "FORWARDED_ALLOW_IPS=* in an env file is flagged"   yes .env 'FORWARDED_ALLOW_IPS=*'
+rg_fwd_case "FORWARDED_ALLOW_IPS in compose YAML is flagged"    yes deploy/compose.yml 'FORWARDED_ALLOW_IPS: "*"'
+rg_fwd_case "a private forwarded-allow-ips is clean"            no  Dockerfile 'CMD uvicorn app:app --forwarded-allow-ips 10.0.0.5'
+rg_fwd_case "Traefik forwardedHeaders.insecure=true on a command line" yes deploy/compose.yml '      - --entrypoints.web.forwardedheaders.insecure=true'
+rg_fwd_case "Traefik YAML forwardedHeaders insecure true"       yes traefik.yml $'entryPoints:\n  web:\n    forwardedHeaders:\n      insecure: true'
+rg_fwd_case "Traefik YAML forwardedHeaders trustedIPs 0.0.0.0/0" yes traefik.yml $'entryPoints:\n  web:\n    forwardedHeaders:\n      trustedIPs:\n        - 0.0.0.0/0'
+rg_fwd_case "Traefik TOML forwardedHeaders insecure"            yes traefik.toml $'[entryPoints.web.forwardedHeaders]\n  insecure = true'
+rg_fwd_case "Traefik insecure true under a different key is not read" no traefik.yml $'tls:\n  options:\n    insecure: true\nentryPoints:\n  web:\n    forwardedHeaders:\n      insecure: false'
+rg_fwd_case "Caddy trusted_proxies 0.0.0.0/0 is flagged"        yes Caddyfile $'{\n  servers {\n    trusted_proxies static 0.0.0.0/0\n  }\n}'
+rg_fwd_case "Caddy trusted_proxies private_ranges is clean"     no  Caddyfile $'{\n  servers {\n    trusted_proxies static private_ranges\n  }\n}'
+rg_fwd_case "nginx set_real_ip_from 0.0.0.0/0 with a forwarded header" yes deploy/nginx.conf $'set_real_ip_from 0.0.0.0/0;\nreal_ip_header X-Forwarded-For;'
+rg_fwd_case "nginx ::/0 with X-Real-IP is flagged"              yes deploy/nginx.conf $'set_real_ip_from ::/0;\nreal_ip_header X-Real-IP;'
+rg_fwd_case "nginx set_real_ip_from 0.0.0.0/0 with proxy_protocol and no forwarded header is inert" no deploy/nginx.conf $'set_real_ip_from 0.0.0.0/0;\nreal_ip_header proxy_protocol;'
+rg_fwd_case "nginx set_real_ip_from a private range is clean"   no  deploy/nginx.conf $'set_real_ip_from 10.0.0.0/8;\nreal_ip_header X-Forwarded-For;'
+rg_fwd_case "nginx world range in a comment is not read"        no  deploy/nginx.conf $'# set_real_ip_from 0.0.0.0/0;\nreal_ip_header X-Forwarded-For;'
+
+# The nginx header and the trusted range may live in different files, as conf.d snippets do.
+rg_ng="$(mktemp -d)"
+printf 'set_real_ip_from 0.0.0.0/0;\n' | rg_put "$rg_ng" conf.d/realip.conf
+printf 'real_ip_header X-Forwarded-For;\n' | rg_put "$rg_ng" nginx.conf
+assert "P-605 reads an nginx trusted range and its forwarded header across two files" \
+  "$(rg_has "$(run_check_output "$(rg 605)" "$rg_ng")" WARN "Forwarded client address")" "yes"
+rm -rf "$rg_ng"
+
+rg_org_case() {   # <description> <expect yes|no|skip> <file> <content> [<file2> <content2>]
+  local d out; d="$(mktemp -d)"
+  printf '%s\n' "$4" | rg_put "$d" "$3"
+  [[ -n "${5:-}" ]] && printf '%s\n' "$6" | rg_put "$d" "$5"
+  out="$(run_check_output "$(rg 605)" "$d")"
+  case "$2" in
+    yes)  assert "P-605 $1" "$(rg_has "$out" WARN "Origin reachable without the edge")" "yes" ;;
+    no)   assert "P-605 $1" "$(rg_has "$out" WARN "Origin reachable without the edge")$(rg_has "$out" PASS "Origin reachable without the edge")" "noyes" ;;
+    skip) assert "P-605 $1" "$(rg_has "$out" SKIP "Origin reachable without the edge")" "yes" ;;
+  esac
+  rm -rf "$d"
+}
+RG_CF='resource "aws_cloudfront_distribution" "site" {
+  enabled = true
+}'
+rg_sg_443() { printf 'resource "aws_security_group" "o" {\n  ingress {\n    from_port   = %s\n    to_port     = %s\n    protocol    = "%s"\n    cidr_blocks = ["%s"]\n  }\n}\n' "$1" "$2" "$3" "$4"; }
+rg_org_case "an open 443 ingress behind an unbound CloudFront is flagged"  yes infra/a.tf "$RG_CF
+$(rg_sg_443 443 443 tcp 0.0.0.0/0)"
+rg_org_case "an open ingress range that contains 443 is flagged"          yes infra/a.tf "$RG_CF
+$(rg_sg_443 0 65535 tcp 0.0.0.0/0)"
+rg_org_case "an open 80 ingress is flagged"                               yes infra/a.tf "$RG_CF
+$(rg_sg_443 80 80 tcp 0.0.0.0/0)"
+rg_org_case "an every-protocol open ingress is flagged (it includes 443)" yes infra/a.tf "$RG_CF
+$(rg_sg_443 0 0 -1 0.0.0.0/0)"
+rg_org_case "an IPv6 ::/0 ingress on 443 is flagged"                      yes infra/a.tf "$RG_CF
+$(rg_sg_443 443 443 tcp ::/0)"
+rg_org_case "an open ingress on 22 only is not this check's"              no  infra/a.tf "$RG_CF
+$(rg_sg_443 22 22 tcp 0.0.0.0/0)"
+rg_org_case "an open range that excludes 80 and 443 is clean"             no  infra/a.tf "$RG_CF
+$(rg_sg_443 8000 9000 tcp 0.0.0.0/0)"
+rg_org_case "an open UDP 443 rule is not a web ingress"                   no  infra/a.tf "$RG_CF
+$(rg_sg_443 443 443 udp 0.0.0.0/0)"
+rg_org_case "a private-range 443 ingress is clean"                        no  infra/a.tf "$RG_CF
+$(rg_sg_443 443 443 tcp 10.0.0.0/8)"
+rg_org_case "a port that is a variable is not guessed at"                 no  infra/a.tf "$RG_CF
+$(printf 'resource "aws_security_group" "o" {\n  ingress {\n    from_port   = var.p\n    to_port     = var.p\n    protocol    = "tcp"\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n')"
+rg_org_case "an open 443 ingress with no edge in the repository is not this check's" skip infra/a.tf "$(rg_sg_443 443 443 tcp 0.0.0.0/0)"
+rg_org_case "a Cloudflare record with proxied = false is not an edge"     skip infra/a.tf 'resource "cloudflare_record" "www" {
+  proxied = false
+}
+resource "aws_security_group" "o" {
+  ingress {
+    from_port = 443
+    to_port = 443
+    protocol = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}'
+rg_org_case "a proxied Cloudflare record is an edge"                      yes infra/a.tf 'resource "cloudflare_record" "www" {
+  proxied = true
+}
+resource "aws_security_group" "o" {
+  ingress {
+    from_port = 443
+    to_port = 443
+    protocol = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}'
+rg_org_case "a Cloudflare tunnel is an edge"                              yes infra/a.tf 'resource "cloudflare_zero_trust_tunnel_cloudflared" "t" {}
+resource "aws_security_group" "o" {
+  ingress {
+    from_port = 443
+    to_port = 443
+    protocol = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}'
+rg_org_case "an AWS managed prefix list anywhere in the repository binds the origin" no infra/a.tf "$RG_CF
+$(rg_sg_443 443 443 tcp 0.0.0.0/0)" infra/b.tf 'data "aws_ec2_managed_prefix_list" "cf" { name = "com.amazonaws.global.cloudfront.origin-facing" }'
+rg_org_case "authenticated origin pulls anywhere bind the origin"          no infra/a.tf "$RG_CF
+$(rg_sg_443 443 443 tcp 0.0.0.0/0)" infra/b.tf 'resource "cloudflare_authenticated_origin_pulls" "a" {}'
+rg_org_case "a secret origin header (custom_header) binds the origin"      no infra/a.tf "$RG_CF
+$(rg_sg_443 443 443 tcp 0.0.0.0/0)" infra/b.tf 'resource "aws_lb_listener_rule" "r" {
+  condition {
+    http_header { http_header_name = "x-origin" }
+  }
+}'
+rg_org_case "an ingress rule as its own resource is read"                  yes infra/a.tf "$RG_CF
+resource \"aws_security_group_rule\" \"web\" {
+  type        = \"ingress\"
+  from_port   = 443
+  to_port     = 443
+  protocol    = \"tcp\"
+  cidr_blocks = [\"0.0.0.0/0\"]
+}"
+rg_org_case "an egress rule with a world cidr on 443 is not an ingress"    no infra/a.tf "$RG_CF
+resource \"aws_security_group_rule\" \"web\" {
+  type        = \"egress\"
+  from_port   = 443
+  to_port     = 443
+  protocol    = \"tcp\"
+  cidr_blocks = [\"0.0.0.0/0\"]
+}"
+rg_org_case "a CloudFormation open 443 ingress behind CloudFront is flagged" yes infra/t.yaml 'Resources:
+  Cdn:
+    Type: AWS::CloudFront::Distribution
+  Sg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}'
+rg_org_case "a CloudFormation source prefix list binds the origin"         no infra/t.yaml 'Resources:
+  Cdn:
+    Type: AWS::CloudFront::Distribution
+  Sg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          SourcePrefixListId: pl-3b927c52'
+
+# ---------------------------------------------------------------------------
+# P-606 mutants: a metadata_options block belongs to ITS resource.
+# ---------------------------------------------------------------------------
+rg_imds_case() {   # <description> <expected locations, space-terminated, or "none"> <file> <content>
+  local d out; d="$(mktemp -d)"
+  printf '%s\n' "$4" | rg_put "$d" "$3"
+  out="$(rg_records "$(rg 606)" "$d" | sed -n '/^REC|WARN|P-606 Instance metadata service/,/^REC|/p' | sed -n 's/^FINDING://p' | sed "s#^$d/##" | LC_ALL=C sort | tr '\n' ' ')"
+  [[ -n "$out" ]] || out="none"
+  assert "P-606 $1" "$out" "$2"
+  rm -rf "$d"
+}
+rg_imds_case "required tokens and one hop pass" none infra/a.tf 'resource "aws_instance" "a" {
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
+  }
+}'
+rg_imds_case "two resources in one file: only the unhardened one is reported" "infra/a.tf:6 " infra/a.tf 'resource "aws_instance" "good" {
+  metadata_options {
+    http_tokens = "required"
+  }
+}
+resource "aws_instance" "bad" {
+  ami = "x"
+}
+resource "aws_instance" "good2" {
+  metadata_options {
+    http_tokens = "required"
+  }
+}'
+rg_imds_case "a metadata_options block does not leak into the next resource" "infra/a.tf:6 " infra/a.tf 'resource "aws_instance" "good" {
+  metadata_options {
+    http_tokens = "required"
+  }
+}
+resource "aws_launch_template" "none" {
+  name = "x"
+}'
+rg_imds_case "http_tokens optional is reported at its line" "infra/a.tf:4 " infra/a.tf 'resource "aws_instance" "a" {
+  metadata_options {
+    http_endpoint = "enabled"
+    http_tokens   = "optional"
+  }
+}'
+rg_imds_case "http_tokens left out of the block is reported at the block" "infra/a.tf:2 " infra/a.tf 'resource "aws_instance" "a" {
+  metadata_options {
+    http_endpoint = "enabled"
+  }
+}'
+rg_imds_case "a hop limit of 2 is reported at its line" "infra/a.tf:4 " infra/a.tf 'resource "aws_instance" "a" {
+  metadata_options {
+    http_tokens = "required"
+    http_put_response_hop_limit = 2
+  }
+}'
+rg_imds_case "a hop limit of 1 is clean" none infra/a.tf 'resource "aws_instance" "a" {
+  metadata_options {
+    http_tokens = "required"
+    http_put_response_hop_limit = 1
+  }
+}'
+rg_imds_case "a disabled endpoint needs no token setting and no hop limit" none infra/a.tf 'resource "aws_instance" "a" {
+  metadata_options {
+    http_endpoint = "disabled"
+    http_tokens = "optional"
+    http_put_response_hop_limit = 5
+  }
+}'
+rg_imds_case "variables are not guessed at" none infra/a.tf 'resource "aws_instance" "a" {
+  metadata_options {
+    http_tokens = var.tokens
+    http_put_response_hop_limit = var.hops
+  }
+}'
+rg_imds_case "a dynamic metadata_options block is skipped" none infra/a.tf 'resource "aws_launch_template" "a" {
+  dynamic "metadata_options" {
+    for_each = var.m
+    content {
+      http_tokens = metadata_options.value
+    }
+  }
+}'
+rg_imds_case "other resource types are not instances" none infra/a.tf 'resource "aws_s3_bucket" "b" {
+  bucket = "x"
+}
+resource "aws_security_group" "g" {
+  name = "g"
+}'
+rg_imds_case "a launch configuration without the block is reported" "infra/a.tf:1 " infra/a.tf 'resource "aws_launch_configuration" "lc" {
+  image_id = "x"
+}'
+rg_imds_case "a heredoc holding braces does not end the resource early" "infra/a.tf:1 " infra/a.tf 'resource "aws_instance" "a" {
+  user_data = <<-EOT
+    echo "}"
+    echo "metadata_options {"
+  EOT
+}'
+rg_imds_case "CloudFormation: an Instance with no MetadataOptions is reported at its Type line" "infra/t.yaml:3 " infra/t.yaml 'Resources:
+  A:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: x'
+rg_imds_case "CloudFormation: HttpTokens optional is reported" "infra/t.yaml:7 " infra/t.yaml 'Resources:
+  A:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: x
+      MetadataOptions:
+        HttpTokens: optional'
+rg_imds_case "CloudFormation: a launch template reads MetadataOptions under LaunchTemplateData" none infra/t.yaml 'Resources:
+  A:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        MetadataOptions:
+          HttpTokens: required
+          HttpPutResponseHopLimit: 1'
+rg_imds_case "CloudFormation: two resources, each judged by its own block" "infra/t.yaml:8 " infra/t.yaml 'Resources:
+  Good:
+    Type: AWS::EC2::Instance
+    Properties:
+      MetadataOptions:
+        HttpTokens: required
+  Bad:
+    Type: AWS::AutoScaling::LaunchConfiguration
+    Properties:
+      ImageId: x'
+rg_imds_case "CloudFormation: an HttpTokens that is a reference is not guessed at" none infra/t.yaml 'Resources:
+  A:
+    Type: AWS::EC2::Instance
+    Properties:
+      MetadataOptions:
+        HttpTokens: !Ref Tokens'
+
+rg_egress_case() {   # <description> <expect yes|no> <file> <content>
+  local d out; d="$(mktemp -d)"
+  printf '%s\n' "$4" | rg_put "$d" "$3"
+  out="$(run_check_output "$(rg 606)" "$d")"
+  assert "P-606 $1" "$(rg_has "$out" WARN "Unrestricted egress")" "$2"
+  rm -rf "$d"
+}
+rg_egress_case "an all-protocol egress to 0.0.0.0/0 is flagged" yes infra/a.tf 'resource "aws_security_group" "a" {
+  egress {
+    from_port = 0
+    to_port = 0
+    protocol = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}'
+rg_egress_case "an all-protocol egress to ::/0 is flagged" yes infra/a.tf 'resource "aws_security_group" "a" {
+  egress {
+    protocol = "-1"
+    ipv6_cidr_blocks = ["::/0"]
+  }
+}'
+rg_egress_case "an egress of protocol all is flagged" yes infra/a.tf 'resource "aws_security_group_rule" "a" {
+  type = "egress"
+  protocol = "all"
+  cidr_blocks = ["0.0.0.0/0"]
+}'
+rg_egress_case "an egress to the world on HTTPS only is clean" no infra/a.tf 'resource "aws_security_group" "a" {
+  egress {
+    from_port = 443
+    to_port = 443
+    protocol = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}'
+rg_egress_case "an all-protocol egress inside a private range is clean" no infra/a.tf 'resource "aws_security_group" "a" {
+  egress {
+    protocol = "-1"
+    cidr_blocks = ["10.0.0.0/8"]
+  }
+}'
+rg_egress_case "an all-protocol ingress from the world is not an egress" no infra/a.tf 'resource "aws_security_group" "a" {
+  ingress {
+    protocol = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}'
+rg_egress_case "an egress rule resource with ip_protocol -1 and cidr_ipv4 is flagged" yes infra/a.tf 'resource "aws_vpc_security_group_egress_rule" "a" {
+  cidr_ipv4 = "0.0.0.0/0"
+  ip_protocol = "-1"
+}'
+rg_egress_case "a variable protocol is not guessed at" no infra/a.tf 'resource "aws_security_group_rule" "a" {
+  type = "egress"
+  protocol = var.p
+  cidr_blocks = ["0.0.0.0/0"]
+}'
+rg_egress_case "CloudFormation SecurityGroupEgress with IpProtocol -1 to 0.0.0.0/0 is flagged" yes infra/t.yaml 'Resources:
+  G:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0'
+rg_egress_case "CloudFormation egress to 0.0.0.0/0 on tcp 443 is clean" no infra/t.yaml 'Resources:
+  G:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0'
+rg_egress_case "a standalone CloudFormation egress resource is flagged" yes infra/t.yaml 'Resources:
+  E:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: sg-1
+      IpProtocol: -1
+      CidrIp: 0.0.0.0/0'
+
+# ---------------------------------------------------------------------------
+# Findings must not carry text from scanned files. A flagged line can hold a credential, and reports go to CI
+# artifacts. Two guards, as in the other incident families: every WARN findings argument is routed through
+# _pq_show (static), and a marker planted on a flagged line of each bad tree never reaches any output
+# (behavioural), while the location of that very line does.
+# ---------------------------------------------------------------------------
+rg_bypass=0
+for n in $RG_IDS; do
+  f="$(rg $n)"
+  if grep -E '^[[:space:]]*record "(WARN|FAIL)"' "$f" | grep -qv '\$(printf .* | _pq_show)"$'; then
+    rg_bypass=$((rg_bypass + 1)); echo "    P-$n has a WARN/FAIL record whose findings argument bypasses _pq_show"
+  fi
+  [[ "$(grep -cE '^[[:space:]]*record "(WARN|FAIL)"' "$f")" -ge 2 ]] || { rg_bypass=$((rg_bypass + 1)); echo "    P-$n has fewer than two WARN records"; }
+done
+assert "every WARN/FAIL findings argument goes through the location-only formatter" "$rg_bypass" "0"
+
+rg_markers_for() {
+  case "$1" in
+    604) echo "RINGSMARK604N firewall/open-policy.nft|RINGSMARK604L scripts/firewall.sh" ;;
+    605) echo "RINGSMARK605F src/server.js|RINGSMARK605O infra/edge.tf" ;;
+    606) echo "RINGSMARK606M infra/instances.tf|RINGSMARK606E infra/network.tf" ;;
+  esac
+}
+rg_all_out=""
+for n in $RG_IDS; do
+  tree="$(rg_tree_of "$(case_name $n)" bad)"
+  out="$(rg_records "$(rg $n)" "$tree")"
+  rg_all_out="$rg_all_out$out
+"
+  while IFS= read -r pair; do
+    read -r marker rel <<< "$pair"
+    line="$(grep -n "$marker" "$tree/$rel" | head -1 | cut -d: -f1)"
+    assert "P-$n bad tree carries its $marker marker on line $line of $rel" "$([[ -n "$line" ]] && echo yes || echo no)" "yes"
+    assert "P-$n never echoes the planted marker $marker" "$([[ "$out" == *"$marker"* ]] && echo leaked || echo clean)" "clean"
+    assert "P-$n reports the marked line as $rel:$line" "$([[ "$out" == *"FINDING:"*"/$rel:$line"* ]] && echo yes || echo no)" "yes"
+  done <<< "$(rg_markers_for "$n" | tr '|' '\n')"
+done
+for n in $RG_IDS; do
+  while IFS= read -r pair; do
+    read -r marker rel <<< "$pair"
+    assert "no check echoes the marker of P-$n ($marker)" "$([[ "$rg_all_out" == *"$marker"* ]] && echo leaked || echo clean)" "clean"
+  done <<< "$(rg_markers_for "$n" | tr '|' '\n')"
+done
+
+rg_not_loc=0; rg_unnamed=0; rg_truncated=0
+for n in $RG_IDS; do
+  for tree in bad clean empty; do
+    rec="$(rg_records "$(rg $n)" "$(rg_tree_of "$(case_name $n)" $tree)")"
+    cnt=$(printf '%s\n' "$rec" | sed -n 's/^FINDING://p' | grep -v '^$' | grep -cvE '^[^:]+:[0-9]+$' | tr -d ' ')
+    rg_not_loc=$((rg_not_loc + cnt))
+    if [[ "$tree" == bad ]]; then
+      named=$(printf '%s\n' "$rec" | sed -n 's/^FINDING://p' | grep -cE '^[^:]+:[0-9]+$' | tr -d ' ')
+      [[ "$named" -ge 1 ]] || { rg_unnamed=$((rg_unnamed + 1)); echo "    P-$n named no file:line on the bad tree"; }
+      # A record lists at most ten locations: a bad tree that fills one would hide findings from the tests above.
+      full=$(printf '%s\n' "$rec" | awk '/^REC\|/ { if (n == 10) c++; n = 0; next } /^FINDING:/ { n++ } END { if (n == 10) c++; print c + 0 }')
+      rg_truncated=$((rg_truncated + full))
+    fi
+  done
+done
+assert "every finding line is path:line and nothing else" "$rg_not_loc" "0"
+assert "every check names at least one file:line location on its bad tree" "$rg_unnamed" "0"
+assert "no bad-tree record fills the ten-location cap (nothing is truncated)" "$rg_truncated" "0"
+
+rg_shapes=$(grep -rIlE 'AKIA[0-9A-Z]{16}|sk_live_|whsec_|-----BEGIN [A-Z ]*PRIVATE KEY-----|ghp_[A-Za-z0-9]{20}|xox[bp]-' "$ROOT"/testdata/rings-firewall-* "$ROOT"/testdata/rings-edge-* "$ROOT"/testdata/rings-metadata-* 2>/dev/null || true)
+assert "fixture trees contain no real credential shapes" "$rg_shapes" ""
+
+# A fixture the repository ignores would pass here and fail in CI; every fixture file must be tracked by git.
+if git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+  rg_untracked=$(cd "$ROOT" && find testdata/rings-firewall-* testdata/rings-edge-* testdata/rings-metadata-* -type f | while IFS= read -r f; do
+    git ls-files --error-unmatch "$f" >/dev/null 2>&1 || printf '%s\n' "$f"
+  done | grep -c . || true)
+  assert "every network and edge fixture file is tracked by git" "$rg_untracked" "0"
+fi
+
+# ---------------------------------------------------------------------------
+# Paths. Exclusion is by path relative to the scan root, so a repository that lives under a /test/ directory still
+# scans, a root with a space survives every loop, and a root named like a pruned directory is still scanned.
+# File names are attacker-controlled: they must neither run anything nor lose the finding.
+# ---------------------------------------------------------------------------
+rg_tmp=$(mktemp -d)
+mkdir -p "$rg_tmp/test/my app"
+for k in firewall edge metadata; do cp -R "$ROOT/testdata/rings-$k-bad"/. "$rg_tmp/test/my app/"; done
+assert_warns "P-604 still fires under a /test/ root containing a space" "$(rg 604)" "$rg_tmp/test/my app" "Base chain default policy"
+assert_warns "P-605 still fires under a /test/ root containing a space" "$(rg 605)" "$rg_tmp/test/my app" "Forwarded client address"
+assert_warns "P-606 still fires under a /test/ root containing a space" "$(rg 606)" "$rg_tmp/test/my app" "Instance metadata service"
+rm -rf "$rg_tmp"
+
+rg_vendor_ok=0
+for n in $RG_IDS; do
+  d="$(mktemp -d)"; mkdir -p "$d/vendor"
+  cp -R "$(rg_tree_of "$(case_name $n)" bad)"/. "$d/vendor/"
+  normal="$(run_check_output "$(rg $n)" "$(rg_tree_of "$(case_name $n)" bad)" | grep '^RESULT:' | LC_ALL=C sort)"
+  under="$(run_check_output "$(rg $n)" "$d/vendor" | grep '^RESULT:' | LC_ALL=C sort)"
+  [[ "$normal" == "$under" && -n "$normal" ]] || { rg_vendor_ok=$((rg_vendor_ok + 1)); echo "    P-$n differs under a scan root named vendor"; }
+  rm -rf "$d"
+done
+assert "all three checks give identical results under a scan root named vendor" "$rg_vendor_ok" "0"
+
+rg_host="$(mktemp -d)"
+rg_pwn_before="$(find "$rg_host" -name 'PWNED*' | wc -l | tr -d ' ')"
+mkdir -p "$rg_host/fw" "$rg_host/web" "$rg_host/infra"
+rg_hn_i=0
+for nm in 'x|e;touch PWNED1;|' 'y$(touch PWNED2)' 'z`touch PWNED3`' 'w space' "q'quote"; do
+  rg_hn_i=$((rg_hn_i + 1))
+  printf 'table inet t%s {\n  chain input { type filter hook input priority filter; policy accept; }\n}\n' "$rg_hn_i" > "$rg_host/fw/$nm.nft"
+  printf "app.set('trust proxy', true);\n" > "$rg_host/web/$nm.js"
+  printf 'resource "aws_instance" "a%s" {\n  ami = "x"\n}\n' "$rg_hn_i" > "$rg_host/infra/$nm.tf"
+done
+assert "P-604 reports a policy finding for each of five hostile file names" \
+  "$(rg_records "$(rg 604)" "$rg_host" | sed -n 's/^FINDING://p' | grep -c '/fw/')" "5"
+assert "P-605 reports a trust finding for each of five hostile file names" \
+  "$(rg_records "$(rg 605)" "$rg_host" | sed -n 's/^FINDING://p' | grep -c '/web/')" "5"
+assert "P-606 reports a metadata finding for each of five hostile file names" \
+  "$(rg_records "$(rg 606)" "$rg_host" | sed -n 's/^FINDING://p' | grep -c '/infra/')" "5"
+assert "no hostile file name ran a command (nothing named PWNED was created, here or in the working directory)" \
+  "$(( $(find "$rg_host" "$PWD" -maxdepth 2 -name 'PWNED*' 2>/dev/null | wc -l) - rg_pwn_before ))" "0"
+rm -rf "$rg_host"
+
+# ---------------------------------------------------------------------------
+# Parser failures. A parser (awk) that fails must never read as "nothing found": the sites are wrapped by _fin_awk,
+# which keeps the status; the failed site records no PASS or SKIP, and the check ends in a WARN naming the files.
+# The shim makes every multi-line awk program (the checks' parsers) exit 2; the one-line helpers still work.
+# ---------------------------------------------------------------------------
+rg_shim=$(mktemp -d)
+rg_real_awk="$(command -v awk)"
+cat > "$rg_shim/awk" <<SHIM
+#!/bin/bash
+for a in "\$@"; do
+  case "\$a" in *\$'\n'*) echo "awk: parser error" >&2; exit 2 ;; esac
+done
+exec "$rg_real_awk" "\$@"
+SHIM
+chmod +x "$rg_shim/awk"
+
+rg_site_labels() {
+  case "$1" in
+    604) echo "nftables base chains|Legacy firewall defaults" ;;
+    605) echo "Forwarded client address trusted from any peer|Origin reachable without the edge" ;;
+    606) echo "Instance metadata service|Unrestricted egress" ;;
+  esac
+}
+rg_saved_path="$PATH"
+export PATH="$rg_shim:$PATH"
+for n in $RG_IDS; do
+  tb="$(rg_tree_of "$(case_name $n)" bad)"; tc="$(rg_tree_of "$(case_name $n)" clean)"
+  assert_warns "P-$n warns that a file could not be parsed when awk fails (bad tree)"   "$(rg $n)" "$tb" "Parser coverage"
+  assert_warns "P-$n warns that a file could not be parsed when awk fails (clean tree)" "$(rg $n)" "$tc" "Parser coverage"
+  while IFS= read -r label; do
+    assert_rg_absent "P-$n records no PASS for '$label' when its parser failed (clean tree)" "$(rg $n)" "$tc" "PASS" "$label"
+    assert_rg_absent "P-$n records no SKIP for '$label' when its parser failed (clean tree)" "$(rg $n)" "$tc" "SKIP" "$label"
+  done <<< "$(rg_site_labels "$n" | tr '|' '\n')"
+  assert_rg_absent "P-$n reports no parser failure on the empty tree even with a failing awk" "$(rg $n)" "$(rg_tree_of "$(case_name $n)" empty)" "WARN" "Parser coverage"
+done
+export PATH="$rg_saved_path"
+rm -rf "$rg_shim"
+
+for n in $RG_IDS; do
+  for tree in bad clean empty; do
+    assert_rg_absent "P-$n reports no parser failure with a working awk ($tree tree)" "$(rg $n)" "$(rg_tree_of "$(case_name $n)" $tree)" "WARN" "Parser coverage"
+  done
+done
+
+# The scratch file is removed, and not being able to create one is itself reported.
+rg_scr=$(mktemp -d)
+TMPDIR="$rg_scr" rg_records "$(rg 604)" "$RG_FW_BAD" >/dev/null
+assert "P-604 leaves no scratch file behind" "$(find "$rg_scr" -type f | wc -l | tr -d ' ')" "0"
+rm -rf "$rg_scr"
+assert "P-604 reports Parser coverage when no scratch file can be created" \
+  "$(TMPDIR=/nonexistent-rg-dir rg_records "$(rg 604)" "$RG_FW_CLEAN" | grep -c '^REC|WARN|P-604 Parser coverage')" "1"
+
+# ---------------------------------------------------------------------------
+# pipefail. The runner executes a check under set -o pipefail; a status that comes from a pipeline whose reader exits
+# early turns a finding into a skip. The bad trees must give the same WARN labels strict and not.
+# ---------------------------------------------------------------------------
+for n in $RG_IDS; do
+  tb="$(rg_tree_of "$(case_name $n)" bad)"
+  assert "P-$n gives the same WARN records under set -o pipefail" \
+    "$(rg_labels "$(rg_strict "$(rg $n)" "$tb")" WARN)" "$(rg_labels "$(run_check_output "$(rg $n)" "$tb")" WARN)"
+done
+
+# ---------------------------------------------------------------------------
+# A file list over 128 KiB. No list travels through the environment (it goes on stdin and as arguments), so a long
+# list neither fails exec nor reads as empty: the one real finding, sorted first, must still be reported.
+# ---------------------------------------------------------------------------
+rg_pad="$(printf 'x%.0s' $(seq 1 150))"
+rg_big_tree() {   # <ext> <filler content> <bad relative file> <bad content> -> prints the new tree's path
+  local ext="$1" body="$2" t i=0
+  t=$(mktemp -d); mkdir -p "$t/bulk"
+  while [[ $i -lt 1000 ]]; do
+    printf '%s\n' "$body" > "$t/bulk/$(printf '%04d' $i)-$rg_pad$ext"
+    i=$((i + 1))
+  done
+  mkdir -p "$(dirname "$t/$3")"; printf '%s\n' "$4" > "$t/$3"
+  printf '%s\n' "$t"
+}
+rg_b604=$(rg_big_tree .nft 'table inet t { chain input { type filter hook input priority filter; policy drop; } }' aaa/bad.nft \
+  'table inet bad { chain input { type filter hook input priority filter; policy accept; } }')
+rg_o604="$(run_check_output "$(rg 604)" "$rg_b604")"
+assert "P-604 still reports the one open chain among a thousand long-named rulesets" "$(rg_has "$rg_o604" WARN "Base chain default policy")" "yes"
+assert "P-604 reports no parser failure for a large ruleset list" "$(rg_has "$rg_o604" WARN "Parser coverage")" "no"
+assert "P-604 does not pass the nftables site when the list is large" "$(rg_has "$rg_o604" PASS "nftables base chains")" "no"
+rm -rf "$rg_b604"
+rg_b605=$(rg_big_tree .js "app.set('trust proxy', 1);" aaa/bad.js "app.set('trust proxy', true);")
+rg_o605="$(run_check_output "$(rg 605)" "$rg_b605")"
+assert "P-605 still reports the one open trust setting among a thousand long-named files" "$(rg_has "$rg_o605" WARN "Forwarded client address")" "yes"
+assert "P-605 reports no parser failure for a large list" "$(rg_has "$rg_o605" WARN "Parser coverage")" "no"
+rm -rf "$rg_b605"
+rg_b606=$(rg_big_tree .tf 'resource "aws_instance" "ok" { metadata_options { http_tokens = "required" } }' aaa/bad.tf 'resource "aws_instance" "bad" { ami = "x" }')
+rg_o606="$(run_check_output "$(rg 606)" "$rg_b606")"
+assert "P-606 still reports the one unhardened instance among a thousand long-named files" "$(rg_has "$rg_o606" WARN "Instance metadata service")" "yes"
+assert "P-606 reports no parser failure for a large list" "$(rg_has "$rg_o606" WARN "Parser coverage")" "no"
+rm -rf "$rg_b606"
