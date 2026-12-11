@@ -1528,6 +1528,79 @@ rg_imds_case "CloudFormation: a mapping that spans lines, required and 1 is clea
       }'
 
 # ---------------------------------------------------------------------------
+# Fourth review round. A setting is never read from a comment, and a value is cut where its language cuts it. The
+# checks read a line after cutting a comment off it, outside quotes: # and // anywhere in HCL, # at the start of a
+# word and // after whitespace elsewhere, /* */ in HCL, where a block can run across lines. Every case below is
+# written with the judgeable token first, second and last, quoted and bare, with and without a trailing comment.
+#
+# RAN against nftables 1.1.3 (`nft -c -f`, Debian container, CAP_NET_ADMIN) while writing the P-604 cases; see the
+# blocks that use them. Not run: Terraform, CloudFormation, Traefik, nginx, Express, Gunicorn.
+# ---------------------------------------------------------------------------
+# P-606: a comment cannot supply a metadata fact (http_endpoint disabled turns the whole resource clean), and a
+# comment cannot take one away.
+rg_tf_mo() {   # <attribute lines for metadata_options>   -> a one-resource Terraform file, attributes from line 3
+  printf 'resource "aws_instance" "a" {\n  metadata_options {\n%s\n  }\n}' "$1"
+}
+rg_cm_forms=('# %s' '// %s' '/* %s */')
+for rg_form in "${rg_cm_forms[@]}"; do
+  rg_cm_off="$(printf "$rg_form" 'http_endpoint = "disabled"')"
+  rg_cm_hop="$(printf "$rg_form" 'http_put_response_hop_limit = 5')"
+  rg_cm_opt="$(printf "$rg_form" 'http_tokens = "optional"')"
+  rg_imds_case "comment form [$rg_form]: optional tokens with a commented 'endpoint disabled' is still reported" "infra/a.tf:3 " infra/a.tf \
+    "$(rg_tf_mo "    http_tokens = \"optional\" $rg_cm_off")"
+  rg_imds_case "comment form [$rg_form]: required tokens with a commented hop limit of 5 is clean" none infra/a.tf \
+    "$(rg_tf_mo "    http_tokens = \"required\" $rg_cm_hop")"
+  rg_imds_case "comment form [$rg_form]: required tokens with a commented 'optional' is clean" none infra/a.tf \
+    "$(rg_tf_mo "    http_tokens = \"required\" $rg_cm_opt")"
+  rg_imds_case "comment form [$rg_form]: a real hop limit of 3 with a commented 1 is reported at the hop line" "infra/a.tf:4 " infra/a.tf \
+    "$(rg_tf_mo "    http_tokens = \"required\"
+    http_put_response_hop_limit = 3 $(printf "$rg_form" 'http_put_response_hop_limit = 1')")"
+  # A line comment that comes first swallows the rest of the line, so tokens are left out of the block (reported at the
+  # metadata_options line); only a block comment leaves the attribute after it live.
+  if [[ "$rg_form" == '/*'* ]]; then rg_first_want="infra/a.tf:3 "; else rg_first_want="infra/a.tf:2 "; fi
+  rg_imds_case "comment form [$rg_form]: a comment first on the line hides only what is inside the comment" "$rg_first_want" infra/a.tf \
+    "$(rg_tf_mo "    $rg_cm_off http_tokens = \"optional\"")"
+done
+rg_imds_case "a trailing space after optional does not hide it" "infra/a.tf:3 " infra/a.tf "$(rg_tf_mo '    http_tokens = "optional"  ')"
+rg_imds_case "a trailing tab after optional does not hide it"   "infra/a.tf:3 " infra/a.tf "$(rg_tf_mo $'    http_tokens = "optional"\t')"
+rg_imds_case "a trailing space after a hop limit of 2 does not hide it" "infra/a.tf:4 " infra/a.tf \
+  "$(rg_tf_mo $'    http_tokens = "required"\n    http_put_response_hop_limit = 2  ')"
+rg_imds_case "a # inside a string is text, not a comment" "infra/a.tf:4 " infra/a.tf \
+  "$(rg_tf_mo $'    note = "a # b"\n    http_tokens = "optional"')"
+rg_imds_case "a // inside a string is text, not a comment" "infra/a.tf:4 " infra/a.tf \
+  "$(rg_tf_mo $'    note = "http://x"\n    http_tokens = "optional"')"
+rg_imds_case "a block comment that holds a whole metadata_options block does not count as one" "infra/a.tf:1 " infra/a.tf $'resource "aws_instance" "a" {\n  /*\n  metadata_options {\n    http_tokens = "required"\n  }\n  */\n}'
+rg_imds_case "a block comment that holds a whole unhardened resource is not a resource" none infra/a.tf $'/*\nresource "aws_instance" "old" {\n  ami = "x"\n}\n*/\nresource "aws_instance" "a" {\n  metadata_options {\n    http_tokens = "required"\n  }\n}'
+rg_imds_case "text after a block comment closes on the same line is read" "infra/a.tf:3 " infra/a.tf \
+  "$(rg_tf_mo '    /* start */ http_tokens = "optional" /* end */')"
+rg_nopass_case 606 "a block comment still open at the end of the file" "Instance metadata service" infra/a.tf $'resource "aws_instance" "a" {\n  metadata_options {\n    http_tokens = "required"\n  }\n}\n/* never closed'
+rg_nopass_case 606 "a block comment left open by one file is reported and not carried into the next" "Instance metadata service" infra/a.tf $'resource "aws_instance" "a" {\n}\n/* never closed'
+# P-606 CloudFormation: a # comment after whitespace.
+rg_cfn_mo() {   # <MetadataOptions content lines, indented by 8>
+  printf 'Resources:\n  A:\n    Type: AWS::EC2::Instance\n    Properties:\n      MetadataOptions:\n%s' "$1"
+}
+rg_imds_case "cfn: optional tokens with a commented 'HttpEndpoint: disabled' is reported" "infra/t.yaml:6 " infra/t.yaml \
+  "$(rg_cfn_mo '        HttpTokens: optional # HttpEndpoint: disabled')"
+rg_imds_case "cfn: required tokens with a commented hop limit is clean" none infra/t.yaml \
+  "$(rg_cfn_mo '        HttpTokens: required # HttpPutResponseHopLimit: 5')"
+rg_imds_case "cfn: required tokens with a commented 'optional' is clean" none infra/t.yaml \
+  "$(rg_cfn_mo '        HttpTokens: required # HttpTokens: optional')"
+rg_imds_case "cfn: a trailing space after optional does not hide it" "infra/t.yaml:6 " infra/t.yaml "$(rg_cfn_mo '        HttpTokens: optional  ')"
+rg_imds_case "cfn: a # inside a quoted value is text" "infra/t.yaml:6 " infra/t.yaml \
+  "$(rg_cfn_mo '        HttpTokens: "optional" # c')"
+rg_imds_case "cfn: an inline mapping with a # inside a string reads the setting after it" "infra/t.yaml:5 " infra/t.yaml \
+  "$(rg_cfn_mo '' | sed '$d')
+      MetadataOptions: {HttpEndpoint: enabled, Note: \"a # b\", HttpTokens: optional}"
+rg_imds_case "cfn: an apostrophe in a description is not a quote (the comment after it is cut)" none infra/t.yaml \
+  $'Resources:\n  A:\n    Type: AWS::EC2::Instance\n    Properties:\n      Tags: it\'s fine # HttpTokens: optional\n      MetadataOptions:\n        HttpTokens: required'
+rg_imds_case "cfn: a Type line with a trailing comment is a resource and is judged" "infra/t.yaml:3 " infra/t.yaml \
+  $'Resources:\n  A:\n    Type: AWS::EC2::Instance # web\n    Properties:\n      ImageId: ami-1'
+rg_imds_case "cfn: MetadataOptions with a trailing comment still owns the lines below it" none infra/t.yaml \
+  "$(rg_cfn_mo '        HttpTokens: required' | sed 's/MetadataOptions:/MetadataOptions: # hardened/')"
+rg_noparse_case 606 "a comment-only and blank-line-heavy template" infra/t.yaml $'# header\n\nResources:\n  A:\n    Type: AWS::EC2::Instance # web\n    Properties:\n      MetadataOptions:\n        # tokens\n        HttpTokens: required # ok\n'
+# round-4 cases end
+
+# ---------------------------------------------------------------------------
 # Findings must not carry text from scanned files. A flagged line can hold a credential, and reports go to CI
 # artifacts. Two guards, as in the other incident families: every WARN findings argument is routed through
 # _pq_show (static), and a marker planted on a flagged line of each bad tree never reaches any output

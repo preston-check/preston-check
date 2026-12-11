@@ -126,14 +126,49 @@ _fin_parse_report() {
 AWK_IMDS='
 function ind(s,  m) { m = s; sub(/[^ \t].*$/, "", m); return length(m) }
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+# uncomment:begin (byte-identical in P-605 and P-606; the structure test enforces it)
+# Cuts a comment off a line, outside quotes, and returns what is left: a setting is never read from a comment (a
+# trailing "# http_endpoint = disabled" is not one, and neither is a commented-out CIDR). HCL (hclf true) has # and //
+# anywhere outside a string and /* */ blocks that run across lines (cmt_blk is carried to the next line, cmt_open is
+# the line that opened it); every other format has # at the start of a word and // after whitespace. A quote opens a
+# string unless a letter or digit comes right before it (an apostrophe), and a backslash escapes inside "...".
+function uncomment(s, hclf,   i, n, ch, nx, pv, q, out, e) {
+  n = length(s); out = ""; q = ""; i = 1
+  if (cmt_blk) {
+    e = index(s, "*/")
+    if (e == 0) return ""
+    i = e + 2; cmt_blk = 0
+  }
+  for (; i <= n; i++) {
+    ch = substr(s, i, 1); nx = substr(s, i + 1, 1); pv = (i == 1) ? " " : substr(s, i - 1, 1)
+    if (q != "") {
+      out = out ch
+      if (ch == "\\" && q == "\"") { out = out nx; i++ }
+      else if (ch == q) q = ""
+      continue
+    }
+    if (ch == "\"" || (ch == "\047" && !hclf && pv !~ /[A-Za-z0-9_]/)) { q = ch; out = out ch; continue }
+    if (ch == "#" && (hclf || pv ~ /[ \t]/)) break
+    if (ch == "/" && nx == "/" && (hclf || pv ~ /[ \t]/)) break
+    if (hclf && ch == "/" && nx == "*") {
+      e = index(substr(s, i + 2), "*/")
+      if (e == 0) { cmt_blk = 1; cmt_open = FNR; break }
+      i = i + e + 2; out = out " "; continue
+    }
+    out = out ch
+  }
+  return out
+}
+# uncomment:end
 # The value that follows the attribute name just matched, up to a comma, a closing brace or a comment: a flow mapping
 # holds several attributes on one line, and the value of one is not the rest of the line.
 function flowval(l,   v) {
   v = substr(l, RSTART + RLENGTH); sub(/^[ \t]*/, "", v)
   sub(/[ \t]*#.*$/, "", v); sub(/[ \t]*[,}].*$/, "", v)
-  gsub(/["\047]/, "", v); return tolower(v)
+  gsub(/["\047]/, "", v); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v); return tolower(v)
 }
 function note_cand(n) { cn[curf]++; if (!(curf in cfl)) cfl[curf] = n }
+function unclosed() { cn[curf]++; if (!(curf in cfl)) cfl[curf] = cmt_open }
 function begin_res(line_no) { has_mo = 0; dyn_mo = 0; mo_line = 0; tok = ""; tok_line = 0; tok_unk = 0; hop = ""; hop_line = 0; hop_unk = 0; ep = ""; res_line = line_no }
 # Every attribute on the line is read, in any order: one line can name the tokens, the endpoint and the hop limit.
 function mo_facts(l) {
@@ -157,12 +192,15 @@ function judge() {
 }
 FNR == 1 {
   if (started && yres) { judge(); yres = 0 }
+  if (started && cmt_blk) unclosed()
+  cmt_blk = 0
   started = 1; curf = FILENAME; hcl = (FILENAME ~ /\.tf$/); json = (FILENAME ~ /\.json$/); depth = 0; inres = 0; in_mo = 0; hd = ""; yres = 0
 }
 {
   line = $0; sub(/\r$/, "", line)
   if (hd != "") { if (trim(line) == hd) hd = ""; next }
   if (line ~ /^[ \t]*(#|\/\/)/) next
+  if (!json) { line = uncomment(line, hcl); if (line ~ /^[ \t]*$/) next }
   l = tolower(line)
   lq = l; gsub(/["\047]/, "", lq)
   if (hcl) {
@@ -205,6 +243,7 @@ FNR == 1 {
 }
 END {
   if (started && yres) judge()
+  if (started && cmt_blk) unclosed()
   for (f in cn) if (cn[f] > jn[f]) print "UNJUDGED " f ":" cfl[f]
 }
 '
