@@ -1,0 +1,12 @@
+services:
+  agent:
+    image: registry.example/agent:latest
+    privileged: true
+    network_mode: host
+    user: root
+    cap_add:
+      - SYS_ADMIN
+    security_opt:
+      - seccomp:unconfined
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock

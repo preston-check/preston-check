@@ -1,0 +1,664 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2034  # reference tables: not every row is asserted against yet
+###############################################################################
+# tests/lib/test_rings_systemd_containers.sh — P-602 (systemd service sandbox) and
+# P-603 (container privilege), measured against the Security Rings Cookbook,
+# chapter 6, recipes 3 and 4 (written 2026-12-10).
+#
+# The cookbook's reference unit and its docker run profile are the clean fixtures,
+# quoted verbatim, and each is weakened one line at a time: a one-line mutant must
+# produce exactly its own finding.
+#
+# What the consumers actually do was re-run, not taken on trust (2026-12-10, Debian
+# stable container, systemd 257.13, `systemd-analyze verify` and `security
+# --offline=true --root=...` with drop-ins). RAN:
+#   [service] (lower-case section)        "Unknown section 'service'. Ignoring."
+#   nonewprivileges=yes                   "Unknown key 'nonewprivileges' in section [Service], ignoring."
+#   NoNewPrivileges="yes"                 "Failed to parse NoNewPrivileges="yes", ignoring: Invalid argument"
+#   the same for every boolean, ProtectSystem, ProtectHome, ProtectProc, ProcSubset, UMask
+#   DynamicUser="yes"                     "Failed to parse DynamicUser="yes": Invalid argument" (the unit will not start)
+#   RestrictNamespaces="yes"              "Failed to parse namespace type string, ignoring"
+#   SystemCallFilter="@system-service"    "System call "@system-service" is not known, ignoring."
+#   User="nobody"                         "Accepting user/group name '"nobody"', which does not match strict ... rules"
+#   accepted with quotes: RestrictAddressFamilies, SystemCallArchitectures, CapabilityBoundingSet, AmbientCapabilities
+#   NoNewPrivileges=enabled / PrivateTmp=2 / empty value: parse failure, ignored (an empty assignment to a boolean or
+#     enum does NOT reset it; SystemCallFilter= empty removes the filter; CapabilityBoundingSet= empty is the empty set;
+#     User= empty and User=root both give a root service)
+#   NoNewPrivileges=yes # c               "Failed to parse ... ignoring" (a trailing comment invalidates the value)
+#   ProtectSystem=Strict, ProtectHome=Read-Only, ProtectProc=Invisible, ProcSubset=PID: rejected (enums are case-sensitive)
+#   NoNewPrivileges=YES / Y / t / ON, ProtectHome=Yes: accepted (booleans are not); spaces around = are fine
+#   [Install] User=root: "Unknown key 'User' in section [Install], ignoring."; an assignment before any section is ignored
+# docker run options were taken from `docker run --help` of Docker 29.9.2; the cookbook's run.sh and compose profile
+# were read, not run here (no container was started by this test).
+###############################################################################
+
+echo "--- Rings: systemd service sandbox and container privilege tests ---"
+
+RG_CHECKS="$ROOT/checks"
+RG_BAD_SD="$ROOT/testdata/rings-systemd-bad"
+RG_CLEAN_SD="$ROOT/testdata/rings-systemd-clean"
+RG_EMPTY_SD="$ROOT/testdata/rings-systemd-empty"
+RG_BAD_CT="$ROOT/testdata/rings-container-bad"
+RG_CLEAN_CT="$ROOT/testdata/rings-container-clean"
+RG_EMPTY_CT="$ROOT/testdata/rings-container-empty"
+
+rg() { ls "$RG_CHECKS"/"$1"-*.sh | head -1; }
+
+# rg_full <check_file> <dir>: one REC:status|label|detail line per record, then FND:<finding> lines.
+rg_full() {
+  _HARNESS_FIXTURE="$2" _HARNESS_CHECK="$1" bash --noprofile --norc <<'RGFULL' 2>/dev/null
+unset -f grep 2>/dev/null || true
+record() { printf 'REC:%s|%s|%s\n' "$1" "$2" "$3"; [[ -n "${4:-}" ]] && printf '%s\n' "$4" | sed 's/^/FND:/'; return 0; }
+SOURCE_DIR="$_HARNESS_FIXTURE"
+source "$_HARNESS_CHECK"
+RGFULL
+}
+# rg_has <full_output> <status> <label fragment>: yes or no.
+rg_has() { printf '%s\n' "$1" | grep -qE "^REC:$2\|[^|]*$3" && echo yes || echo no; }
+# rg_locs <full_output> <status> <label fragment>: "basename:line" of every finding of that record, sorted, one line.
+rg_locs() {
+  printf '%s\n' "$1" | awk -v st="$2" -v lb="$3" '
+    /^REC:/ { on = (index($0, "REC:" st "|") == 1 && index($0, lb) > 0); next }
+    /^FND:/ { if (on) { p = substr($0, 5); n = split(p, a, "/"); print a[n] } }' | sort -u | tr '\n' ' ' | sed 's/ $//'
+}
+rg_tree() { mktemp -d; }
+# rg_put <dir> <relative path>: write stdin to the file, creating directories.
+rg_put() { mkdir -p "$(dirname "$1/$2")"; cat > "$1/$2"; }
+rg_tracked() { # every file under the given fixture dirs is tracked by git (a fixture the repository ignores passes here and fails in CI)
+  local d f n=0
+  git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo 0; return; }
+  for d in "$@"; do
+    while IFS= read -r f; do
+      git -C "$ROOT" ls-files --error-unmatch "$f" >/dev/null 2>&1 || n=$((n + 1))
+    done <<< "$(cd "$ROOT" && find "testdata/${d##*/}" -type f 2>/dev/null)"
+  done
+  echo "$n"
+}
+
+# ---------------------------------------------------------------------------
+# Structure: the two shared blocks are byte-identical to P-580's, both checks carry the family metadata.
+# ---------------------------------------------------------------------------
+rg_block() { sed -n "/# --- $1:begin/,/# --- $1:end/p" "$2"; }
+for id in 602 603; do
+  assert "P-$id embeds the scan-common block byte-identically to P-580" \
+    "$([[ "$(rg_block scan-common "$(rg $id)")" == "$(rg_block scan-common "$(rg 580)")" && -n "$(rg_block scan-common "$(rg $id)")" ]] && echo yes || echo no)" "yes"
+  assert "P-$id embeds the fin-parse block byte-identically to P-580's" \
+    "$([[ "$(rg_block fin-parse "$(rg $id)")" == "$(rg_block fin-parse "$(rg 580)")" && -n "$(rg_block fin-parse "$(rg $id)")" ]] && echo yes || echo no)" "yes"
+  assert "P-$id carries the security-rings and ring4-host tags" \
+    "$(grep -cE '^tags: security-rings,ring4-host$' "$(rg $id)" | tr -d ' ')" "1"
+  assert "P-$id cites the Security Rings Cookbook in its origin" "$(grep -c '^origin: Security Rings Cookbook' "$(rg $id)" | tr -d ' ')" "1"
+  assert "P-$id ends by reporting a failed parse (_fin_parse_report)" "$(grep -c "^_fin_parse_report \"P-$id\"$" "$(rg $id)" | tr -d ' ')" "1"
+  # Findings are locations only: every WARN or FAIL record builds its findings argument through _pq_show.
+  rg_bad_show="$(grep -nE 'record "(WARN|FAIL)"' "$(rg $id)" | grep -v '_pq_show' || true)"
+  assert "P-$id builds every WARN or FAIL findings argument through _pq_show" "${rg_bad_show:-none}" "none"
+  rg_interp="$(grep -nE 'awk( -[A-Za-z]+)* "[^"]*\$[{(A-Za-z_]|sed( -[A-Za-z]+)* "[^"]*\$[{(A-Za-z_]' "$(rg $id)" | grep -vE 'awk "\$(AWK_[A-Z_]+|3)"' || true)"
+  assert "P-$id interpolates no variable into a sed or awk program except its AWK_* literals" "${rg_interp:-none}" "none"
+  rg_nonlit="$(grep -nE '(^|[^A-Za-z_])AWK_[A-Z_]+=' "$(rg $id)" | grep -vE "AWK_[A-Z_]+='" || true)"
+  assert "P-$id AWK_* program variables are single-quoted literals" "${rg_nonlit:-none}" "none"
+  rg_env="$(grep -nE 'ENVIRON\["(F|FILES|LIST|VF)"\]|[A-Z_]+="\$[a-z_]*(files|list)[a-z_]*"[[:space:]]+(LC_ALL=C[[:space:]]+)?awk' "$(rg $id)" || true)"
+  assert "P-$id passes no file list through the environment" "${rg_env:-none}" "none"
+  rg_pipeq="$(grep -nE '\|[[:space:]]*(grep|egrep)[[:space:]]+-[a-zA-Z]*q' "$(rg $id)" || true)"
+  assert "P-$id has no pipe into grep -q (it fails open under pipefail on large output)" "${rg_pipeq:-none}" "none"
+done
+assert "every systemd and container fixture file is tracked by git" \
+  "$(rg_tracked "$RG_BAD_SD" "$RG_CLEAN_SD" "$RG_EMPTY_SD" "$RG_BAD_CT" "$RG_CLEAN_CT" "$RG_EMPTY_CT")" "0"
+
+# ---------------------------------------------------------------------------
+# P-602 fixtures
+# ---------------------------------------------------------------------------
+SD="$(rg 602)"
+sd_bad="$(rg_full "$SD" "$RG_BAD_SD")"
+sd_clean="$(rg_full "$SD" "$RG_CLEAN_SD")"
+sd_empty="$(rg_full "$SD" "$RG_EMPTY_SD")"
+for lb in "Root service without a sandbox" "Sandbox setting turned off" "Drop-in weakens the unit" "Directive systemd ignores"; do
+  assert "P-602 bad tree: WARN $lb" "$(rg_has "$sd_bad" WARN "$lb")" "yes"
+  assert "P-602 clean tree: PASS $lb" "$(rg_has "$sd_clean" PASS "$lb")" "yes"
+done
+assert "P-602 clean tree raises no WARN or FAIL (look-alikes, a user unit, a tests/ directory with bad units)" \
+  "$(printf '%s\n' "$sd_clean" | grep -cE '^REC:(WARN|FAIL)' | tr -d ' ')" "0"
+assert "P-602 empty tree: SKIP" "$(rg_has "$sd_empty" SKIP "Service sandbox")" "yes"
+assert "P-602 bad tree: root services are the three without a sandbox" \
+  "$(rg_locs "$sd_bad" WARN "Root service")" "root-explicit.service:2 root-open.service:2 user-zero.service:2"
+assert "P-602 bad tree: the six explicit weak settings of weak.service, and no other unit" \
+  "$(rg_locs "$sd_bad" WARN "Sandbox setting")" "weak.service:4 weak.service:5 weak.service:6 weak.service:7 weak.service:8 weak.service:9"
+assert "P-602 bad tree: the drop-in's two weakening lines" "$(rg_locs "$sd_bad" WARN "Drop-in weakens")" "10-weaken.conf:2 10-weaken.conf:3"
+assert "P-602 bad tree: the nine lines systemd ignores" \
+  "$(rg_locs "$sd_bad" WARN "Directive systemd")" "badvalue.service:4 badvalue.service:5 comment.service:4 enumcase.service:4 lowdirective.service:4 lowsection.service:1 quoted.service:4 quoted.service:5 quoted.service:6"
+
+# ---------------------------------------------------------------------------
+# P-602 cases: one unit (and optionally one drop-in) per case, asserted by finding kind.
+#   sd_case <ROOT|WEAK|DROPIN|IGNORED> <yes|no> <unit body> [<drop-in body>]
+# ---------------------------------------------------------------------------
+sd_label() { case "$1" in ROOT) echo "Root service";; WEAK) echo "Sandbox setting";; DROPIN) echo "Drop-in weakens";; IGNORED) echo "Directive systemd";; esac; }
+sd_case() {
+  local d out
+  d="$(rg_tree)"; printf '%s\n' "$3" | rg_put "$d" etc/systemd/system/app.service
+  [[ -n "${4:-}" ]] && printf '%s\n' "$4" | rg_put "$d" etc/systemd/system/app.service.d/10-x.conf
+  out="$(rg_full "$SD" "$d")"
+  assert "P-602 $1 $2: $(printf '%s' "$3" | tr '\n' ' ' | cut -c1-90)${4:+ + drop-in $(printf '%s' "$4" | tr '\n' ' ' | cut -c1-40)}" "$(rg_has "$out" WARN "$(sd_label "$1")")" "$2"
+  rm -rf "$d"
+}
+HARD5=$'NoNewPrivileges=yes\nProtectSystem=strict\nPrivateTmp=yes\nProtectHome=yes\nPrivateDevices=yes'
+
+# The cookbook's reference unit passes, and a mutant of one directive gives exactly that directive's finding.
+sd_unit="$(cat "$RG_CLEAN_SD/etc/systemd/system/app.service")"
+d="$(rg_tree)"; printf '%s\n' "$sd_unit" | rg_put "$d" etc/systemd/system/app.service
+assert "the cookbook's reference unit raises no WARN or FAIL" "$(rg_full "$SD" "$d" | grep -cE '^REC:(WARN|FAIL)' | tr -d ' ')" "0"
+rm -rf "$d"
+for dir in NoNewPrivileges PrivateTmp PrivateDevices ProtectKernelTunables ProtectKernelModules ProtectControlGroups RestrictSUIDSGID LockPersonality ProtectSystem ProtectHome; do
+  d="$(rg_tree)"; printf '%s\n' "$sd_unit" | sed "s/^$dir=.*/$dir=no/" | rg_put "$d" etc/systemd/system/app.service
+  ln_no="$(grep -n "^$dir=no" "$d/etc/systemd/system/app.service" | cut -d: -f1)"
+  out="$(rg_full "$SD" "$d")"
+  assert "mutant $dir=no: exactly that line is reported as turned off" "$(rg_locs "$out" WARN "Sandbox setting")" "app.service:$ln_no"
+  assert "mutant $dir=no: nothing else is reported" "$(printf '%s\n' "$out" | grep -cE '^REC:WARN' | tr -d ' ')" "1"
+  rm -rf "$d"
+done
+# Directives outside the explicit-off list are judged only by the count (a service with 24 left stays quiet). The
+# replacement is a valid value that is not hardened: an invalid one would be, correctly, a line systemd ignores.
+for pair in ProtectClock=no ProtectHostname=no ProtectKernelLogs=no MemoryDenyWriteExecute=no RestrictRealtime=no RemoveIPC=no RestrictNamespaces=no ProtectProc=default ProcSubset=all UMask=0022; do
+  dir="${pair%%=*}"
+  d="$(rg_tree)"; printf '%s\n' "$sd_unit" | sed "s/^$dir=.*/$pair/" | rg_put "$d" etc/systemd/system/app.service
+  assert "mutant $pair is not reported (not in the explicit-off list, count still met)" "$(rg_full "$SD" "$d" | grep -cE '^REC:WARN' | tr -d ' ')" "0"
+  rm -rf "$d"
+done
+
+# The count rule: root, and fewer than five sandbox directives in effect.
+sd_case ROOT yes $'[Service]\nExecStart=/bin/app\nNoNewPrivileges=yes\nPrivateTmp=yes\nProtectSystem=strict\nProtectHome=yes'
+sd_case ROOT no  $'[Service]\nExecStart=/bin/app\n'"$HARD5"
+sd_case ROOT no  $'[Service]\nExecStart=/bin/app\nUser=app'
+sd_case ROOT no  $'[Service]\nExecStart=/bin/app\nDynamicUser=yes'
+sd_case ROOT yes $'[Service]\nExecStart=/bin/app\nUser=root'
+sd_case ROOT yes $'[Service]\nExecStart=/bin/app\nUser=0'
+sd_case ROOT yes $'[Service]\nExecStart=/bin/app\nUser=app\n' $'[Service]\nUser='
+sd_case ROOT no  $'[Service]\nExecStart=/bin/app\nUser=app\nDynamicUser=no'
+sd_case ROOT no  $'[Service]\nUser=app\n[Install]\nUser=root'
+sd_case ROOT no  $'[Service]\nExecStart=/bin/app\nUser=app\n[Install]\nUser=root'
+sd_case ROOT yes $'[Install]\nUser=app\n[Service]\nExecStart=/bin/app'
+sd_case ROOT no  $'[Unit]\nDescription=no service section is a service only by name\n'
+sd_case ROOT yes $'[Service]\nExecStart=/bin/app\nCapabilityBoundingSet=\nPrivateTmp=yes\nProtectSystem=strict\nNoNewPrivileges=yes'
+sd_case ROOT no  $'[Service]\nExecStart=/bin/app\nCapabilityBoundingSet=\nPrivateTmp=yes\nProtectSystem=strict\nNoNewPrivileges=yes\nProtectHome=yes'
+sd_case ROOT yes $'[Service]\nExecStart=/bin/app\nCapabilityBoundingSet=~CAP_SYS_ADMIN\nPrivateTmp=yes\nProtectSystem=strict\nNoNewPrivileges=yes\nProtectHome=yes'
+
+# Precedence: the last scalar wins across the unit and its drop-ins; an empty assignment resets a list only.
+sd_case DROPIN yes $'[Service]\nExecStart=/bin/app\nUser=app\n'"$HARD5" $'[Service]\nNoNewPrivileges=no'
+sd_case WEAK   no  $'[Service]\nExecStart=/bin/app\nUser=app\n'"$HARD5" $'[Service]\nNoNewPrivileges=no'
+sd_case DROPIN yes $'[Service]\nExecStart=/bin/app\nUser=app\nSystemCallFilter=@system-service' $'[Service]\nSystemCallFilter='
+sd_case DROPIN no  $'[Service]\nExecStart=/bin/app\nUser=app\nSystemCallFilter=@system-service' $'[Service]\nSystemCallFilter=~@privileged'
+sd_case DROPIN no  $'[Service]\nExecStart=/bin/app\nUser=app\nNoNewPrivileges=no' $'[Service]\nNoNewPrivileges=yes'
+sd_case WEAK   no  $'[Service]\nExecStart=/bin/app\nUser=app\nNoNewPrivileges=no' $'[Service]\nNoNewPrivileges=yes'
+sd_case WEAK   yes $'[Service]\nExecStart=/bin/app\nUser=app\nNoNewPrivileges=yes\nNoNewPrivileges=no'
+sd_case WEAK   no  $'[Service]\nExecStart=/bin/app\nUser=app\nNoNewPrivileges=no\nNoNewPrivileges=yes'
+sd_case WEAK   no  $'[Service]\nExecStart=/bin/app\nUser=app\nNoNewPrivileges=yes\nNoNewPrivileges=\n'
+sd_case DROPIN no  $'[Service]\nExecStart=/bin/app\nUser=app\nNoNewPrivileges=yes' $'[Service]\nNoNewPrivileges='
+sd_case DROPIN yes $'[Service]\nExecStart=/bin/app\nUser=app\nProtectSystem=strict' $'[Service]\nProtectSystem=false'
+sd_case WEAK   yes $'[Service]\nExecStart=/bin/app\nUser=app\nCapabilityBoundingSet=~CAP_SYS_ADMIN'
+sd_case WEAK   no  $'[Service]\nExecStart=/bin/app\nUser=app\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE'
+sd_case WEAK   no  $'[Service]\nExecStart=/bin/app\nUser=app\nCapabilityBoundingSet='
+sd_case WEAK   no  $'[Service]\nExecStart=/bin/app\nUser=app\nPrivateTmp=no' $'[Service]\nPrivateTmp=yes'
+# Only [Service] counts; names are case-sensitive; an assignment before any section is ignored.
+sd_case WEAK   no  $'[Unit]\nNoNewPrivileges=no\n[Service]\nExecStart=/bin/app\nUser=app'
+sd_case WEAK   no  $'NoNewPrivileges=no\n[Service]\nExecStart=/bin/app\nUser=app'
+sd_case WEAK   yes $'[Service]\nExecStart=/bin/app\nUser=app\n[Install]\nWantedBy=x\n[Service]\nNoNewPrivileges=no'
+sd_case WEAK   yes $'[Service]\nExecStart=/bin/app\nUser=app\n\tNoNewPrivileges = no'
+sd_case WEAK   yes $'[Service]\nExecStart=/bin/app\nUser=app\nNoNewPrivileges=NO'
+sd_case WEAK   yes $'[Service]\nExecStart=/bin/app\nUser=app\nPrivateTmp=off'
+sd_case WEAK   no  $'[Service]\nExecStart=/bin/app\nUser=app\n# NoNewPrivileges=no\n; PrivateTmp=no'
+
+# The traps: systemd ignores these lines, so the unit does not say what it appears to say.
+sd_case IGNORED yes $'[service]\nExecStart=/bin/app\nUser=app'
+sd_case IGNORED yes $'[SERVICE]\nExecStart=/bin/app'
+sd_case IGNORED no  $'[Unit]\nDescription=x\n[Service]\nExecStart=/bin/app\nUser=app'
+sd_case IGNORED yes $'[Service]\nExecStart=/bin/app\nUser=app\nnonewprivileges=yes'
+sd_case IGNORED yes $'[Service]\nExecStart=/bin/app\nUser=app\nNONEWPRIVILEGES=yes'
+sd_case IGNORED yes $'[Service]\nExecStart=/bin/app\nUser=app\nNoNewPrivileges="yes"'
+sd_case IGNORED yes $'[Service]\nExecStart=/bin/app\nUser=app\nPrivateTmp=\'yes\''
+sd_case IGNORED yes $'[Service]\nExecStart=/bin/app\nUser=app\nProtectSystem="strict"'
+sd_case IGNORED yes $'[Service]\nExecStart=/bin/app\nUser="nobody"'
+sd_case IGNORED yes $'[Service]\nExecStart=/bin/app\nUser=app\nSystemCallFilter="@system-service"'
+sd_case IGNORED yes $'[Service]\nExecStart=/bin/app\nUser=app\nUMask="0077"'
+sd_case IGNORED yes $'[Service]\nExecStart=/bin/app\nUser=app\nDynamicUser="yes"'
+sd_case IGNORED yes $'[Service]\nExecStart=/bin/app\nUser=app\nRestrictNamespaces="yes"'
+sd_case IGNORED yes $'[Service]\nExecStart=/bin/app\nUser=app\nNoNewPrivileges=enabled'
+sd_case IGNORED yes $'[Service]\nExecStart=/bin/app\nUser=app\nPrivateTmp=2'
+sd_case IGNORED yes $'[Service]\nExecStart=/bin/app\nUser=app\nPrivateTmp='
+sd_case IGNORED yes $'[Service]\nExecStart=/bin/app\nUser=app\nNoNewPrivileges=yes # keep'
+sd_case IGNORED yes $'[Service]\nExecStart=/bin/app\nUser=app\nNoNewPrivileges=yes ; keep'
+sd_case IGNORED yes $'[Service]\nExecStart=/bin/app\nUser=app\nProtectSystem=Strict'
+sd_case IGNORED yes $'[Service]\nExecStart=/bin/app\nUser=app\nProtectHome=Read-Only'
+sd_case IGNORED yes $'[Service]\nExecStart=/bin/app\nUser=app\nProtectProc=Invisible'
+sd_case IGNORED yes $'[Service]\nExecStart=/bin/app\nUser=app\nProcSubset=PID'
+sd_case IGNORED yes $'[Service]\nExecStart=/bin/app\nUser=app\nUMask=0o77'
+sd_case IGNORED yes $'[Service]\nExecStart=/bin/app\nUser=app\nRestrictNamespaces=bogus'
+# ... and the look-alikes that systemd accepts must stay quiet.
+sd_case IGNORED no  $'[Service]\nExecStart=/bin/app\nUser=app\nRestrictAddressFamilies="AF_UNIX"'
+sd_case IGNORED no  $'[Service]\nExecStart=/bin/app\nUser=app\nCapabilityBoundingSet="CAP_NET_BIND_SERVICE"'
+sd_case IGNORED no  $'[Service]\nExecStart=/bin/app\nUser=app\nSystemCallArchitectures=\'native\''
+sd_case IGNORED no  $'[Service]\nExecStart=/bin/app\nUser=app\nAmbientCapabilities="CAP_NET_BIND_SERVICE"'
+sd_case IGNORED no  $'[Service]\nExecStart=/bin/app\nUser=app\nNoNewPrivileges=YES\nPrivateTmp=Y\nProtectKernelTunables=t\nLockPersonality=ON\nProtectHome=Yes'
+sd_case IGNORED no  $'[Service]\nExecStart=/bin/app\nUser=app\nNoNewPrivileges = yes\nProtectSystem =strict'
+sd_case IGNORED no  $'[Service]\nExecStart=/bin/app\nUser=app\nUMask=077\nRestrictNamespaces=net user\nRestrictNamespaces=~mnt'
+sd_case IGNORED no  $'[Service]\nExecStart=/bin/app\nUser=app\nProtectProc=default\nProcSubset=all\nProtectHome=read-only'
+sd_case IGNORED no  $'[Service]\nExecStart=/bin/app\nUser=app\nSystemCallFilter=@system-service \\\n  ~@privileged'
+sd_case IGNORED no  $'[Service]\nExecStart=/bin/app\nUser=app\n# NoNewPrivileges="yes"'
+sd_case IGNORED no  $'[Service]\nExecStart="/bin/app" --flag \'x\'\nUser=app'
+# An ignored line has no effect: it neither hardens nor weakens, and the unit stays judged without it.
+sd_case ROOT yes $'[Service]\nExecStart=/bin/app\nNoNewPrivileges="yes"\nPrivateTmp="yes"\nProtectSystem="strict"\nProtectHome="yes"\nPrivateDevices="yes"'
+sd_case WEAK no  $'[Service]\nExecStart=/bin/app\nUser=app\nNoNewPrivileges=yes\nNoNewPrivileges="no"'
+
+# ---------------------------------------------------------------------------
+# P-602 robustness
+# ---------------------------------------------------------------------------
+# A scanned file's name is attacker-controlled: it must neither run anything nor lose the finding.
+hn="$(rg_tree)"; hn_mark="$hn/PWNED"
+for n in 'x|e;cmd;|.service' 'a b.service' "q'q.service" 'dq"dq.service' '$(touch PWNED).service' '`touch PWNED`.service' '-rf.service' '*.service'; do
+  printf '[Service]\nExecStart=/bin/app\nUser=app\nNoNewPrivileges=no\n' | rg_put "$hn" "etc/systemd/system/$n"
+done
+hn_out="$(cd "$hn" && rg_full "$SD" "$hn")"
+assert "P-602 hostile unit names: every unit is still reported" "$(printf '%s\n' "$hn_out" | grep -c '^FND:.*\.service:4$' | tr -d ' ')" "8"
+assert "P-602 hostile unit names: nothing was executed" "$([[ -e "$hn_mark" || -e "$ROOT/PWNED" ]] && echo yes || echo no)" "no"
+rm -rf "$hn"
+
+# A credential on a flagged line never reaches the output: findings are locations, never text.
+mk="$(rg_tree)"
+printf '[Service]\nExecStart=/bin/app\nUser=app\nEnvironment=API_TOKEN=RGMARK602SECRET\nNoNewPrivileges=no\n' | rg_put "$mk" etc/systemd/system/app.service
+mk_out="$(rg_full "$SD" "$mk")"
+assert "P-602 the flagged tree still produces its finding (the marker sat beside it)" "$(rg_locs "$mk_out" WARN "Sandbox setting")" "app.service:5"
+assert "P-602 a planted credential on a neighbouring line never appears in any output" "$(printf '%s\n' "$mk_out" | grep -c RGMARK602SECRET | tr -d ' ')" "0"
+rm -rf "$mk"
+
+# A parser that fails must never read as "nothing found": the shim fails only the unit parser, not the file lister.
+real_awk="$(command -v awk)"
+shim="$(rg_tree)"
+printf '#!/bin/sh\ncase "$*" in *"function rd("*) exit 2;; esac\nexec %s "$@"\n' "$real_awk" > "$shim/awk"; chmod +x "$shim/awk"
+for t in "$RG_BAD_SD" "$RG_CLEAN_SD"; do
+  fo="$( ( PATH="$shim:$PATH"; export PATH; rg_full "$SD" "$t" ) )"
+  assert "P-602 failing parser on $(basename "$t"): a Parser coverage WARN is recorded" "$(rg_has "$fo" WARN "Parser coverage")" "yes"
+  assert "P-602 failing parser on $(basename "$t"): no PASS or SKIP is recorded" "$(printf '%s\n' "$fo" | grep -cE '^REC:(PASS|SKIP)' | tr -d ' ')" "0"
+done
+rm -rf "$shim"
+
+# A file list far over the 128 KiB single-string limit still reports findings (the list goes on stdin, never the environment).
+bg="$(rg_tree)"; bgdir="$bg/etc/systemd/system/$(printf 'd%.0s' $(seq 1 120))/$(printf 'e%.0s' $(seq 1 120))"; mkdir -p "$bgdir"
+bgi=0; while [[ $bgi -lt 700 ]]; do
+  printf '[Service]\nExecStart=/bin/app\nUser=app\nPrivateTmp=yes\n' > "$bgdir/unit-$bgi-$(printf 'x%.0s' $(seq 1 90)).service"; bgi=$((bgi + 1))
+done
+printf '[Service]\nExecStart=/bin/app\nUser=app\nNoNewPrivileges=no\n' > "$bgdir/aaa-weak.service"
+bg_list_bytes="$(find "$bg" -name '*.service' | wc -c | tr -d ' ')"
+bg_out="$(rg_full "$SD" "$bg")"
+assert "P-602 the big tree's file list is over 128 KiB" "$([[ "$bg_list_bytes" -gt 131072 ]] && echo yes || echo "no: $bg_list_bytes")" "yes"
+assert "P-602 a weak unit among 700 long-named units is still reported" "$(rg_locs "$bg_out" WARN "Sandbox setting")" "aaa-weak.service:4"
+assert "P-602 the big tree records no parser failure" "$(rg_has "$bg_out" WARN "Parser coverage")" "no"
+rm -rf "$bg"
+
+# The same results under a scan root named like a pruned directory.
+vr="$(rg_tree)"; mkdir -p "$vr/vendor"; cp -R "$RG_BAD_SD"/. "$vr/vendor/"
+assert "P-602 a scan root named vendor gives the same findings as under any other name" \
+  "$(rg_full "$SD" "$vr/vendor" | grep -E '^(REC|FND):' | sed "s#$vr/vendor#R#; s#$RG_BAD_SD#R#" | sort | tr '\n' '|' | cksum)" \
+  "$(rg_full "$SD" "$RG_BAD_SD" | grep -E '^(REC|FND):' | sed "s#$RG_BAD_SD#R#" | sort | tr '\n' '|' | cksum)"
+rm -rf "$vr"
+
+# ---------------------------------------------------------------------------
+# P-603 fixtures
+# ---------------------------------------------------------------------------
+CT="$(rg 603)"
+ct_bad="$(rg_full "$CT" "$RG_BAD_CT")"
+ct_clean="$(rg_full "$CT" "$RG_CLEAN_CT")"
+ct_empty="$(rg_full "$CT" "$RG_EMPTY_CT")"
+for lb in "Container run command" "Command could not be read" "Compose service" "Kubernetes pod spec"; do
+  assert "P-603 bad tree: WARN $lb" "$(rg_has "$ct_bad" WARN "$lb")" "yes"
+  assert "P-603 clean tree: PASS $lb" "$(rg_has "$ct_clean" PASS "$lb")" "yes"
+done
+assert "P-603 clean tree raises no WARN or FAIL (the cookbook's run.sh, a compose profile, look-alikes, a tests/ directory)" \
+  "$(printf '%s\n' "$ct_clean" | grep -cE '^REC:(WARN|FAIL)' | tr -d ' ')" "0"
+assert "P-603 empty tree: SKIP" "$(rg_has "$ct_empty" SKIP "Container privilege")" "yes"
+assert "P-603 bad tree: the eight docker run findings and the CI line" \
+  "$(rg_locs "$ct_bad" WARN "Container run command")" "apisocket.sh:2 capadd.sh:2 ci.yml:4 hostnet.sh:2 privileged.sh:2 root.sh:2 seccomp.sh:2 socket-dir.sh:2 socket.sh:2"
+assert "P-603 bad tree: the unknown option hides a --privileged, so the command is unreadable and not guessed" \
+  "$(rg_locs "$ct_bad" WARN "could not be read")" "unknown-option.sh:2"
+assert "P-603 bad tree: the six Compose findings" "$(rg_locs "$ct_bad" WARN "Compose service")" "compose.yaml:10 compose.yaml:12 compose.yaml:4 compose.yaml:5 compose.yaml:6 compose.yaml:8"
+assert "P-603 bad tree: the six Kubernetes findings" "$(rg_locs "$ct_bad" WARN "Kubernetes pod")" "pod.yaml:10 pod.yaml:11 pod.yaml:16 pod.yaml:4 pod.yaml:5 pod.yaml:9"
+
+# ---------------------------------------------------------------------------
+# P-603 cases:  ct_case <R|U|C|K> <yes|no> <relative file> <content>
+#   R  a finding in a docker or podman run command     U  a command that could not be read
+#   C  a Compose finding                                K  a Kubernetes finding
+# ---------------------------------------------------------------------------
+ct_label() { case "$1" in R) echo "Container run command";; U) echo "could not be read";; C) echo "Compose service";; K) echo "Kubernetes pod";; esac; }
+ct_case() {
+  local d out
+  d="$(rg_tree)"; printf '%s\n' "$4" | rg_put "$d" "$3"
+  out="$(rg_full "$CT" "$d")"
+  assert "P-603 $1 $2: $(printf '%s' "$4" | tr '\n' ' ' | cut -c1-100)" "$(rg_has "$out" WARN "$(ct_label "$1")")" "$2"
+  rm -rf "$d"
+}
+run() { ct_case "$1" "$2" scripts/run.sh "$3"; }   # shorthand for a script line
+
+# The cookbook's run.sh passes verbatim; one flag changed at a time gives exactly its own finding.
+ct_sh="$(cat "$RG_CLEAN_CT/scripts/run.sh")"
+d="$(rg_tree)"; printf '%s\n' "$ct_sh" | rg_put "$d" scripts/run.sh
+assert "the cookbook's run.sh (ending in \"\$IMAGE\") raises no WARN or FAIL" "$(rg_full "$CT" "$d" | grep -cE '^REC:(WARN|FAIL)' | tr -d ' ')" "0"
+rm -rf "$d"
+ct_mutant() { # <description> <sed expression> <expected finding line>
+  d="$(rg_tree)"; printf '%s\n' "$ct_sh" | sed "$2" | rg_put "$d" scripts/run.sh
+  out="$(rg_full "$CT" "$d")"
+  assert "run.sh mutant ($1): reported at the changed line" "$(rg_locs "$out" WARN "Container run command")" "run.sh:$3"
+  assert "run.sh mutant ($1): nothing else is reported" "$(printf '%s\n' "$out" | grep -cE '^REC:WARN' | tr -d ' ')" "1"
+  rm -rf "$d"
+}
+ct_mutant "read-only turned off" 's/^  --read-only \\$/  --read-only=false \\/' 3
+ct_mutant "root user" 's/--user 10001:10001/--user 0:0/' 6
+ct_mutant "host network" 's/--network app-net/--network host/' 11
+ct_mutant "docker socket volume" 's#-v app-data:/var/lib/app#-v /var/run/docker.sock:/var/run/docker.sock#' 12
+ct_mutant "privileged added" 's/^  --rm \\$/  --rm --privileged \\/' 2
+ct_mutant "SYS_ADMIN added" 's/--cap-drop=ALL/--cap-add=SYS_ADMIN/' 4
+ct_mutant "no-new-privileges off" 's/no-new-privileges:true/no-new-privileges:false/' 5
+ct_mutant "seccomp unconfined" 's/no-new-privileges:true/seccomp=unconfined/' 5
+
+# Privileged mode, every spelling, and the values that mean false.
+for f in '--privileged' '--privileged=true' '--privileged=1' '--privileged=True' '--privileged=t'; do run R yes "docker run --rm $f img"; done
+for f in '--privileged=false' '--privileged=0' '--privileged=F' '--privileged=False'; do run R no "docker run --rm $f img"; done
+# Runtime sockets: the socket, any directory that holds one, after normalising the path; every way of writing a mount.
+for s in /var/run/docker.sock /run/docker.sock /var/run/podman/podman.sock /run/podman/podman.sock /run/containerd/containerd.sock /var/run /run / /var /run/user/1000 /run/user '//var///run/../run' /var/run/./docker.sock /var/lib/../run/docker.sock '/var/run/docker.sock/' /var/run/docker.sock/../docker.sock; do
+  run R yes "docker run --rm -v $s:/s img"
+done
+for s in /var/lib/docker /srv/data /var/run/app.sock /var/runner /opt/run/docker.sock.bak app-data ./docker.sock '$PWD/docker.sock'; do run R no "docker run --rm -v $s:/s img"; done
+run R yes 'docker run --rm -v /var/run/docker.sock:/s:ro img'
+run R yes 'docker run --rm --volume /var/run/docker.sock:/s img'
+run R yes 'docker run --rm --volume=/var/run/docker.sock:/s img'
+run R yes 'docker run --rm -v/var/run/docker.sock:/s img'
+run R yes 'docker run --rm -itv /var/run/docker.sock:/s img'
+run R yes 'docker run -dit -v /var/run/docker.sock:/s img'
+run R no  'docker run --rm -v /var/run/docker.sock img'
+run R yes 'docker run --rm --mount type=bind,source=/var/run/docker.sock,target=/s img'
+run R yes 'docker run --rm --mount type=BIND,SRC=/var/run/docker.sock,dst=/s img'
+run R yes 'docker run --rm --mount source=/var/run/docker.sock,target=/s,type=bind img'
+run R yes 'docker run --rm --mount=type=bind,source=/var/run,target=/r img'
+run R yes 'docker run --rm --mount Type=bind,Source=/run/docker.sock,Target=/s img'
+run R no  'docker run --rm --mount type=volume,source=data,target=/d img'
+run R no  'docker run --rm --mount type=bind,source=/srv/data,target=/d img'
+run R no  'docker run --rm --mount type=tmpfs,target=/tmp img'
+run R yes 'docker run --rm --use-api-socket img'
+run R no  'docker run --rm --use-api-socket=false img'
+# Host namespaces.
+for f in '--net=host' '--network host' '--net host' '--network=host' '--pid=host' '--pid host' '--ipc=host' '--ipc host'; do run R yes "docker run --rm $f img"; done
+for f in '--network bridge' '--network hostile' '--net=none' '--pid container:web' '--ipc shareable' '--network host-gateway' '--add-host host:1.2.3.4'; do run R no "docker run --rm $f img"; done
+# Root: only plain decimal non-zero uid[:gid] is read as non-root, and names are never reported.
+for f in '--user root' '--user 0' '--user=0' '-u 0:0' '-u0' '--user=00' '--user 000' '--user +0' '--user root:root' '-u root'; do run R yes "docker run --rm $f img"; done
+for f in '--user 1000' '--user 1000:1000' '--user=10001:0' '--user app' '-u nobody' '-u 65534' '--userns host' '--user 1000:root'; do run R no "docker run --rm $f img"; done
+# Capabilities.
+for f in '--cap-add=SYS_ADMIN' '--cap-add sys_admin' '--cap-add CAP_SYS_ADMIN' '--cap-add ALL' '--cap-add=NET_ADMIN' '--cap-add SYS_PTRACE' '--cap-add SYS_MODULE'; do run R yes "docker run --rm $f img"; done
+for f in '--cap-add NET_BIND_SERVICE' '--cap-add chown' '--cap-drop ALL' '--cap-drop SYS_ADMIN' '--cap-drop=ALL --cap-add=NET_BIND_SERVICE'; do run R no "docker run --rm $f img"; done
+# Security options.
+for f in 'seccomp=unconfined' 'apparmor=unconfined' 'no-new-privileges:false' 'no-new-privileges=false' 'label=disable' 'systempaths=unconfined' 'seccomp:unconfined'; do
+  run R yes "docker run --rm --security-opt $f img"; run R yes "docker run --rm --security-opt=$f img"
+done
+for f in 'no-new-privileges' 'no-new-privileges:true' 'seccomp=/etc/docker/profile.json' 'apparmor=docker-default' 'label=type:svirt_t'; do run R no "docker run --rm --security-opt $f img"; done
+run R yes 'docker run --rm --read-only=false img'
+run R no  'docker run --rm --read-only img'
+run R no  'docker run --rm --read-only=true img'
+# Absent hardening is not reported: the image or the runtime may supply it.
+run R no  'docker run --rm img'
+run R no  'docker run -d --name web -p 8080:80 -e MODE=prod nginx'
+# Who runs the command: sudo, exec, podman, other subcommands, make and YAML prefixes, chains, continuations.
+run R yes 'sudo docker run --rm --privileged img'
+run R yes 'exec docker run --rm --privileged img'
+run R yes 'podman run --rm --privileged img'
+run R yes 'docker container run --rm --privileged img'
+run R yes 'docker create --privileged img'
+run R yes '/usr/bin/docker run --rm --privileged img'
+run R yes 'if docker run --rm --privileged img; then echo ok; fi'
+run R yes 'docker run --rm a && docker run --rm --privileged b'
+run R yes 'docker run --rm a; docker run --rm --privileged b'
+run R yes $'docker run --rm \\\n  --name x \\\n  --privileged \\\n  img'
+run R no  'docker run --rm img --privileged --user root -v /var/run/docker.sock:/s'
+run R no  'docker run --rm img sh -c "docker run --privileged x"'
+run R no  '# docker run --privileged img'
+run R no  'echo "docker run --privileged img"'
+run R no  "printf '%s\n' 'docker run --privileged img'"
+run R no  'docker build --privileged -t img .'
+run R no  'docker ps --filter name=app && docker push img'
+run R no  'docker compose run --rm --privileged app'
+ct_case R yes Makefile $'run:\n\t@docker run --rm --privileged img'
+ct_case R yes .github/workflows/ci.yml $'jobs:\n  t:\n    steps:\n      - run: docker run --rm --privileged img'
+ct_case R yes .gitlab-ci.yml $'build:\n  script:\n    - docker run --rm --privileged img'
+ct_case R yes ci/pipeline.yml $'steps:\n  - label: x\n    command: sudo docker run --privileged img'
+ct_case R no  README.md 'docker run --privileged img'
+ct_case R no  Dockerfile $'FROM alpine\nRUN echo docker run --privileged'
+
+# Unreadable: the option table is closed, shell syntax before the image is never guessed, and the reason is the cookbook's
+# pitfall: an unknown option that takes a value decides where the image name is, so every flag after it could be hidden.
+run U yes 'docker run --frobnicate x --privileged img'
+run U yes 'docker run --rm --runtime-extra a --privileged img'
+run U yes 'docker run $OPTS img'
+run U yes 'docker run --rm ${OPTS} img'
+run U yes 'docker run --rm `cat opts` img'
+run U yes 'docker run --rm $(cat opts) img'
+run U yes 'docker run --rm * img'
+run U yes 'docker run --rm {a,b} img'
+run U yes "sh -c 'docker run --privileged img'"
+run U yes 'bash -c "docker run --rm --privileged img"'
+run U yes 'env FOO=1 docker run --rm img'
+run U yes 'FOO=1 docker run --rm img'
+run U yes 'xargs docker run --rm img'
+run U yes 'nohup docker run --rm img'
+run U yes 'time docker run --rm img'
+run U yes 'eval docker run --rm --privileged img'
+run U yes "ssh host 'docker run --rm --privileged img'"
+run U yes 'x=$(docker run --rm img)'
+run U yes 'x=`docker run --rm img`'
+run U yes 'docker --context x run --rm --privileged img'
+run U yes 'docker -H tcp://h:2375 run --rm img'
+run U yes 'docker run --rm'
+run U yes 'docker run --rm | tee out'
+run U yes 'docker run --rm > out img'
+run U yes 'docker run --rm --user "$(id -u):$(id -g)" img'
+run U yes 'docker run --rm --user "$UID" img'
+run U yes 'docker run --rm -v "$SOCK:/s" img'
+run U yes 'docker run --rm --network "$NET" img'
+run U yes 'docker run --rm --cap-add "$CAP" img'
+run U yes 'docker run --rm --security-opt "$OPT" img'
+run U yes 'docker run --rm --privileged="$P" img'
+run U yes 'docker run --rm --mount "type=bind,source=$SRC,target=/s" img'
+run U yes 'docker run --rm "$IMAGE" --flag'
+run U yes 'docker run --rm "$IMAGE" sleep 1'
+run U no  'docker run --rm "$IMAGE"'
+run U no  'docker run --rm -e "TOKEN=$TOKEN" -e "A=${B}" --label "x=$Y" --name "$NAME" img'
+run U no  'docker run --rm -v "$PWD:/data" -v "${PWD}/c:/c" -v "$HOME/.cache:/cache" -v "$(pwd)/d:/d" img'
+run U no  'docker run --rm --mount "type=bind,source=$PWD,target=/d" img'
+run U no  'docker run --rm -it --init -d -P -q img'
+run U no  'docker run --rm -itu 1000:1000 -e A=1 -p 80:80 -w /app -h box -m 1g -c 512 -l k=v -a stdout img'
+run U no  'docker run --rm --gpus all --restart unless-stopped --pull always --platform linux/amd64 --detach-keys ctrl-x --sig-proxy=false img'
+run U no  'docker run --rm --entrypoint "" --ulimit nofile=1024 --umask 077 --annotation a=b --storage-opt size=1g img'
+run U no  'docker run --rm -- img'
+# A command that is not docker run is never read at all.
+run U no  'docker --version'
+run U no  'echo $(docker ps -q)'
+run U no  'docker exec -it web sh'
+
+# Compose.
+ctc() { ct_case C "$1" deploy/compose.yaml "services:
+  app:
+    image: x
+$2"; }
+ctc yes '    privileged: true'
+ctc yes '    privileged: yes'
+ctc yes '    privileged: "true"'
+ctc no  '    privileged: false'
+ctc no  '    privileged: no'
+ctc yes '    network_mode: host'
+ctc yes '    network_mode: "host"'
+ctc no  '    network_mode: bridge'
+ctc no  '    network_mode: service:db'
+ctc yes '    pid: host'
+ctc yes '    ipc: host'
+ctc no  '    pid: "service:db"'
+ctc yes '    user: root'
+ctc yes '    user: "0"'
+ctc yes '    user: 0:0'
+ctc no  '    user: "10001:10001"'
+ctc no  '    user: app'
+ctc yes $'    cap_add:\n      - SYS_ADMIN'
+ctc yes $'    cap_add:\n    - ALL'
+ctc yes $'    cap_add:\n      - NET_BIND_SERVICE\n      - "sys_ptrace"'
+ctc yes '    cap_add: [NET_BIND_SERVICE, SYS_PTRACE]'
+ctc no  $'    cap_add:\n      - NET_BIND_SERVICE'
+ctc no  '    cap_drop: [ALL]'
+ctc yes $'    security_opt:\n      - seccomp:unconfined'
+ctc yes $'    security_opt:\n      - "apparmor=unconfined"'
+ctc yes '    security_opt: ["no-new-privileges:false"]'
+ctc no  $'    security_opt:\n      - no-new-privileges:true'
+ctc yes $'    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock'
+ctc yes $'    volumes:\n      - "/var/run/docker.sock:/s:ro"'
+ctc yes $'    volumes:\n    - /var/run:/var/run'
+ctc yes $'    volumes:\n      - type: bind\n        source: /var/run/docker.sock\n        target: /s'
+ctc yes $'    volumes:\n      - source: /var/run/docker.sock\n        target: /s\n        type: bind'
+ctc yes $'    volumes:\n      - type: bind\n        src: /run\n        target: /r'
+ctc no  $'    volumes:\n      - type: volume\n        source: /var/run/docker.sock\n        target: /s'
+ctc no  $'    volumes:\n      - app-data:/var/lib/app\n      - ./data:/data\n      - /srv/data:/data'
+ctc yes '    use_api_socket: true'
+ctc yes $'    environment:\n      X: y\n    privileged: true'
+ct_case C no deploy/compose.yaml $'user: root\nservices:\n  app:\n    image: x'
+ct_case C yes deploy/compose.yaml $'x-weak: &weak\n  privileged: true\nservices:\n  app:\n    <<: *weak\n    image: x'
+ct_case C no deploy/compose.yaml $'services:\n  app:\n    image: x\n    command: ["sh", "-c", "echo privileged: true"]'
+ct_case C no deploy/compose.yaml $'services:\n  app:\n    # privileged: true\n    image: x'
+
+# Kubernetes.
+ctk() { ct_case K "$1" deploy/pod.yaml "apiVersion: v1
+kind: Pod
+spec:
+  containers:
+    - name: app
+$2"; }
+ctk yes '      securityContext:
+        privileged: true'
+ctk no  '      securityContext:
+        privileged: false'
+ctk yes '  hostNetwork: true'
+ctk yes '  hostPID: true'
+ctk yes '  hostIPC: true'
+ctk no  '  hostNetwork: false'
+ctk yes '      securityContext:
+        runAsUser: 0'
+ctk no  '      securityContext:
+        runAsUser: 10001'
+ctk yes '      securityContext:
+        runAsNonRoot: false'
+ctk no  '      securityContext:
+        runAsNonRoot: true'
+ctk yes '      securityContext:
+        allowPrivilegeEscalation: true'
+ctk no  '      securityContext:
+        allowPrivilegeEscalation: false'
+ctk yes '      securityContext:
+        capabilities:
+          add: ["SYS_ADMIN"]'
+ctk yes '      securityContext:
+        capabilities:
+          add:
+            - NET_BIND_SERVICE
+            - SYS_PTRACE'
+ctk no  '      securityContext:
+        capabilities:
+          drop: ["ALL"]
+          add: ["NET_BIND_SERVICE"]'
+ctk yes '  volumes:
+    - name: sock
+      hostPath:
+        path: /var/run/docker.sock'
+ctk yes '  volumes:
+    - name: sock
+      hostPath:
+        path: /var/run'
+ctk no  '  volumes:
+    - name: data
+      hostPath:
+        path: /srv/app-data'
+ctk no  '  volumes:
+    - name: data
+      emptyDir: {}'
+ct_case K no deploy/pod.yaml $'apiVersion: v1\nkind: Pod\nspec:\n  containers:\n    - name: a\n      env:\n        - name: path\n          value: /var/run/docker.sock'
+
+# ---------------------------------------------------------------------------
+# P-603 robustness
+# ---------------------------------------------------------------------------
+# The location is the line of the option, not of the command: a multi-line docker run points at the flag itself.
+d="$(rg_tree)"; printf '#!/bin/sh\ndocker run \\\n  --rm \\\n  --name x \\\n  --privileged \\\n  -e A=1 \\\n  img\n' | rg_put "$d" scripts/run.sh
+assert "P-603 a multi-line docker run reports the line of --privileged" "$(rg_locs "$(rg_full "$CT" "$d")" WARN "Container run command")" "run.sh:5"
+rm -rf "$d"
+d="$(rg_tree)"; printf '#!/bin/sh\ndocker run \\\n  --rm \\\n  --frobnicate x \\\n  img\n' | rg_put "$d" scripts/run.sh
+assert "P-603 an unreadable multi-line command is reported at the command's first line" "$(rg_locs "$(rg_full "$CT" "$d")" WARN "could not be read")" "run.sh:2"
+rm -rf "$d"
+
+# A scanned file's name is attacker-controlled: it must neither run anything nor lose the finding.
+hn="$(rg_tree)"
+for n in 'x|e;cmd;|.sh' 'a b.sh' "q'q.sh" 'dq"dq.sh' '$(touch PWNED).sh' '`touch PWNED`.sh' '-rf.sh' '*.sh'; do
+  printf '#!/bin/sh\ndocker run --rm --privileged img\n' | rg_put "$hn" "scripts/$n"
+done
+printf 'services:\n  a:\n    privileged: true\n' | rg_put "$hn" 'deploy/x|e;cmd;|.yaml'
+hn_out="$(cd "$hn" && rg_full "$CT" "$hn")"
+assert "P-603 hostile script names: every command is still reported" "$(printf '%s\n' "$hn_out" | grep -c '^FND:.*\.sh:2$' | tr -d ' ')" "8"
+assert "P-603 hostile Compose file name: the finding is still reported" "$(printf '%s\n' "$hn_out" | grep -c '^FND:.*\.yaml:3$' | tr -d ' ')" "1"
+assert "P-603 hostile names: nothing was executed" "$([[ -e "$hn/PWNED" || -e "$ROOT/PWNED" ]] && echo yes || echo no)" "no"
+rm -rf "$hn"
+
+# A credential on a flagged line never reaches the output: findings are locations, never text.
+mk="$(rg_tree)"
+printf '#!/bin/sh\ndocker run --rm -e API_TOKEN=RGMARK603SECRET --privileged img\n' | rg_put "$mk" scripts/run.sh
+printf 'services:\n  a:\n    environment:\n      TOKEN: RGMARK603SECRET\n    privileged: true\n' | rg_put "$mk" deploy/compose.yaml
+mk_out="$(rg_full "$CT" "$mk")"
+assert "P-603 the marked tree still produces both findings" "$(rg_locs "$mk_out" WARN "Container run command") $(rg_locs "$mk_out" WARN "Compose service")" "run.sh:2 compose.yaml:5"
+assert "P-603 a planted credential never appears in any output" "$(printf '%s\n' "$mk_out" | grep -c RGMARK603SECRET | tr -d ' ')" "0"
+rm -rf "$mk"
+
+# A parser that fails must never read as "nothing found": each shim fails only its own awk program, not the file lister.
+real_awk="$(command -v awk)"
+shim="$(rg_tree)"
+printf '#!/bin/sh\ncase "$*" in *"function parseopts("*|*"function evalvol("*) exit 2;; esac\nexec %s "$@"\n' "$real_awk" > "$shim/awk"; chmod +x "$shim/awk"
+for t in "$RG_BAD_CT" "$RG_CLEAN_CT"; do
+  fo="$( ( PATH="$shim:$PATH"; export PATH; rg_full "$CT" "$t" ) )"
+  assert "P-603 failing parsers on $(basename "$t"): a Parser coverage WARN is recorded" "$(rg_has "$fo" WARN "Parser coverage")" "yes"
+  assert "P-603 failing parsers on $(basename "$t"): no PASS or SKIP is recorded" "$(printf '%s\n' "$fo" | grep -cE '^REC:(PASS|SKIP)' | tr -d ' ')" "0"
+done
+rm -rf "$shim"
+shim="$(rg_tree)"
+printf '#!/bin/sh\ncase "$*" in *"function evalvol("*) exit 2;; esac\nexec %s "$@"\n' "$real_awk" > "$shim/awk"; chmod +x "$shim/awk"
+fo="$( ( PATH="$shim:$PATH"; export PATH; rg_full "$CT" "$RG_CLEAN_CT" ) )"
+assert "P-603 only the YAML parser failing: the run-command records are still produced" "$(rg_has "$fo" PASS "Container run command")" "yes"
+assert "P-603 only the YAML parser failing: no Compose or Kubernetes PASS is recorded" "$(printf '%s\n' "$fo" | grep -cE '^REC:PASS\|P-603 (Compose|Kubernetes)' | tr -d ' ')" "0"
+assert "P-603 only the YAML parser failing: the failure is reported" "$(rg_has "$fo" WARN "Parser coverage")" "yes"
+rm -rf "$shim"
+
+# A file list far over the 128 KiB single-string limit still reports findings (files are arguments, never the environment).
+bg="$(rg_tree)"; bgdir="$bg/scripts/$(printf 'd%.0s' $(seq 1 120))/$(printf 'e%.0s' $(seq 1 120))"; mkdir -p "$bgdir"
+bgi=0; while [[ $bgi -lt 700 ]]; do
+  printf '#!/bin/sh\ndocker run --rm --user 1000 img\n' > "$bgdir/run-$bgi-$(printf 'x%.0s' $(seq 1 90)).sh"; bgi=$((bgi + 1))
+done
+printf '#!/bin/sh\ndocker run --rm --privileged img\n' > "$bgdir/aaa-weak.sh"
+bg_list_bytes="$(find "$bg" -name '*.sh' | wc -c | tr -d ' ')"
+bg_out="$(rg_full "$CT" "$bg")"
+assert "P-603 the big tree's file list is over 128 KiB" "$([[ "$bg_list_bytes" -gt 131072 ]] && echo yes || echo "no: $bg_list_bytes")" "yes"
+assert "P-603 a privileged command among 700 long-named scripts is still reported" "$(rg_locs "$bg_out" WARN "Container run command")" "aaa-weak.sh:2"
+assert "P-603 the big tree records no parser failure" "$(rg_has "$bg_out" WARN "Parser coverage")" "no"
+rm -rf "$bg"
+
+# The same results under a scan root named like a pruned directory.
+vr="$(rg_tree)"; mkdir -p "$vr/vendor"; cp -R "$RG_BAD_CT"/. "$vr/vendor/"
+assert "P-603 a scan root named vendor gives the same findings as under any other name" \
+  "$(rg_full "$CT" "$vr/vendor" | grep -E '^(REC|FND):' | sed "s#$vr/vendor#R#" | sort | tr '\n' '|' | cksum)" \
+  "$(rg_full "$CT" "$RG_BAD_CT" | grep -E '^(REC|FND):' | sed "s#$RG_BAD_CT#R#" | sort | tr '\n' '|' | cksum)"
+rm -rf "$vr"
+
+# The path functions both awk programs carry (normalising a mount source and recognising a runtime socket) are one
+# definition written twice: they must stay identical.
+rg_fn() { awk '/^function nrm\(/{on=1} on{print} on && /^function sockbad\(/{inb=1} inb && /^}$/{exit}' "$1"; }
+assert "P-603 the two awk programs carry the same nrm and sockbad" "$([[ -n "$(rg_fn "$CT")" && "$(awk "/^AWK_RUN='/{on=1} /^AWK_YAML='/{on=0} on" "$CT" | awk '/^function nrm\(/{on=1} on{print} on && /^function sockbad\(/{inb=1} inb && /^}$/{exit}')" == "$(awk "/^AWK_YAML='/{on=1} on" "$CT" | awk '/^function nrm\(/{on=1} on{print} on && /^function sockbad\(/{inb=1} inb && /^}$/{exit}')" ]] && echo yes || echo no)" "yes"
+
+# The closed option table must cover every option the Docker CLI lists, so a new release cannot slip an option past it.
+if command -v docker >/dev/null 2>&1 && docker run --help >/dev/null 2>&1; then
+  ct_opts="$(docker run --help 2>&1 | grep -oE '^ +(-[A-Za-z], )?--[a-z0-9-]+' | grep -oE -- '--[a-z0-9-]+')"
+  ct_missing=""
+  for o in $ct_opts; do grep -qF -- " $o " "$CT" || ct_missing="$ct_missing $o"; done
+  assert "P-603 the closed option table covers every option of this Docker CLI's docker run --help" "${ct_missing:-none}" "none"
+else
+  echo "  SKIPPED: docker CLI not available; the option table was not compared with docker run --help"
+fi

@@ -1,0 +1,9 @@
+[Service]
+ExecStart=/usr/local/bin/boot
+NoNewPrivileges=YES
+PrivateTmp = yes
+ProtectSystem=full
+ProtectHome=tmpfs
+ProtectKernelTunables=true
+RestrictAddressFamilies="AF_UNIX"
+CapabilityBoundingSet="CAP_NET_BIND_SERVICE"

@@ -1,0 +1,8 @@
+[Unit]
+Description=Named user, with a root User= that systemd ignores
+[Service]
+ExecStart=/usr/local/bin/named
+User=app
+[Install]
+User=root
+WantedBy=multi-user.target

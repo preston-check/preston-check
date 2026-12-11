@@ -1,0 +1,28 @@
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  user: "10001:10001"
+  pids_limit: 256
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=64m
+services:
+  api:
+    <<: *hardened
+    image: registry.example/api@sha256:0000000000000000000000000000000000000000000000000000000000000001
+    volumes:
+      - app-data:/var/lib/app
+    networks: [app-net]
+  worker:
+    <<: *hardened
+    image: registry.example/worker@sha256:0000000000000000000000000000000000000000000000000000000000000002
+    volumes:
+      - type: volume
+        source: worker-data
+        target: /var/lib/worker
+networks:
+  app-net: {}
+volumes:
+  app-data: {}
+  worker-data: {}

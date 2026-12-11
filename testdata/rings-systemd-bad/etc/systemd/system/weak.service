@@ -1,0 +1,9 @@
+[Service]
+ExecStart=/usr/local/bin/weak
+User=app
+NoNewPrivileges=no
+PrivateTmp=false
+ProtectSystem=no
+ProtectHome=off
+CapabilityBoundingSet=~CAP_SYS_ADMIN
+LockPersonality=0
