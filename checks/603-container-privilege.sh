@@ -4,7 +4,7 @@
 schema_version: 1
 id: P-603
 name: Container Privilege
-description: Reads docker, podman and nerdctl run commands in shell scripts, Makefiles and CI definitions, Compose files and Kubernetes pod specs, and reports explicit privilege that widens what a container can touch. Privileged mode; a container runtime socket mounted (docker.sock, podman.sock, containerd.sock, or any directory that holds one, after resolving repeated slashes, dot and dot-dot; the -v form, the --mount form with its case-insensitive keys and the src alias, Compose long syntax and a Kubernetes hostPath; and docker's --use-api-socket); the host network, process or IPC namespace; an explicit root user (a plain decimal non-zero uid is the only form read as non-root, and a user name is never reported because the image decides what it means); added capabilities that amount to control of the host (SYS_ADMIN, ALL, NET_ADMIN, SYS_PTRACE, SYS_MODULE); and security options that switch the defaults off (seccomp or apparmor unconfined, no-new-privileges false, --read-only=false, allowPrivilegeEscalation true). A docker run command line is read with a closed option table taken from the Docker CLI: an option the table does not know, a shell expansion or glob before the image, a wrapper such as sh -c, env or xargs, or a global option before the subcommand makes the command unreadable, and it is reported as unreadable instead of guessed, because an unknown option that takes a value decides where the image name is and can hide every flag after it. Attached short-flag values are read as docker reads them (-u=0 and -v=SRC:DST lose one leading equals sign), a mount source that starts with an expansion of the project or home directory is judged by what follows the expansion, YAML anchors, tags and comments are stripped from values and from keys, and flow collections ({...} and [...]) are parsed, including one that starts on the line after its key; the text of a block scalar (| or >) under an audited key or in an audited list is judged line by line; an alias (*name) is judged as the anchored plain value, one-line flow collection or block sequence it stands for, and a merge key (<<) brings in settings that are judged where they are written; a value that cannot be parsed, or an alias that cannot be resolved, under an audited key is reported as unreadable, never judged clean, and so are a merge key inside a volume item, an alias to a mapping where a list item is read, and a name that is anchored more than once in a file. A command line is accounted for per command: every command that names a runtime with run or create, or carries a flag that widens a container (--privileged, --cap-add, --security-opt, --use-api-socket, a host namespace, a runtime socket mounted), must be judged on its own, whether or not its runtime is a name this check recognises. The audited YAML keys, the runtimes and those flags are lists defined once at the top of the check. A missing hardening flag (--read-only, --cap-drop, --user) is not reported: the image or the runtime may supply it and a file cannot show that.
+description: Reads docker, podman and nerdctl run commands in shell scripts, Makefiles and CI definitions, Compose files and Kubernetes pod specs, and reports explicit privilege that widens what a container can touch. Privileged mode; a container runtime socket mounted (docker.sock, podman.sock, containerd.sock, or any directory that holds one, after resolving repeated slashes, dot and dot-dot; the -v form, the --mount form with its case-insensitive keys and the src alias, Compose long syntax and a Kubernetes hostPath; and docker's --use-api-socket); the host network, process or IPC namespace; an explicit root user (a plain decimal non-zero uid is the only form read as non-root, and a user name is never reported because the image decides what it means); added capabilities that amount to control of the host (SYS_ADMIN, ALL, NET_ADMIN, SYS_PTRACE, SYS_MODULE); and security options that switch the defaults off (seccomp or apparmor unconfined, no-new-privileges false, --read-only=false, allowPrivilegeEscalation true). A docker run command line is read with a closed option table taken from the Docker CLI: an option the table does not know, a shell expansion or glob before the image, a wrapper such as sh -c, env or xargs, or a global option before the subcommand makes the command unreadable, and it is reported as unreadable instead of guessed, because an unknown option that takes a value decides where the image name is and can hide every flag after it. Attached short-flag values are read as docker reads them (-u=0 and -v=SRC:DST lose one leading equals sign), a mount source that starts with an expansion of the project or home directory is judged by what follows the expansion, YAML anchors, tags and comments are stripped from values and from keys, and flow collections ({...} and [...]) are parsed, including one that starts on the line after its key, and a list item written as a dash alone (or a dash with only a comment, an anchor or a tag) takes the next deeper line as its content; the text of a block scalar (| or >) under an audited key or in an audited list is judged line by line; an alias (*name) is judged as the anchored plain value, one-line flow collection or block sequence it stands for, and a merge key (<<) brings in settings that are judged where they are written; a value that cannot be parsed, or an alias that cannot be resolved, under an audited key is reported as unreadable, never judged clean, and so are a merge key inside a volume item, an alias to a mapping where a list item is read, and a name that is anchored more than once in a file; a file may expand at most 300 aliases, and an anchor named inside itself is a cycle, both reported as unreadable. A command line is accounted for per command: every command that names a runtime with run or create, or carries a flag that widens a container (--privileged, --cap-add, --security-opt, --use-api-socket, a host namespace, a runtime socket mounted), must be judged on its own, whether or not its runtime is a name this check recognises; a command continued over lines with a backslash is read as one, and one that runs past 200 lines or is still open at the end of the file is counted as not judged. The audited YAML keys, the runtimes and those flags are lists defined once at the top of the check. A missing hardening flag (--read-only, --cap-drop, --user) is not reported: the image or the runtime may supply it and a file cannot show that.
 category: infra-scan
 severity: high
 languages: any
@@ -28,11 +28,16 @@ PRESTON_META
 #   YAML     an alias is resolved only to an inline value, a one-line flow collection or a block sequence of plain items; an alias to
 #            a mapping where a list item is read, a merge key (<<) inside a volume item, a name anchored more than once in a file
 #            (anchors are counted on every line, in any position) and an explicit key (? key) are reported. A flow collection that
-#            is the content of a bare dash on the line above it is read as that list item, and a --- line ends a document.
+#            is the content of a bare dash on the line above it is read as that list item, and a --- line ends a document. A dash
+#            alone (or with only a comment, an anchor or a tag) owns the next deeper line; if that line is a mapping key it is read
+#            as a mapping, not as a scalar. A file may expand at most 300 aliases (the rest is reported once), and an anchor named
+#            inside itself ends the expansion; depth is capped at 8.
 #   shell    a command substitution or expansion before the image, a wrapper (sh -c, env, xargs), a global option before the
 #            subcommand, and a runtime that is a variable (it is a candidate only through the flags it carries, and is reported
 #            as not judged, never read). A word after the image name is an argument of the container, not an option.
 #   quoting  a quoted command word or flag is read as the shell reads it; quoted free text (it holds white space) is not a command.
+#   lines    a command continued with a backslash is joined and read as one, up to 200 lines; a longer one, or one still open at the
+#            end of a file, is cut there and counted as not judged. The file selector and the awk prefilter share one flag pattern.
 echo "P-603: Container Privilege"
 
 # --- scan-common:begin (byte-identical in every incident-family check; the family test enforces it)
@@ -671,13 +676,18 @@ function flowval(k, v, d, loc) {
   if (k == "path" && FC[d] == "hostPath") { if (sockbad(v)) emit("K", loc); return }
   if ((k == "apiVersion" || k == "kind") && d == 1 && FC[1] == "") k8s = 1
 }
-function flowitem(cx, v, d, loc,   x, a, na, i) {
+function flowitem(cx, v, d, loc,   x, a, na, i, nm) {
   if (FN[d]) return
   if (isalias(v)) {
-    if (AD >= 8) { print "U " loc; return }
+    nm = substr(v, 2)
+    # Depth is capped, and so is the number of aliases one file may expand: nested aliases that each list several aliases grow
+    # exponentially with depth alone. An anchor that is being expanded and is named inside itself is a cycle and ends at once.
+    if (AD >= 8 || (nm in INP)) { print "U " loc; return }
+    if (AXB <= 0) { if (!AXU) { print "U " loc; AXU = 1 }; return }
+    AXB--
     v = dealias(v, loc); if (v == ALIASBAD) return
     if (v ~ /^\{/) { print "U " loc; return }
-    if (v ~ /^\[/) { x = v; sub(/^\[/, "", x); sub(/\][ \t]*$/, "", x); na = split(x, a, ","); AD++; for (i = 1; i <= na; i++) flowitem(cx, unq(a[i]), d, loc); AD--; return }
+    if (v ~ /^\[/) { x = v; sub(/^\[/, "", x); sub(/\][ \t]*$/, "", x); na = split(x, a, ","); AD++; INP[nm] = 1; for (i = 1; i <= na; i++) flowitem(cx, unq(a[i]), d, loc); delete INP[nm]; AD--; return }
   }
   if (cx == "cap_add" || (cx == "add" && FC[d - 1] == "capabilities")) { if (capbad(v)) emit("", loc); return }
   if (cx == "security_opt") { if (secbad(v)) emit("", loc); return }
@@ -811,7 +821,7 @@ function flowstart(raw, ck, loc, asitem, par0,   r, t) {
 }
 BEGIN {
   SQ = "\047"; DQ = "\042"; ALIASBAD = "\001"; qh = 1; qt = 0; qlo = 1; bsi = -1; bsk = ""; lkn = -1; lkv = 0; fbud = 20000; TOL = 0
-  aopen = ""; bare = -1; anscan = 0; AD = 0
+  aopen = ""; bare = -1; anscan = 0; AD = 0; AXB = 300; AXU = 0
   # The audited keys come from the CT_* lists in the shell, which are the one definition; a missing list is a failed parse.
   if (ENVIRON["CT_SCALAR_KEYS"] == "" || ENVIRON["CT_LIST_KEYS"] == "" || ENVIRON["CT_CONTEXT_KEYS"] == "" || ENVIRON["CT_SOCKET_WORDS"] == "" || ENVIRON["CT_SHORT_KEYS"] == "") { BAD = 1; exit 2 }
   SK = " " ENVIRON["CT_SCALAR_KEYS"] " "
@@ -1004,7 +1014,7 @@ FNR == 1 {
   for (m in K) delete K[m]
   mode = ""; modeind = -1; k8s = 0; sawsvc = 0; vtype = ""; vsrc = ""; vloc = ""; pk = ""
   bsi = -1; bsk = ""; lkn = -1; lkv = 0; fbud = 20000; TOL = 0; qh = 1; qt = 0; qlo = 1; fmode = 0; aopen = ""
-  split("", QL); split("", QC); split("", ANK); split("", ANT); split("", ANSEEN); split("", ANDUP); anscan = 0; bare = -1; AD = 0
+  split("", QL); split("", QC); split("", ANK); split("", ANT); split("", ANSEEN); split("", ANDUP); anscan = 0; bare = -1; AD = 0; AXB = 300; AXU = 0; split("", INP)
 }
 { qt++; QL[qt] = $0; QC[qt] = FILENAME ":" FNR; drain() }
 END { if (BAD) exit 2; eofflush(); if (mode == "vol") evalvol() }
@@ -1016,7 +1026,11 @@ _ct_rt="${CT_RUNTIMES// /|}"; _ct_fl="${CT_RUN_FLAGS// /|}"
 # a runtime socket, so a runtime this check cannot name (a variable) is still opened. A word may be quoted ("docker" "run"), and a
 # short option may come straight after run (run -v, run -u0, run -itv...).
 _ct_rx1="($_ct_rt)[\"']?[^#]*[[:space:]][\"']?(run|create)[\"']?([[:space:]]|\$)"
-CT_FLAG_ERE="[\"']?(--($_ct_fl)|-[A-Za-z]*[uv])"; export CT_FLAG_ERE
+# The quotes in this pattern are part of the regular expression (an optional quote before the flag), not shell quoting.
+# shellcheck disable=SC2089
+CT_FLAG_ERE="[\"']?(--($_ct_fl)|-[A-Za-z]*[uv])"
+# shellcheck disable=SC2090
+export CT_FLAG_ERE
 _ct_rx2="(^|[[:space:]])[\"']?(run|create)[\"']?[[:space:]](.*[[:space:]])?$CT_FLAG_ERE"
 _ct_rx3="(^|[[:space:]])[\"']?(run|create)[\"']?[[:space:]].*(docker|podman|containerd)\\.sock"
 # A command continued over lines can carry run or create on one line and the flag on a later one, so a line that has run or create

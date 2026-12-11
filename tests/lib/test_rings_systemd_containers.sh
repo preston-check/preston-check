@@ -1747,3 +1747,17 @@ r5_judged yes scripts/run.sh $'docker \\\n  --context c \\\n  run --privileged i
 r5_judged no scripts/run.sh $'docker run --rm \\\n  --name x \\\n  img'
 r5_judged no scripts/run.sh $'echo start \\\n  && ls'
 
+# 3. Alias breadth is bounded: nested aliases that each list several aliases must not take exponential time.
+r5_body='x0: &a0 [SYS_ADMIN]'
+for r5_i in 1 2 3 4 5 6 7 8; do r5_p=$((r5_i - 1)); r5_body="$r5_body"$'\n'"x$r5_i: &a$r5_i [*a$r5_p, *a$r5_p, *a$r5_p, *a$r5_p, *a$r5_p, *a$r5_p]"; done
+r5_t0=$SECONDS
+r5_judged yes deploy/compose.yml "$r5_body"$'\nservices:\n  web:\n    image: x\n    cap_add: *a8'
+r5_el=$((SECONDS - r5_t0))
+assert "P-603 r5 exponential nested aliases finish in under 5 seconds (took ${r5_el}s)" "$([[ $r5_el -lt 5 ]] && echo yes || echo no)" "yes"
+r5_judged yes deploy/compose.yml $'x1: &a [*a, *a]\nservices:\n  web:\n    image: x\n    cap_add: *a'
+r5_judged yes deploy/compose.yml $'x0: &b [*b, *b, *b, *b, *b, *b, *b]\nservices:\n  web:\n    image: x\n    cap_add: [*b]'
+
+# 4. Behaviour that was already right, pinned.
+r5_finding yes deploy/compose.yml $'services:\n  web:\n    image: x\n    ---\n    privileged: true'
+r5_judged yes deploy/compose.yml $'x-v: &v\n  type: bind\n  source: /var/run/docker.sock\nservices:\n  web:\n    image: x\n    volumes:\n      - <<: *v\n        target: /s'
+r5_judged yes deploy/compose.yml $'x1: &a:x [SYS_ADMIN]\nx2: &a:x [NET_ADMIN]\nservices:\n  web:\n    image: x\n    cap_add: *a:x'
