@@ -1672,6 +1672,20 @@ rg_cmd_case "a # line that closes a multi-line XML comment does not hide an ACCE
   $'<!--\n a note\n# -->\n<zone target="ACCEPT"></zone>'
 rg_cmd_case "a zone inside an XML comment whose lines start with # is still commented out" no firewalld/zones/open.xml \
   $'<!--\n# <zone target="ACCEPT"></zone>\n-->'
+# Review round 7: a here-document word that is not quoted is expanded by the shell before nft reads it, so the expansion
+# guard applies even when nft is the consumer; and only the command that owns the << decides who reads the body.
+rg_nft_case "an unquoted here-document for nft holding \${VAR#x} in a chain statement is not judgeable" "P-604 Parser coverage," fw.sh \
+  $'nft -f - <<EOF\nadd table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy ${P#x}; }\nEOF'
+rg_nft_case "an unquoted here-document for nft whose policy is a variable is flagged as an invalid policy and not judgeable" "P-604 Base chain default policy,P-604 Parser coverage," fw.sh \
+  $'nft -f - <<EOF\nadd table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy $POLICY; }\nEOF'
+rg_nft_case "a quoted here-document word for nft with a plain drop policy is still clean" "" fw.sh \
+  $'nft -f - <<\'EOF\'\nadd table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy drop; }\nEOF'
+rg_nft_case "an nft file target named in a LATER command does not make this here-document nft text" "P-604 Parser coverage," fw.sh \
+  $'cat <<EOF; echo done > /tmp/x.rules\nadd chain inet filter input { type filter hook input priority 0; policy "drop"; }\nEOF'
+rg_nft_case "bash writing a here-document into a .nft file is not a plain writer: not nft text, not judgeable" "P-604 Parser coverage," fw.sh \
+  $'bash <<EOF > /tmp/x.nft\nadd chain inet filter input { type filter hook input priority 0; policy "drop"; }\nEOF'
+rg_nft_case "sudo tee into nftables.conf is a plain writer: nft text, policy \"drop\" is flagged" "P-604 Base chain default policy," fw.sh \
+  $'sudo tee /etc/nftables.conf <<EOF\nadd table inet filter\nadd chain inet filter input { type filter hook input priority 0; policy "drop"; }\nEOF'
 rg_nft_case "a shell line after a here-document is a shell line again (quotes removed, so a drop)" "" fw.sh \
   $'cat <<EOF >/dev/null\nnote\nEOF\nnft add chain inet filter input \'{ type filter hook input priority 0; policy drop; }\''
 rg_nft_case "a here-string is not a here-document: the shell removes its quotes (a drop)" "" fw.sh \

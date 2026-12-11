@@ -404,7 +404,7 @@ function cmd_seg(c,   w, n, k, fam, tb, nm, rest, i, j, rt, hd, tl, e) {
 function cmd_one(c,   n, i, got, used) {
   # A # inside a parameter expansion (${VAR#x}, ${#x}, $#) is not a comment, and the shell rewrites the word, so what nft
   # is handed is not what is written: a chain or rule command that holds one is not judgeable.
-  if (!innft && c ~ /\$\{[^}]*#|\$#/ && tolower(c) ~ /(^|[^a-z0-9_])(chain|rule)([^a-z0-9_]|$)/) { bad_here(); return 1 }
+  if ((!innft || (hdw != "" && !hdq)) && c ~ /\$\{[^}]*#|\$#/ && tolower(c) ~ /(^|[^a-z0-9_])(chain|rule)([^a-z0-9_]|$)/) { bad_here(); return 1 }
   n = nft_split(innft ? c : unshell(c), SEG); got = 0
   for (i = 1; i <= n; i++) { used[i] = cmd_seg(SEG[i]); if (used[i]) got = 1 }
   # A command that is neither a chain nor a rule (a flush or a delete) is still read for what it does to the ruleset.
@@ -440,24 +440,29 @@ function file_end() {
 FNR == 1 {
   if (inf) file_end(); reset_file(); inf = 1; pf = FILENAME; json = (FILENAME ~ /\.json$/)
   nfile = (FILENAME ~ /\.(nft|nftables|rules)$/ || FILENAME ~ /(^|\/)nftables\.conf$/ || $0 ~ /^#!.*nft/)
-  hdw = ""; nhd = ""; hdn = 0; nhn = 0; hdline = 0
+  hdw = ""; nhd = ""; hdn = 0; nhn = 0; hdq = 0; nhq = 0; hdline = 0
 }
 {
   line = $0; sub(/\r$/, "", line)
   # A here-document in a shell script holds nft text, which is read as written. The word that ends it is read from the
   # line that opens it, and takes effect from the next line.
-  if (nhd != "") { hdw = nhd; hdn = nhn; nhd = "" }
+  if (nhd != "") { hdw = nhd; hdn = nhn; hdq = nhq; nhd = "" }
   if (hdw != "") {
     chk = line; if (hdtab) sub(/^\t+/, "", chk)
     if (chk == hdw) { hdw = ""; next }
   } else if (!nfile && line !~ /^[ \t]*#/ && match(line, /<<-?[ \t]*["\047\\]?[A-Za-z_][A-Za-z0-9_]*/) && !(RSTART > 1 && substr(line, RSTART - 1, 1) == "<")) {
-    nhd = substr(line, RSTART, RLENGTH); hdtab = (nhd ~ /^<<-/); sub(/^<<-?[ \t]*["\047\\]?/, "", nhd)
-    # nft text only when the command that opens the here-document is nft reading it from stdin; for any other consumer
-    # (cat into a script, bash, a heredoc into a file) the body is shell text and loses its quotes like any shell line.
-    # Every spelling of nft reading it counts: -f/--file (alone or in a cluster such as -nf) naming stdin or its fd paths, or the
-    # body written to a file nft reads (a redirect or tee into *.nft, *.nftables, *.rules or nftables.conf).
-    nhn = (tolower(line) ~ /(^|[^a-z0-9_])nft([ \t]|$)/ && line ~ /(^|[ \t])(-[A-Za-z]*f|--file)[ \t=]*(-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)([ \t;|&<>]|$)/)
-    if (!nhn) nhn = (line ~ /(>>?[ \t]*|(^|[^A-Za-z0-9_])tee[ \t]+(-a[ \t]+)?)["\047]?[^ \t"\047;|&<>]*(\.nft|\.nftables|\.rules|nftables\.conf)["\047]?([ \t;|&<>]|$)/)
+    hs = RSTART; hl = RLENGTH
+    nhd = substr(line, hs, hl); hdtab = (nhd ~ /^<<-/); nhq = (nhd ~ /^<<-?[ \t]*["\047\\]/); sub(/^<<-?[ \t]*["\047\\]?/, "", nhd)
+    # Only the pipeline that owns the << decides who reads the body: the text before it back to the last ; && or ||, and
+    # after it up to the next one. A file named by a later, unrelated command says nothing about this here-document.
+    hpre = substr(line, 1, hs - 1); hpost = substr(line, hs + hl)
+    sub(/^.*(;|&&|\|\|)/, "", hpre); sub(/(;|&&|\|\|).*$/, "", hpost)
+    hseg = hpre " " hpost
+    # nft text only when nft reads it: -f/--file (alone or in a cluster such as -nf) naming stdin or its fd paths, or a plain
+    # writer (cat or tee) putting the body in a file nft reads (*.nft, *.nftables, *.rules, nftables.conf). For any other
+    # consumer (bash, a script, a heredoc into some other command) the body is shell text and loses its quotes.
+    nhn = (tolower(hseg) ~ /(^|[^a-z0-9_])nft([ \t]|$)/ && hseg ~ /(^|[ \t])(-[A-Za-z]*f|--file)[ \t=]*(-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)([ \t;|&<>]|$)/)
+    if (!nhn) nhn = (hseg ~ /^[ \t]*(sudo[ \t]+)?(cat|tee)([ \t]|$)/ && hseg ~ /(>>?[ \t]*|(^|[^A-Za-z0-9_])tee[ \t]+(-a[ \t]+)?)["\047]?[^ \t"\047;|&<>]*(\.nft|\.nftables|\.rules|nftables\.conf)["\047]?([ \t;|&<>]|$)/)
     hdline = FNR
   }
   innft = (nfile || (hdw != "" && hdn))
@@ -465,6 +470,8 @@ FNR == 1 {
   # touching a policy or verdict value (policy "drop" is a drop to a shell and an error to nft) cannot be judged either
   # way, so the file is not judgeable. Quotes around the braces of an nft command line are read the same by both.
   if (hdw != "" && !hdn && tolower(line) ~ /policy[ \t]*["\047\\]|["\047\\](accept|drop|reject)|(accept|drop|reject)["\047\\]/) bad_here()
+  # The shell expands the body of a here-document whose word is not quoted before nft reads it, so a variable as the policy value is unknown.
+  if (hdw != "" && hdn && !hdq && tolower(line) ~ /policy[ \t]*["\047]?[$`]/) bad_here()
   u = tolower(line)
   if (u ~ /^[ \t]*#/) u = ""
   else if (u !~ /["\047].*#/) sub(/[ \t]#.*$/, "", u)
