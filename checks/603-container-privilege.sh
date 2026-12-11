@@ -408,6 +408,9 @@ function capbad(v,   w) { w = toupper(v); sub(/^CAP_/, "", w); return (w == "SYS
 function secbad(v,   w) { w = tolower(v); return (w ~ /^(seccomp|apparmor)[=:]unconfined$/ || w ~ /^no-new-privileges[=:](false|0)$/ || w ~ /^label[=:]disable$/ || w ~ /^systempaths[=:]unconfined$/) }
 function rootish(v,   u) { u = v; sub(/:.*$/, "", u); return (u == "root" || u ~ /^\+?0+$/) }
 function parent(n,   m) { for (m = n - 1; m >= 0; m--) if (m in K) return K[m]; return "" }
+# The indentation of the nearest key above column n (-1 if none); with item set, a key at column n itself counts, because a
+# sequence may sit at the same indentation as the key that owns it.
+function pidx(n, item,   m) { for (m = n - (item ? 0 : 1); m >= 0; m--) if (m in K) return m; return -1 }
 function isscalarkey(kk) { return (kk == "privileged" || kk == "network_mode" || kk == "pid" || kk == "ipc" || kk == "hostNetwork" || kk == "hostPID" || kk == "hostIPC" || kk == "use_api_socket" || kk == "user" || kk == "runAsUser" || kk == "runAsNonRoot" || kk == "allowPrivilegeEscalation") }
 function scalarkv(kk, rv, loc) {
   if (kk == "privileged") { if (yt(rv)) emit("", loc); return }
@@ -667,13 +670,16 @@ function blk(line, st, loc,   n, item, body, n2, b2, x, ci, kk, rv, raw, m) {
     jd = 1
     if (mode == "vol") evalvol()
     FIND0 = 0
-    flowstart(flowtext(body), (mode == "vol" ? "volumes" : parent(n)), loc, 1, parent(n))
+    m = pidx(n, 1)
+    flowstart(flowtext(body), (mode == "vol" ? "volumes" : (m >= 0 ? K[m] : "")), loc, 1, (m >= 0 ? parent(m) : ""))
     return
   }
-  if (!item && flowtext(body) != "" && body ~ /^[\[{]/) {
+  if (!item && flowtext(body) != "") {
+    # The value of the key above it, on its own line: that key (and its parent) say what the collection is.
     jd = 1
     FIND0 = (n2 == 0)
-    flowstart(flowtext(body), "", loc, 0, "")
+    m = pidx(n2, 0)
+    flowstart(flowtext(body), (m >= 0 ? K[m] : ""), loc, 0, (m >= 0 ? parent(m) : ""))
     return
   }
   if (mode == "vol" && item) {

@@ -1230,3 +1230,36 @@ ctk5 no  $'  containers:\n    - name: a\n      args: |\n        --privileged\n  
 # Accounting: a block scalar under an audited key is judged, a block scalar under a data key is data on purpose.
 ct_all_judged deploy/compose.yaml $'services:\n  app:\n    image: x\n    privileged: |-\n      false\n    cap_add:\n      - |\n        NET_RAW\n    volumes:\n      - |\n        /srv:/s'
 ct_all_judged deploy/compose.yaml $'services:\n  app:\n    image: x\n    command: |\n      docker run --privileged img'
+
+# 3. A flow collection that starts on the line after its key is the value of that key. It used to be read with no key at
+#    all, so `cap_add:` followed by `[SYS_ADMIN]` on the next line passed clean (Compose v5.6.1 honours it:
+#    cap_add: ["SYS_ADMIN"]).
+ctr3 yes $'    cap_add:\n      [SYS_ADMIN]'
+ctr3 yes $'    cap_add:\n      [ALL]'
+ctr3 yes $'    cap_add:\n      [NET_RAW, SYS_PTRACE]'
+ctr3 yes $'    cap_add:\n      &c [SYS_ADMIN]'
+ctr3 yes $'    cap_add:\n      [\n        SYS_ADMIN,\n      ]'
+ctr3 yes $'    security_opt:\n      ["seccomp=unconfined"]'
+ctr3 yes $'    security_opt:\n      [no-new-privileges:false]'
+ctr3 yes $'    volumes:\n      ["/var/run/docker.sock:/x"]'
+ctr3 yes $'    volumes:\n      [{type: bind, source: /var/run/docker.sock, target: /s}]'
+ctr3 yes $'    volumes:\n      - /srv:/s\n      - [/var/run/docker.sock:/x]'
+ctr3 no  $'    cap_add:\n      [NET_RAW]'
+ctr3 no  $'    security_opt:\n      [no-new-privileges:true]'
+ctr3 no  $'    volumes:\n      ["/srv:/s"]'
+# Data stays data when its flow value is on the next line.
+ctr3 no  $'    environment:\n      {privileged: "true", cap_add: SYS_ADMIN}'
+ctr3 no  $'    labels:\n      {network_mode: host}'
+ctr3 no  $'    command:\n      [docker, run, --privileged]'
+ctk5 yes $'  containers:\n    - name: a\n      securityContext:\n        capabilities:\n          add:\n            [SYS_ADMIN]'
+ctk5 yes $'  containers:\n    - name: a\n      securityContext:\n        capabilities:\n          { add: [SYS_ADMIN] }'
+ctk5 yes $'  containers:\n    - name: a\n      securityContext:\n        { capabilities: { add: [ALL] } }'
+ctk5 yes $'  containers:\n    - name: a\n      securityContext:\n        { privileged: true }'
+ctk5 yes $'  volumes:\n    - name: s\n      hostPath:\n        { path: /var/run/docker.sock }'
+ctk5 yes $'  volumes:\n    - name: s\n      hostPath:\n        { path: /run/containerd/containerd.sock, type: Socket }'
+ctk5 no  $'  containers:\n    - name: a\n      securityContext:\n        capabilities:\n          add:\n            [NET_RAW]'
+ctk5 no  $'  containers:\n    - name: a\n      securityContext:\n        capabilities:\n          { drop: [ALL] }'
+ctk5 no  $'  containers:\n    - name: a\n      securityContext:\n        { privileged: false, runAsUser: 10001 }'
+ctk5 no  $'  volumes:\n    - name: d\n      hostPath:\n        { path: /srv/data }'
+ct_all_judged deploy/compose.yaml $'services:\n  app:\n    image: x\n    cap_add:\n      [NET_RAW]\n    volumes:\n      ["/srv:/s"]'
+ct_all_judged deploy/pod.yaml $'apiVersion: v1\nkind: Pod\nspec:\n  containers:\n    - name: a\n      securityContext:\n        capabilities:\n          { drop: [ALL] }'
