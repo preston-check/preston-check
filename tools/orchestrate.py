@@ -378,6 +378,14 @@ def main() -> int:
         counts[s["outcome"]] = counts.get(s["outcome"], 0) + 1
     for outcome, n in sorted(counts.items()):
         print(f"  {outcome}: {n}")
+    # Counts read the same with or without a gate, and the summary JSON is not kept, so say what each candidate got.
+    for s in summaries:
+        lint = s.get("lint")
+        verdict = "n/a" if lint is None else ("pass" if lint.get("pass") else "FAIL")
+        line = f"  {s.get('check_id', '?')}: {s['outcome']} (lint {verdict})"
+        if verdict == "FAIL":
+            line += " -- " + "; ".join(lint.get("reasons", []))
+        print(line)
     print(f"Summary: {SUMMARY_FILE}")
     return 0
 

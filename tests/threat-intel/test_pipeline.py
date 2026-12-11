@@ -2849,6 +2849,41 @@ class LintGateTests(unittest.TestCase):
         self.assertEqual(summary["_calls"], ["_gate_sandbox", "_gate_validate", "_gate_adversarial"])
         self.assertEqual(summary["outcome"], "would-promote")
 
+    def test_the_run_log_shows_each_candidates_lint_verdict_and_the_reasons_for_a_rejection(self) -> None:
+        # Outcome counts alone read the same with or without the gate, and the summary JSON is not kept anywhere.
+        import contextlib
+        import io
+
+        for name in ("700-a-strict.sh", "701-b-strict.sh", "702-c-strict.sh"):
+            (self.cands / name).write_text("#!/bin/bash\n")
+        corr = self.tmp / "correlated.json"
+        corr.write_text(json.dumps({"candidates": []}))
+        results = {
+            "700-a-strict": {"outcome": "promoted", "lint": {"pass": True, "reasons": []}},
+            "701-b-strict": {"outcome": "rejected:lint",
+                             "lint": {"pass": False, "reasons": ["shellcheck: SC2034 hits2 appears unused"]}},
+            "702-c-strict": {"outcome": "rejected:sandbox"},
+        }
+
+        def fake(check: Path, *_a: object, **_k: object) -> dict:
+            return {"check_id": check.stem, **results[check.stem]}
+
+        argv = ["orchestrate.py", "--positive-corpus", "p", "--negative-corpus", "n",
+                "--correlated", str(corr), "--max-candidates", "9"]
+        out = io.StringIO()
+        with (
+            patch.object(self.orchestrate, "CANDIDATES_DIR", self.cands),
+            patch.object(self.orchestrate, "SUMMARY_FILE", self.tmp / "summary.json"),
+            patch.object(self.orchestrate, "process_candidate", side_effect=fake),
+            patch.object(sys, "argv", argv),
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(self.orchestrate.main(), 0)
+        lines = out.getvalue().splitlines()
+        self.assertIn("  700-a-strict: promoted (lint pass)", lines)
+        self.assertIn("  701-b-strict: rejected:lint (lint FAIL) -- shellcheck: SC2034 hits2 appears unused", lines)
+        self.assertIn("  702-c-strict: rejected:sandbox (lint n/a)", lines)
+
     def test_one_failing_candidate_does_not_stop_the_others_in_a_run(self) -> None:
         good, bad = self._render(self.CLEAN, 700), self._render(self.CLEAN, 701)
         outcomes = {}
