@@ -134,7 +134,8 @@ function ind(s,  m) { m = s; sub(/[^ \t].*$/, "", m); return length(m) }
 # the line that opened it); every other format has # at the start of a word and // after whitespace. A quote opens a
 # string unless a letter or digit comes right before it (an apostrophe), and a backslash escapes inside "...".
 # Limits, stated and not guessed at: quotes nested inside an HCL ${ } interpolation, backtick template strings, and
-# /* */ outside HCL (a glob such as dist/* is not a comment) are not tracked.
+# /* */ outside HCL (a glob such as dist/* is not a comment) are not tracked. A line over 4096 characters is not
+# walked (the cost on hostile input stays bounded): it comes back unchanged with cap_hit set, and the caller decides.
 function uncomment(s, hclf,   i, n, ch, nx, pv, q, out, e) {
   n = length(s); out = ""; q = ""; i = 1
   if (cmt_blk) {
@@ -142,6 +143,7 @@ function uncomment(s, hclf,   i, n, ch, nx, pv, q, out, e) {
     if (e == 0) return ""
     i = e + 2; cmt_blk = 0
   }
+  if (n - i + 1 > 4096) { cap_hit = 1; return substr(s, i) }
   for (; i <= n; i++) {
     ch = substr(s, i, 1); nx = substr(s, i + 1, 1); pv = (i == 1) ? " " : substr(s, i - 1, 1)
     if (q != "") {
@@ -218,7 +220,7 @@ FNR == 1 {
 {
   line = $0; sub(/\r$/, "", line)
   if (line ~ /^[ \t]*(#|\/\/|\*|\/\*)/) next
-  if (!hflow) line = uncomment(line, 0)
+  if (!hflow) { line = uncomment(line, 0); cap_hit = 0 }
   l = tolower(line)
   lq = l; gsub(/["\047]/, "", lq)
   hit = 0; pos = 1
@@ -244,8 +246,9 @@ FNR == 1 {
     if (l ~ /^[ \t]*-/ && ind(line) >= tpy) { if (wild(l)) { emit(); next } }
     else tpy = -1
   }
-  tpl = l
+  tpl = l; nloop = 0
   while (match(tpl, /trust[ \t_]*proxy[\047"]?[ \t]*[,:=][ \t]*/)) {
+    if (++nloop > 64) { print "UNJUDGED " pf ":" FNR; break }
     tsep = substr(tpl, RSTART, RLENGTH); tv = substr(tpl, RSTART + RLENGTH); tpl = tv
     if (tv ~ /^[ \t]*$/) { tpnext = FNR; if (tsep ~ /:/) tpy = ind(line); continue }
     if (tp_value(tv)) { emit(); next }
@@ -257,8 +260,9 @@ FNR == 1 {
   # A quoted value runs to its closing quote, where whitespace is part of an element. A bare value is a shell word or an
   # environment-file value, and a * directly after a comma and then whitespace is a wildcard element followed by the next
   # word, so it is read as one. Every occurrence on the line is read.
-  rest = l
+  rest = l; nloop = 0
   while (match(rest, /forwarded[-_]allow[-_]ips[ \t=:,\047"]+/)) {
+    if (++nloop > 64) { print "UNJUDGED " pf ":" FNR; break }
     fsep = substr(rest, RSTART, RLENGTH); fv = substr(rest, RSTART + RLENGTH); rest = fv
     sub(/[ \t]#.*$/, "", fv); sub(/[\047"].*$/, "", fv)
     qd = (fsep ~ /[\047"]/)
@@ -298,7 +302,8 @@ function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
 # the line that opened it); every other format has # at the start of a word and // after whitespace. A quote opens a
 # string unless a letter or digit comes right before it (an apostrophe), and a backslash escapes inside "...".
 # Limits, stated and not guessed at: quotes nested inside an HCL ${ } interpolation, backtick template strings, and
-# /* */ outside HCL (a glob such as dist/* is not a comment) are not tracked.
+# /* */ outside HCL (a glob such as dist/* is not a comment) are not tracked. A line over 4096 characters is not
+# walked (the cost on hostile input stays bounded): it comes back unchanged with cap_hit set, and the caller decides.
 function uncomment(s, hclf,   i, n, ch, nx, pv, q, out, e) {
   n = length(s); out = ""; q = ""; i = 1
   if (cmt_blk) {
@@ -306,6 +311,7 @@ function uncomment(s, hclf,   i, n, ch, nx, pv, q, out, e) {
     if (e == 0) return ""
     i = e + 2; cmt_blk = 0
   }
+  if (n - i + 1 > 4096) { cap_hit = 1; return substr(s, i) }
   for (; i <= n; i++) {
     ch = substr(s, i, 1); nx = substr(s, i + 1, 1); pv = (i == 1) ? " " : substr(s, i - 1, 1)
     if (q != "") {
@@ -384,7 +390,7 @@ FNR == 1 {
   line = $0; sub(/\r$/, "", line)
   if (hd != "") { if (trim(line) == hd) hd = ""; next }
   if (line ~ /^[ \t]*(#|\/\/)/) next
-  if (!json) { line = uncomment(line, hcl); if (line ~ /^[ \t]*$/) next }
+  if (!json) { line = uncomment(line, hcl); if (cap_hit) { cap_hit = 0; note_cand(FNR) }; if (line ~ /^[ \t]*$/) next }
   l = tolower(line)
   lq = l; gsub(/["\047]/, "", lq)
   if (l ~ /authenticated_origin_pull|ssl_client_certificate|ssl_verify_client/) print "BIND " FILENAME ":" FNR

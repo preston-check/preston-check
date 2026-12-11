@@ -133,7 +133,8 @@ function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
 # the line that opened it); every other format has # at the start of a word and // after whitespace. A quote opens a
 # string unless a letter or digit comes right before it (an apostrophe), and a backslash escapes inside "...".
 # Limits, stated and not guessed at: quotes nested inside an HCL ${ } interpolation, backtick template strings, and
-# /* */ outside HCL (a glob such as dist/* is not a comment) are not tracked.
+# /* */ outside HCL (a glob such as dist/* is not a comment) are not tracked. A line over 4096 characters is not
+# walked (the cost on hostile input stays bounded): it comes back unchanged with cap_hit set, and the caller decides.
 function uncomment(s, hclf,   i, n, ch, nx, pv, q, out, e) {
   n = length(s); out = ""; q = ""; i = 1
   if (cmt_blk) {
@@ -141,6 +142,7 @@ function uncomment(s, hclf,   i, n, ch, nx, pv, q, out, e) {
     if (e == 0) return ""
     i = e + 2; cmt_blk = 0
   }
+  if (n - i + 1 > 4096) { cap_hit = 1; return substr(s, i) }
   for (; i <= n; i++) {
     ch = substr(s, i, 1); nx = substr(s, i + 1, 1); pv = (i == 1) ? " " : substr(s, i - 1, 1)
     if (q != "") {
@@ -202,7 +204,7 @@ FNR == 1 {
   line = $0; sub(/\r$/, "", line)
   if (hd != "") { if (trim(line) == hd) hd = ""; next }
   if (line ~ /^[ \t]*(#|\/\/)/) next
-  if (!json) { line = uncomment(line, hcl); if (line ~ /^[ \t]*$/) next }
+  if (!json) { line = uncomment(line, hcl); if (cap_hit) { cap_hit = 0; note_cand(FNR) }; if (line ~ /^[ \t]*$/) next }
   l = tolower(line)
   lq = l; gsub(/["\047]/, "", lq)
   if (hcl) {
@@ -263,7 +265,8 @@ function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
 # the line that opened it); every other format has # at the start of a word and // after whitespace. A quote opens a
 # string unless a letter or digit comes right before it (an apostrophe), and a backslash escapes inside "...".
 # Limits, stated and not guessed at: quotes nested inside an HCL ${ } interpolation, backtick template strings, and
-# /* */ outside HCL (a glob such as dist/* is not a comment) are not tracked.
+# /* */ outside HCL (a glob such as dist/* is not a comment) are not tracked. A line over 4096 characters is not
+# walked (the cost on hostile input stays bounded): it comes back unchanged with cap_hit set, and the caller decides.
 function uncomment(s, hclf,   i, n, ch, nx, pv, q, out, e) {
   n = length(s); out = ""; q = ""; i = 1
   if (cmt_blk) {
@@ -271,6 +274,7 @@ function uncomment(s, hclf,   i, n, ch, nx, pv, q, out, e) {
     if (e == 0) return ""
     i = e + 2; cmt_blk = 0
   }
+  if (n - i + 1 > 4096) { cap_hit = 1; return substr(s, i) }
   for (; i <= n; i++) {
     ch = substr(s, i, 1); nx = substr(s, i + 1, 1); pv = (i == 1) ? " " : substr(s, i - 1, 1)
     if (q != "") {
@@ -329,7 +333,7 @@ FNR == 1 {
   line = $0; sub(/\r$/, "", line)
   if (hd != "") { if (trim(line) == hd) hd = ""; next }
   if (line ~ /^[ \t]*(#|\/\/)/) next
-  if (!json) { line = uncomment(line, hcl); if (line ~ /^[ \t]*$/) next }
+  if (!json) { line = uncomment(line, hcl); if (cap_hit) { cap_hit = 0; note_cand(FNR) }; if (line ~ /^[ \t]*$/) next }
   l = tolower(line)
   lq = l; gsub(/["\047]/, "", lq)
   if (hcl) {

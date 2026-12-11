@@ -1836,6 +1836,24 @@ done
 assert "P-605 and P-606 carry the comment stripper four times (two awk programs each)" "$(find "$rg_unc_dir" -type f | wc -l | tr -d ' ')" "4"
 assert "every copy of the comment stripper is byte-identical" "$(cksum "$rg_unc_dir"/* | awk '{ print $1 " " $2 }' | sort -u | wc -l | tr -d ' ')" "1"
 rm -rf "$rg_unc_dir"
+# Bounded cost on hostile input. A line over 4096 characters is not walked character by character (that cost grows
+# faster than the line in some awks): it is not judgeable, so a padded line can neither hide a comment-supplied fact nor
+# cost a scan its time. The two loops that read every occurrence on a line stop at 64 and say so.
+rg_sp="$(printf ' %.0s' $(seq 1 4200))"
+rg_nopass_case 606 "a metadata line over the length cap, with a comment after the padding" "Instance metadata service" infra/a.tf \
+  "$(rg_tf_mo "    http_tokens = \"optional\"${rg_sp}# http_endpoint = \"disabled\"")"
+rg_nopass_case 606 "an egress protocol line over the length cap" "Unrestricted egress" infra/a.tf "$(rg_eg_tf "${rg_sp}// all" "" 0.0.0.0/0)"
+rg_nopass_case 605 "an origin port line over the length cap" "Origin reachable without the edge" infra/a.tf "$RG_CF
+$(printf 'resource "aws_security_group" "o" {\n  ingress {\n    from_port   = 443%s// x\n    to_port     = 443\n    protocol    = "tcp"\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n' "$rg_sp")"
+rg_nopass_case 605 "more than 64 trust proxy settings on one line" "Forwarded client address" src/app.js \
+  "$(for rg_i in $(seq 1 70); do printf "app.set('trust proxy', 1); "; done)"
+rg_nopass_case 605 "more than 64 forwarded-allow-ips settings on one line" "Forwarded client address" Dockerfile \
+  "CMD $(for rg_i in $(seq 1 70); do printf 'gunicorn --forwarded-allow-ips 10.0.0.1 app:app; '; done)"
+rg_fwd_case "a hundred safe trust proxy settings are not read as safe: the line is reported, a later setting still is" yes src/app.js \
+  "$(for rg_i in $(seq 1 70); do printf "app.set('trust proxy', 1); "; done)
+app.set('trust proxy', true);"
+rg_cmd_case "legacy: a line over the length cap is read as written" yes scripts/fw.sh "iptables -P INPUT ACCEPT ${rg_sp}# x"
+
 # round-4 cases end
 
 # ---------------------------------------------------------------------------

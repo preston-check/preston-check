@@ -477,6 +477,7 @@ AWK_FWL='
 # several) is not a zone.
 function cut_hash(s,   i, n, ch, q) {
   n = length(s); q = ""
+  if (n > 4096) return s
   for (i = 1; i <= n; i++) {
     ch = substr(s, i, 1)
     if (q != "") { if (ch == q) q = ""; continue }
@@ -486,6 +487,7 @@ function cut_hash(s,   i, n, ch, q) {
   return s
 }
 function cut_xml(s,   e) {
+  if (length(s) > 4096) return s
   if (xcm) { e = index(s, "-->"); if (e == 0) return ""; s = substr(s, e + 3); xcm = 0 }
   while (match(s, /<!--/)) {
     e = index(substr(s, RSTART + 4), "-->")
