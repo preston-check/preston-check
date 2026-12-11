@@ -1,0 +1,1 @@
+# Hardened kernel fixture
