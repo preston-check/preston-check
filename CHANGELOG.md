@@ -32,7 +32,7 @@ recipient (`age1pq1…`) as classical, reports a file addressed to both kinds, a
 than 1.3.0. P-362 detects what silently turns the hybrid off (Go `GODEBUG=tlsmlkem=0`/`tlssecpmlkem=0`, the
 rustls `ring` provider and `kx_groups` lists, OpenSSL `SSL_CTX_set1_groups_list`); P-363 reports a hybrid listed
 after a classical group in `KexAlgorithms`, a `-` line that removes the hybrid from the defaults, and `ssh-keygen` key
-generation (and no longer warns on `+`/`^` lines, which keep the default hybrid); P-373 reports a hand-written hybrid
+generation (a `^` line is judged by its first algorithm; a `+` line adds to the defaults and no longer warns; values may be quoted; a failed parse is a WARN, never a pass); P-373 reports a hand-written hybrid
 combiner; P-376 flags every column too small for the smallest post-quantum artefact of its kind instead of only
 columns of 512 characters or fewer, so a `signature VARCHAR(2048)` column is now reported (new WARNs on existing
 trees are expected there). NIST IR 8547 is described as final (2026-10-27), not a draft. What no source scan can

@@ -287,6 +287,65 @@ ssh_remove_case no  '-diffie-hellman-group1-sha1'
 ssh_remove_case no  '-ecdh-sha2-nistp256,diffie-hellman-group14-sha1'
 ssh_remove_case no  '+diffie-hellman-group14-sha256'
 ssh_remove_case no  '^mlkem768x25519-sha256'
+ssh_remove_case yes '"-mlkem768x25519-sha256"'
+ssh_remove_case yes "'-mlkem*'"
+ssh_remove_case no  '"-diffie-hellman-group1-sha1"'
+
+# ^ prepends, so the first listed algorithm decides: ^curve25519-sha256 puts a classical group before the default hybrid.
+ssh_case yes 'Host *
+  KexAlgorithms ^curve25519-sha256'
+ssh_case yes 'Host *
+  KexAlgorithms "^curve25519-sha256,mlkem768x25519-sha256"'
+ssh_case no  'Host *
+  KexAlgorithms ^mlkem768x25519-sha256,curve25519-sha256'
+ssh_case no  'Host *
+  KexAlgorithms +curve25519-sha256'
+
+# A value with regex metacharacters must neither crash the classifier nor hide the line after it: a failed parse reads
+# as an empty result, and an empty result reads as a pass.
+meta_case() { # <first value>
+  local d out; d="$(pcb_tree)"
+  printf 'Host a\n  KexAlgorithms %s\nHost b\n  KexAlgorithms -mlkem*\n' "$1" | pcb_put "$d" config/ssh_config
+  out="$(pcb_full "$(pcb 363)" "$d")"
+  assert "ssh: a KexAlgorithms value of $1 does not hide the removal on the next line" "$(pcb_has "$out" WARN "hybrid removed")" "yes"
+  assert "ssh: a KexAlgorithms value of $1 is never a PASS" "$(pcb_has "$out" PASS "SSH key exchange")" "no"
+  rm -rf "$d"
+}
+meta_case '-['
+meta_case '-(foo'
+meta_case '-a+b|c'
+meta_case '-\'
+
+# A hostile pattern must not stall the scanner: a recursive glob matcher backtracks exponentially on many stars, and the
+# pattern comes from the scanned repository. Both lines below must be classified within a few seconds.
+pcb_timed() { # <seconds> <outfile> <check> <dir>: run the check, kill the classifier if it overruns; 0 = finished
+  ( pcb_full "$3" "$4" > "$2" ) & local pid=$! t=0
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 1; t=$((t + 1))
+    if [[ $t -ge $1 ]]; then pkill -f 'function gm' 2>/dev/null; kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; return 1; fi
+  done
+  wait "$pid" 2>/dev/null; return 0
+}
+star_case() { # <expect removed yes|no> <pattern>
+  local d o; d="$(pcb_tree)"; o="$(mktemp)"
+  printf 'Host *\n  KexAlgorithms -%s\n' "$2" | pcb_put "$d" config/ssh_config
+  if pcb_timed 20 "$o" "$(pcb 363)" "$d"; then fin=yes; else fin=no; fi
+  assert "ssh: a pattern with many stars is classified within 20 seconds ($(printf '%s' "$2" | cut -c1-40)...)" "$fin" "yes"
+  assert "ssh: ... and a pattern that matches the hybrid is a removal: $1" "$(pcb_has "$(cat "$o")" WARN "hybrid removed")" "$1"
+  rm -rf "$d" "$o"
+}
+star_case no  'a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*b'
+star_case no  '*?*?*?*?*?*?*?*?*?*?*?*?*?*?*?*?*?*?*?*?*?x'
+star_case yes '*m*l*k*e*m*7*6*8*x*2*5*5*1*9*-*s*h*a*2*5*6*'
+
+# A classifier that fails to run must say so, never pass.
+real_awk="$(command -v awk)"
+shim="$(pcb_tree)"; printf '#!/bin/sh\ncase "$*" in *kexalgorithms*) exit 2;; esac\nexec %s "$@"\n' "$real_awk" > "$shim/awk"; chmod +x "$shim/awk"
+fd="$(pcb_tree)"; printf 'Host *\n  KexAlgorithms mlkem768x25519-sha256,curve25519-sha256\n' | pcb_put "$fd" config/ssh_config
+fo="$( ( PATH="$shim:$PATH"; export PATH; pcb_full "$(pcb 363)" "$fd" ) )"
+assert "ssh: a failing classifier is a WARN that says so, never a PASS for the key exchange" "$(pcb_has "$fo" PASS "SSH key exchange")" "no"
+assert "ssh: a failing classifier reports that it could not classify" "$(printf '%s\n' "$fo" | grep -c 'could not classify' | awk '{print ($1 > 0) ? "yes" : "no"}')" "yes"
+rm -rf "$shim" "$fd"
 
 # ssh-keygen (chapter 4, "where cryptography hides": CI workflows, Makefiles and deploy scripts). OpenSSH has no
 # post-quantum signature key type yet, so every generated key is a forgery-class exposure; fingerprinting and
