@@ -85,27 +85,40 @@ if [[ -n "$kex" ]]; then
   emitted=1
   # One classification per value. A plain list replaces the defaults, so it must name a hybrid, and the client sends
   # it in order: the first algorithm the server also supports wins, so a hybrid listed after a classical group is
-  # never chosen. A leading + (append) or ^ (prepend) keeps the default list, whose first entry is already a hybrid.
-  # A leading - removes algorithms from that default list: removing the hybrid, by name or by a glob that matches it,
-  # leaves a classical group to be negotiated.
-  kex_class="$(printf '%s\n' "$kex" | LC_ALL=C awk '{
+  # never chosen. A leading + appends to the default list, whose first entry is already a hybrid. A leading ^
+  # prepends, so the first listed algorithm decides, as in a plain list. A leading - removes algorithms from the
+  # default list: removing the hybrid, by name or by a pattern that matches it, leaves a classical group to be
+  # negotiated. Values may be quoted. Patterns are OpenSSH match patterns (* and ?); every other character is
+  # literal, so they are matched by a small glob matcher and never turned into a regular expression. A parse
+  # that fails is reported, never read as "nothing found".
+  kex_class="$(printf '%s\n' "$kex" | LC_ALL=C awk '
+    function gm(p, s,   pc, rest, k) {
+      if (p == "") return s == ""
+      pc = substr(p, 1, 1)
+      if (pc == "*") { rest = substr(p, 2); for (k = 0; k <= length(s); k++) if (gm(rest, substr(s, k + 1))) return 1; return 0 }
+      if (s == "") return 0
+      if (pc == "?" || pc == substr(s, 1, 1)) return gm(substr(p, 2), substr(s, 2))
+      return 0
+    }
+    function hyb(s) { return s ~ /mlkem|sntrup761/ }
+    {
       split($0, f, ":"); loc = f[1] ":" f[2]
       t = $0; sub(/^[^:]*:[^:]*:/, "", t); t = tolower(t)
       if (!match(t, /kexalgorithms[ \t=]+/)) next
-      v = substr(t, RSTART + RLENGTH); sub(/^[ \t]+/, "", v); sub(/[ \t#].*$/, "", v)
+      v = substr(t, RSTART + RLENGTH); sub(/^[ \t]+/, "", v); sub(/^["\047]/, "", v); sub(/[ \t#].*$/, "", v); sub(/["\047]$/, "", v)
       c = substr(v, 1, 1)
-      if (c == "+" || c == "^") next
+      if (c == "+") next
       if (c == "-") {
         v = substr(v, 2); n = split(v, it, ",")
-        for (i = 1; i <= n; i++) {
-          g = it[i]; gsub(/[.]/, "[.]", g); gsub(/[*]/, ".*", g); gsub(/[?]/, ".", g); g = "^" g "$"
-          if ("mlkem768x25519-sha256" ~ g || "sntrup761x25519-sha512" ~ g || "sntrup761x25519-sha512@openssh.com" ~ g) { print "REMOVED " loc; break }
-        }
+        for (i = 1; i <= n; i++)
+          if (gm(it[i], "mlkem768x25519-sha256") || gm(it[i], "sntrup761x25519-sha512") || gm(it[i], "sntrup761x25519-sha512@openssh.com")) { print "REMOVED " loc; break }
         next
       }
-      if (v !~ /mlkem|sntrup761/) { print "NOHYBRID " loc; next }
-      split(v, a, ","); if (a[1] !~ /mlkem|sntrup761/) print "ORDER " loc
-    }')"
+      if (c == "^") v = substr(v, 2)
+      if (!hyb(v)) { print "NOHYBRID " loc; next }
+      split(v, a, ","); if (!hyb(a[1])) print "ORDER " loc
+    }'; echo "@awk-status ${PIPESTATUS[1]}")"
+  kex_awk_rc="$(printf '%s\n' "$kex_class" | sed -n 's/^@awk-status //p')"
   kex_classical="$(printf '%s\n' "$kex_class" | sed -n 's/^NOHYBRID //p')"
   kex_order="$(printf '%s\n' "$kex_class" | sed -n 's/^ORDER //p')"
   kex_removed="$(printf '%s\n' "$kex_class" | sed -n 's/^REMOVED //p')"
@@ -121,8 +134,10 @@ if [[ -n "$kex" ]]; then
     n=$(printf '%s\n' "$kex_removed" | wc -l | tr -d ' ')
     record "WARN" "P-363 SSH hybrid removed" "$n KexAlgorithms line(s) start with - and remove the post-quantum hybrid from the defaults (by name or by a pattern that matches it): a classical group is negotiated instead" "$(printf '%s\n' "$kex_removed" | _pq_show)"
   fi
-  if [[ -z "$kex_classical" && -z "$kex_order" && -z "$kex_removed" ]]; then
-    record "PASS" "P-363 SSH key exchange" "KexAlgorithms keeps a post-quantum hybrid and lists it first"
+  if [[ "$kex_awk_rc" != "0" ]]; then
+    record "WARN" "P-363 SSH key exchange" "could not classify the KexAlgorithms lines (the parser failed); the result is unknown, not clean" "$(printf '%s\n' "$kex" | _pq_show)"
+  elif [[ -z "$kex_classical" && -z "$kex_order" && -z "$kex_removed" ]]; then
+    record "PASS" "P-363 SSH key exchange" "KexAlgorithms keeps a post-quantum hybrid and lists it first, or only adds to the defaults"
   fi
 fi
 

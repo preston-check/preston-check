@@ -477,8 +477,10 @@ no runtime switch, no static RSA suites</td>
 <td><code>KexAlgorithms</code> pins without a PQ hybrid, with a
 classical group listed before it (the first group both sides support
 wins), or with a leading <code>-</code> that removes the hybrid from the
-defaults (by name or by a matching pattern); <code>+</code> and
-<code>^</code> keep the defaults and are not findings,
+defaults (by name or by an OpenSSH pattern that matches it); a leading
+<code>^</code> prepends, so the first listed algorithm decides, while
+<code>+</code> appends to the defaults and is not a finding; quoted
+values are read, and a parse that fails is a WARN and never a pass,
 <code>ssh-keygen</code> commands that generate classical keys (forgery
 class; OpenSSH has no post-quantum key type yet), RSA/DSA host keys, IKE
 without an additional key exchange, WireGuard peers without a preshared
