@@ -32,10 +32,13 @@ Stub for tier-3 (commercial threat-intel partner feed):
 
 from __future__ import annotations
 
+import concurrent.futures
+import datetime as _dt
 import html
 import json
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 from typing import Any
@@ -46,8 +49,11 @@ from ingest_common import (
     CandidateRecord,
     http_get_json,
     http_get_text,
+    http_get_text_ex,
+    note_content_failure,
     note_fetch,
     now_iso,
+    scrub_error,
 )
 
 
@@ -1172,7 +1178,7 @@ _RSS_FEEDS: list[tuple[str, str]] = [
     # Threat-intel vendor research
     ("unit42", "https://unit42.paloaltonetworks.com/feed/"),
     ("crowdstrike", "https://www.crowdstrike.com/blog/feed/"),
-    ("mandiant", "https://www.mandiant.com/resources/blog/rss.xml"),
+    ("mandiant", "https://cloudblog.withgoogle.com/topics/threat-intelligence/rss/"),
     ("securelist", "https://securelist.com/feed/"),
     ("sentinelone", "https://www.sentinelone.com/blog/feed/"),
     ("talos", "https://blog.talosintelligence.com/rss/"),
@@ -1192,16 +1198,14 @@ _RSS_FEEDS: list[tuple[str, str]] = [
     ("tenable", "https://www.tenable.com/blog/feed"),
     ("qualys", "https://blog.qualys.com/feed"),
     ("elastic_security", "https://www.elastic.co/security-labs/rss/feed.xml"),
-    ("varonis", "https://blog.varonis.com/feed/"),
+    ("varonis", "https://www.varonis.com/blog/rss.xml"),
     ("portswigger", "https://portswigger.net/blog/rss"),
     ("portswigger_research", "https://portswigger.net/research/rss"),
-    ("aquasec", "https://blog.aquasec.com/rss.xml"),
     # Government / CERT
     ("ncsc_uk", "https://www.ncsc.gov.uk/api/1/services/v1/report-rss-feed.xml"),
     # Payments, fraud & fintech
     ("fintechbizweekly", "https://fintechbusinessweekly.substack.com/feed"),
     ("paymentsdive", "https://www.paymentsdive.com/feeds/news/"),
-    ("fraudcom", "https://www.fraud.com/rss"),
     ("bankinfosecurity", "https://www.bankinfosecurity.com/rss-feeds"),
     ("databreachtoday", "https://www.databreachtoday.com/rss-feeds"),
     ("sift", "https://www.sift.com/blog/rss"),
@@ -1214,7 +1218,6 @@ _RSS_FEEDS: list[tuple[str, str]] = [
     ("threatmark", "https://www.threatmark.com/blog/rss.xml"),
     ("theblock", "https://www.theblock.co/rss"),
     ("intel471_2", "https://intel471.com/blog/feed/"),
-    ("securityfocus", "https://www.securityfocus.com/rss/vulnerabilities.xml"),
     ("trezor_blog_2", "https://blog.trezor.io/rss"),
     ("paloalto_general", "https://www.paloaltonetworks.com/blog/rss/"),
     ("troy_hunt", "https://feeds.feedburner.com/TroyHunt"),
@@ -1232,7 +1235,7 @@ _RSS_FEEDS: list[tuple[str, str]] = [
     ("peckshield_2", "https://peckshield.medium.com/feed"),
     ("slowmist_2", "https://slowmist.medium.com/feed"),
     ("it_daily_de", "https://www.it-daily.net/feed"),
-    ("nsfocus", "https://blog.nsfocus.net/feed/"),
+    ("nsfocus", "https://nsfocusglobal.com/feed/"),
     ("graham_cluley", "https://grahamcluley.com/feed/"),
     ("imperva", "https://www.imperva.com/blog/feed/"),
     ("clearsky", "https://www.clearskysec.com/feed/"),
@@ -1254,8 +1257,7 @@ _RSS_FEEDS: list[tuple[str, str]] = [
     ("wired_security", "https://www.wired.com/feed/category/security/latest/rss"),
     ("the_record", "https://therecord.media/feed/"),
     ("openssf", "https://openssf.org/feed/"),
-    ("adversa_ai", "https://adversa.ai/blog/feed/"),
-    ("assetnote", "https://blog.assetnote.io/feed.xml"),
+    ("adversa_ai", "https://adversa.ai/feed/"),
     ("bishopfox", "https://bishopfox.com/blog/feed"),
     ("domaintools", "https://www.domaintools.com/resources/blog/rss.xml"),
     ("dfir_report", "https://thedfirreport.com/feed/"),
@@ -1275,19 +1277,15 @@ _RSS_FEEDS: list[tuple[str, str]] = [
     ("cloudsecurityalliance", "https://cloudsecurityalliance.org/blog/feed/"),
     # Research & academic
     ("arxiv_security", "https://arxiv.org/rss/cs.CR"),
-    ("threatpost", "https://threatpost.com/feed/"),
     # Blockchain security audit firms (verified working URLs)
     ("halborn", "https://www.halborn.com/blog/feed/"),
     ("ottersec", "https://osec.io/rss.xml"),
     ("certik_research", "https://certik.io/blog/rss"),
     ("kudelski_security", "https://research.kudelskisecurity.com/feed/"),
     # DeFi hack tracking & on-chain intelligence
-    ("samczsun", "https://samczsun.com/rss/"),
-    ("slowmist", "https://medium.com/slowmist/feed"),
-    ("peckshield", "https://medium.com/peckshield/feed"),
     ("immunefi", "https://immunefi.com/blog/feed/"),
-    ("certik_medium", "https://medium.com/certik/feed"),
-    ("oak_security", "https://medium.com/oak-security/feed"),
+    ("certik_medium", "https://medium.com/feed/certik"),
+    ("oak_security", "https://medium.com/feed/oak-security"),
     # Blockchain analytics
     ("chainalysis", "https://www.chainalysis.com/blog/rss"),
     # Blockchain ecosystem
@@ -1295,10 +1293,9 @@ _RSS_FEEDS: list[tuple[str, str]] = [
     ("bitcoin_magazine", "https://bitcoinmagazine.com/.rss/full/"),
     ("cointelegraph", "https://cointelegraph.com/rss"),
     ("coindesk", "https://www.coindesk.com/arc/outboundfeeds/rss/"),
-    ("bitcoin_org", "https://bitcoin.org/en/blog.atom"),
+    ("bitcoin_org", "https://bitcoin.org/en/rss/blog.xml"),
     ("decrypt", "https://decrypt.co/feed"),
     # Audit competition platforms
-    ("code4rena_blog", "https://code4rena.com/feed"),
     # Hardware wallet & key management (verified)
     ("trezor_blog", "https://blog.trezor.io/feed/"),
     ("venafi", "https://venafi.com/feed/"),
@@ -1308,13 +1305,13 @@ _RSS_FEEDS: list[tuple[str, str]] = [
     # Cryptography standards & research
     ("nist_news", "https://www.nist.gov/news-events/news/rss.xml"),
     ("cryptography_se", "https://crypto.stackexchange.com/feeds"),
-    ("cryptography_dispatcher", "https://www.cryptographyengineering.com/feed/"),
+    ("cryptography_dispatcher", "https://blog.cryptographyengineering.com/feed/"),
     # Dark web intelligence — monitors underground markets & hack kit sales
     ("socradar", "https://socradar.io/blog/feed/"),
     ("intel471", "https://intel471.com/blog/feed"),
     ("flashpoint", "https://www.flashpoint.io/blog/feed/"),
     ("recorded_future", "https://www.recordedfuture.com/feed"),
-    ("hudson_rock", "https://www.hudsonrock.com/blog/feed/"),
+    ("hudson_rock", "https://www.infostealers.com/feed/"),
     ("flare_io", "https://flare.io/learn/resources/blog/feed/"),
     ("kela_cyber", "https://ke-la.com/blog/feed/"),
     # Crypto-specific threat trackers
@@ -1322,10 +1319,56 @@ _RSS_FEEDS: list[tuple[str, str]] = [
     # Malware analysis & sandbox intelligence (infostealers targeting crypto)
     ("virustotal_blog", "https://blog.virustotal.com/feeds/posts/default"),
     # Crypto community & DeFi security research
-    ("coinmonks", "https://medium.com/coinmonks/feed"),
-    ("mycrypto_blog", "https://medium.com/mycrypto/feed"),
+    ("coinmonks", "https://medium.com/feed/coinmonks"),
+    ("mycrypto_blog", "https://medium.com/feed/mycrypto"),
     ("defi_security", "https://medium.com/defi-security/feed"),
     ("chainalysis_blog", "https://blog.chainalysis.com/feed"),
+    # --- Added 2026-12-11, each probed live and fresh before it was listed (docs/pipeline-reliability.md) ---
+    # Attack technique frameworks and detection content: what attackers do and how defenders catch it
+    ("mitre_attack", "https://github.com/mitre-attack/attack-stix-data/releases.atom"),
+    ("sigma_rules", "https://github.com/SigmaHQ/sigma/commits/master.atom"),
+    ("nuclei_templates", "https://github.com/projectdiscovery/nuclei-templates/releases.atom"),
+    ("metasploit", "https://github.com/rapid7/metasploit-framework/releases.atom"),
+    ("atomic_red_team", "https://github.com/redcanaryco/atomic-red-team/commits/master.atom"),
+    ("lolbas", "https://github.com/LOLBAS-Project/LOLBAS/commits/master.atom"),
+    ("loldrivers", "https://github.com/magicsword-io/LOLDrivers/commits/main.atom"),
+    ("exploitdb_git", "https://gitlab.com/exploit-database/exploitdb/-/commits/main?format=atom"),
+    # Offensive research and exploit write-ups
+    ("watchtowr", "https://labs.watchtowr.com/rss/"),
+    ("rapid7", "https://www.rapid7.com/blog/rss/"),
+    ("zdi_published", "https://www.zerodayinitiative.com/rss/published/"),
+    ("greynoise", "https://www.greynoise.io/blog/rss.xml"),
+    # Incidents and on-chain security
+    ("rekt", "https://rekt.news/rss.xml"),  # HTTP 500 at probe time; kept for its coverage, health tracking will say
+    ("web3_going_great", "https://www.web3isgoinggreat.com/feed"),
+    ("defihacklabs", "https://github.com/SunWeb3Sec/DeFiHackLabs/commits/main.atom"),
+    ("chainlight", "https://blog.chainlight.io/feed"),
+    ("immunefi_medium", "https://medium.com/feed/immunefi"),
+    ("trm_labs", "https://www.trmlabs.com/resources/blog/rss.xml"),
+    # Cloud, software supply chain and CI
+    ("wiz", "https://www.wiz.io/feed/rss.xml"),
+    ("datadog_seclabs", "https://securitylabs.datadoghq.com/rss/feed.xml"),
+    ("orca", "https://orca.security/resources/blog/feed/"),
+    ("socket", "https://socket.dev/api/blog/feed.atom"),
+    ("stepsecurity", "https://www.stepsecurity.io/blog/rss.xml"),
+    ("jfrog", "https://jfrog.com/blog/feed/"),
+    ("reversinglabs", "https://www.reversinglabs.com/blog/rss.xml"),
+    ("checkmarx", "https://checkmarx.com/feed/"),
+    ("aikido", "https://www.aikido.dev/blog/rss.xml"),
+    ("sonatype", "https://www.sonatype.com/blog/rss.xml"),
+    ("github_seclab", "https://github.blog/tag/github-security-lab/feed/"),
+    # AI agents and prompt injection
+    ("embracethered", "https://embracethered.com/blog/index.xml"),
+    ("simonw_promptinj", "https://simonwillison.net/tags/prompt-injection.atom"),
+    ("owasp_genai", "https://genai.owasp.org/feed/"),
+    ("nvidia_cybersec", "https://developer.nvidia.com/blog/category/cybersecurity/feed/"),
+    # Government and national advisories
+    ("cisa_advisories", "https://www.cisa.gov/cybersecurity-advisories/all.xml"),
+    ("cisa_ics", "https://www.cisa.gov/cybersecurity-advisories/ics-advisories.xml"),
+    ("ic3_psa", "https://www.ic3.gov/PSA/RSS"),
+    ("canada_cyber", "https://www.cyber.gc.ca/api/cccs/rss/v1/get?feed=alerts_advisories&lang=en"),
+    ("ncsc_nz", "https://www.ncsc.govt.nz/rss/news/"),
+    ("jpcert", "https://www.jpcert.or.jp/english/rss/jpcert-en.rdf"),  # RSS 1.0 (RDF)
 ]
 
 _RSS_SECURITY_KEYWORDS = (
@@ -1375,57 +1418,114 @@ def _rss_is_relevant(title: str, description: str) -> bool:
     return any(kw in text for kw in _RSS_SECURITY_KEYWORDS) or _is_fintech_relevant(text)
 
 
-def _rss_feeds_fetch(state: dict) -> tuple[list[CandidateRecord], dict]:
-    """Fetch curated security and fraud/fintech RSS/Atom feeds.
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
 
-    All feeds are public — no authentication or subscription required.
-    Uses stdlib urllib and xml.etree.ElementTree only.
-    Deduplicates by GUID/link; tracks processed_ids per the same
-    convention as all other sources.
-    """
+
+def _child_text(el: Any, name: str) -> str:
+    for child in el:
+        if _local(child.tag) == name:
+            return (child.text or "").strip()
+    return ""
+
+
+def _parse_feed(xml_text: str) -> list[tuple[str, str, str, str]]:
+    """Parse an RSS 2.0, Atom or RSS 1.0 (RDF) document into (guid, title, description, link) tuples.
+
+    Raises ValueError when the text is not a feed at all (an HTML challenge page served with HTTP 200, malformed
+    XML): the caller counts that as a failed request, because a page that is not a feed says nothing about whether
+    there is anything new. Elements are matched by local name, so the namespace a feed uses does not matter."""
     import xml.etree.ElementTree as _ET
 
+    try:
+        root = _ET.fromstring(xml_text)
+    except _ET.ParseError as exc:
+        raise ValueError(f"not a feed (XML parse error: {exc})") from exc
+    kind = _local(root.tag).lower()
+    if kind not in ("rss", "feed", "rdf"):
+        raise ValueError(f"not a feed (root element {kind!r})")
+    items: list[tuple[str, str, str, str]] = []
+    for el in root.iter():
+        name = _local(el.tag)
+        if kind in ("rss", "rdf") and name == "item":
+            title = _child_text(el, "title")
+            desc = _child_text(el, "description")
+            link = _child_text(el, "link")
+            items.append((_child_text(el, "guid") or link, title, desc, link))
+        elif kind == "feed" and name == "entry":
+            title = _child_text(el, "title")
+            desc = _child_text(el, "summary") or _child_text(el, "content")
+            link = ""
+            for child in el:
+                if _local(child.tag) == "link" and child.get("href"):
+                    link = child.get("href", "").strip()
+                    if child.get("rel") in (None, "", "alternate"):
+                        break
+            items.append((_child_text(el, "id") or link, title, desc, link))
+    return items
+
+
+_RSS_WORKERS = 8
+
+
+def _fetch_one_feed(feed: tuple[str, str]) -> tuple[str, str, list[tuple[str, str, str, str]] | None, str]:
+    name, url = feed
+    text, error = http_get_text_ex(url)
+    if text is None:
+        return name, url, None, error or "fetch failed"
+    try:
+        return name, url, _parse_feed(text), ""
+    except ValueError as exc:
+        note_content_failure(f"{url}: {exc}")
+        return name, url, None, scrub_error(f"{url}: {exc}")[:300]
+
+
+def _rss_feeds_fetch(state: dict) -> tuple[list[CandidateRecord], dict]:
+    """Fetch curated security and fraud/fintech RSS/Atom/RDF feeds.
+
+    All feeds are public, no authentication or subscription required. Feeds are fetched concurrently (about 180 of
+    them, sequentially a run could exceed an hour when many time out). Each feed's health is recorded in the
+    committed state file: a feed that fails used to be printed to stderr and skipped, so one that had been dead for
+    months looked the same as one with nothing new. Deduplicates by GUID/link and tracks processed_ids like every
+    other source.
+    """
     new_state = {**state, "last_run": now_iso()}
     processed = set(state.get("processed_ids", []))
     records: list[CandidateRecord] = []
     new_processed = list(processed)
 
-    _ATOM_NS = "http://www.w3.org/2005/Atom"
+    with concurrent.futures.ThreadPoolExecutor(max_workers=_RSS_WORKERS) as pool:
+        results = list(pool.map(_fetch_one_feed, list(_RSS_FEEDS)))
 
-    for feed_name, feed_url in _RSS_FEEDS:
-        try:
-            xml_text = http_get_text(feed_url)
-            if not xml_text:
-                continue
-            root = _ET.fromstring(xml_text)
-        except Exception as exc:
-            print(f"[rss_feeds] failed to fetch/parse {feed_name}: {exc}", file=sys.stderr)
-            continue
-
-        items: list[tuple[str, str, str, str]] = []
-        if root.tag == "rss" or root.tag.endswith("}rss"):
-            for item in root.findall(".//item"):
-                title = (item.findtext("title") or "").strip()
-                desc = (item.findtext("description") or "").strip()
-                link = (item.findtext("link") or "").strip()
-                guid = (item.findtext("guid") or link).strip()
-                items.append((guid, title, desc, link))
+    previous = state.get("feeds", {}) if isinstance(state.get("feeds"), dict) else {}
+    health: dict[str, dict[str, Any]] = {}
+    stamp = now_iso()
+    for name, _url, items, error in results:
+        before = previous.get(name, {}) if isinstance(previous.get(name), dict) else {}
+        if items is None:
+            health[name] = {
+                "last_checked": stamp,
+                "last_ok": before.get("last_ok"),
+                "consecutive_failures": int(before.get("consecutive_failures", 0) or 0) + 1,
+                "failing_since": before.get("failing_since") or stamp,
+                "last_error": error,
+                "items": before.get("items"),
+            }
         else:
-            for entry in root.findall(f".//{{{_ATOM_NS}}}entry"):
-                title_el = entry.find(f"{{{_ATOM_NS}}}title")
-                title = (title_el.text if title_el is not None else "").strip()
-                for tag in (f"{{{_ATOM_NS}}}summary", f"{{{_ATOM_NS}}}content"):
-                    desc_el = entry.find(tag)
-                    if desc_el is not None and desc_el.text:
-                        break
-                desc = (desc_el.text if desc_el is not None else "").strip()
-                link_el = entry.find(f"{{{_ATOM_NS}}}link")
-                link = (link_el.get("href", "") if link_el is not None else "").strip()
-                id_el = entry.find(f"{{{_ATOM_NS}}}id")
-                guid = (id_el.text if id_el is not None else link).strip()
-                items.append((guid, title, desc, link))
+            health[name] = {
+                "last_checked": stamp,
+                "last_ok": stamp,
+                "consecutive_failures": 0,
+                "failing_since": None,
+                "last_error": None,
+                "items": len(items),
+            }
+    failing = sum(1 for h in health.values() if h["consecutive_failures"] > 0)
+    new_state["feeds"] = health
+    new_state["feeds_summary"] = {"configured": len(health), "ok": len(health) - failing, "failing": failing}
 
-        for guid, title, desc, link in items:
+    for feed_name, _url, items, _error in results:
+        for guid, title, desc, link in items or []:
             if not guid or guid in processed:
                 continue
             clean_desc = re.sub(r"<[^>]+>", " ", desc)
@@ -1453,6 +1553,106 @@ def _rss_feeds_fetch(state: dict) -> tuple[list[CandidateRecord], dict]:
     _cap_processed(new_state, 10000)
     new_state["processed_ids"] = new_processed[-10000:]
     return records, new_state
+
+
+_DEFILLAMA_HACKS_URL = "https://api.llama.fi/hacks"
+_DEFILLAMA_FIRST_RUN_DAYS = 90
+_DEFILLAMA_LATER_RUN_DAYS = 365
+
+
+def _now_epoch() -> float:
+    return time.time()
+
+
+def _defillama_severity(amount: Any) -> str:
+    try:
+        value = float(amount)
+    except (TypeError, ValueError):
+        return "medium"
+    if value >= 10_000_000:
+        return "critical"
+    if value >= 1_000_000:
+        return "high"
+    return "medium"
+
+
+def _defillama_hacks_fetch(state: dict) -> tuple[list[CandidateRecord], dict]:
+    """DeFiLlama's hacks database: DeFi and crypto incidents, each labelled with the technique that was used
+    (spot-price manipulation, a leaked hot-wallet key, reentrancy), the loss, the chains and a written account.
+
+    That is "how it was done" and not only "what was affected", which is what the other advisory sources carry.
+    The database holds more than a thousand incidents, so the first run only emits the last 90 days and marks
+    the rest as seen; emitting the history would spend the synthesis budget on years-old incidents."""
+    data = http_get_json(_DEFILLAMA_HACKS_URL)
+    if data is None:
+        return [], state
+    if not isinstance(data, list):
+        note_content_failure(f"{_DEFILLAMA_HACKS_URL}: expected a list of incidents, got {type(data).__name__}")
+        return [], state
+
+    state["last_run"] = now_iso()
+    seen = set(state.get("processed_ids", []))
+    first_run = not seen and not state.get("last_successful_fetch")
+    cutoff = _now_epoch() - (_DEFILLAMA_FIRST_RUN_DAYS if first_run else _DEFILLAMA_LATER_RUN_DAYS) * 86400
+    records: list[CandidateRecord] = []
+    for e in data:
+        if not isinstance(e, dict) or not isinstance(e.get("name"), str):
+            continue
+        date = e.get("date")
+        if not isinstance(date, (int, float)) or isinstance(date, bool):
+            continue
+        sid = f"defillama:{e['defillamaId']}" if e.get("defillamaId") else f"defillama:{e['name']}:{int(date)}"
+        if sid in seen:
+            continue
+        seen.add(sid)
+        state.setdefault("processed_ids", []).append(sid)
+        if date < cutoff:
+            continue
+        technique = e.get("technique") if isinstance(e.get("technique"), str) else None
+        classification = e.get("classification") if isinstance(e.get("classification"), str) else None
+        chains = [c for c in (e.get("chain") or []) if isinstance(c, str)] if isinstance(e.get("chain"), list) else []
+        amount = e.get("amount")
+        when = _dt.datetime.fromtimestamp(date, tz=_dt.timezone.utc).strftime("%Y-%m-%d")
+        parts = [f"{e['name']} suffered a security incident on {when}."]
+        if technique:
+            parts.append(f"Technique: {technique}.")
+        if classification:
+            parts.append(f"Classification: {classification}.")
+        if isinstance(amount, (int, float)) and not isinstance(amount, bool):
+            parts.append(f"Estimated loss: ${int(amount):,} USD.")
+        if chains:
+            parts.append(f"Chains: {', '.join(chains)}.")
+        if isinstance(e.get("targetType"), str):
+            parts.append(f"Target type: {e['targetType']}.")
+        if e.get("returnedFunds"):
+            parts.append(f"Funds returned: {e['returnedFunds']}.")
+        if isinstance(e.get("description"), str) and e["description"].strip():
+            parts.append(e["description"].strip()[:1500])
+        refs = ["https://defillama.com/hacks"]
+        if isinstance(e.get("source"), str) and e["source"].startswith("http"):
+            refs.insert(0, e["source"])
+        language = e.get("language") if isinstance(e.get("language"), str) else None
+        records.append(
+            CandidateRecord(
+                source="defillama_hacks",
+                source_id=sid,
+                fetched_at=now_iso(),
+                title=f"{e['name']}: {technique or classification or 'security incident'}"[:200],
+                description=" ".join(parts),
+                severity=_defillama_severity(amount),
+                cwe=[],
+                languages=[language] if language else [],
+                frameworks=[x for x in (classification, technique) if x],
+                references=refs,
+                raw={k: e.get(k) for k in ("defillamaId", "date", "amount", "chain", "classification", "technique",
+                                           "targetType", "bridgeHack", "returnedFunds")},
+                confidence=0.65 if (technique or classification) else 0.4,
+                proactive=True,
+            )
+        )
+    state["last_successful_fetch"] = now_iso()
+    _cap_processed(state, 5000)
+    return records, state
 
 
 SOURCES: dict[str, dict[str, Any]] = {
@@ -1532,6 +1732,13 @@ SOURCES: dict[str, dict[str, Any]] = {
         "budget_usd_daily": 2.0,
         "proactive": True,
         "description": "Threat/fraud newsletters via email (s3://preston-check-inbound-mail/newsletters/)",
+    },
+    "defillama_hacks": {
+        "fetch": _defillama_hacks_fetch,
+        "poll_seconds": 21600,
+        "budget_usd_daily": 10.0,
+        "proactive": True,
+        "description": "DeFiLlama hacks database: DeFi and crypto incidents labelled with technique, loss and chain",
     },
     "rss_feeds": {
         "fetch": _rss_feeds_fetch,
