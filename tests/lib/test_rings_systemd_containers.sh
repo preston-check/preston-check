@@ -1761,3 +1761,35 @@ r5_judged yes deploy/compose.yml $'x0: &b [*b, *b, *b, *b, *b, *b, *b]\nservices
 r5_finding yes deploy/compose.yml $'services:\n  web:\n    image: x\n    ---\n    privileged: true'
 r5_judged yes deploy/compose.yml $'x-v: &v\n  type: bind\n  source: /var/run/docker.sock\nservices:\n  web:\n    image: x\n    volumes:\n      - <<: *v\n        target: /s'
 r5_judged yes deploy/compose.yml $'x1: &a:x [SYS_ADMIN]\nx2: &a:x [NET_ADMIN]\nservices:\n  web:\n    image: x\n    cap_add: *a:x'
+
+# --- round 6: a comment with a colon after a bare dash, a property alone on its own line, a CRLF continuation ----------------
+# 1. The value line after a bare dash is read without its trailing comment and without looking inside quotes, so a colon in a
+#    comment or in a quoted scalar does not make it a mapping key.
+r6_hdr=$'services:\n  web:\n    image: x\n'
+for r6_v in 'SYS_ADMIN # why: x' '"SYS_ADMIN" # a: b' "'SYS_ADMIN' # note: y" 'SYS_ADMIN #why: x'; do
+  r5_judged yes deploy/compose.yml "${r6_hdr}"$'    cap_add:\n      -\n        '"$r6_v"
+  r5_judged yes deploy/compose.yml "${r6_hdr}"$'    cap_add:\n      - # first\n        '"$r6_v"
+done
+r5_judged yes deploy/compose.yml "${r6_hdr}"$'    security_opt:\n      -\n        seccomp=unconfined # see: the policy'
+r5_judged yes deploy/compose.yml "${r6_hdr}"$'    volumes:\n      -\n        "/var/run/docker.sock:/s" # mount: engine'
+r5_judged no  deploy/compose.yml "${r6_hdr}"$'    cap_add:\n      -\n        CHOWN # why: x'
+r5_judged no  deploy/compose.yml "${r6_hdr}"$'    cap_add:\n      -\n        "CHOWN" # a: b'
+r5_judged yes deploy/compose.yml "${r6_hdr}"$'    volumes:\n      -\n        type: bind\n        source: /var/run/docker.sock\n        target: /s'
+r5_judged yes deploy/compose.yml "${r6_hdr}"$'    volumes:\n      -\n        "type": bind\n        "source": /var/run/docker.sock\n        "target": /s'
+# 2. Node properties on a line of their own keep the dash pending: the value is the next deeper line, and an anchor given
+#    that way cannot be resolved.
+r5_judged yes deploy/compose.yml "${r6_hdr}"$'    cap_add:\n      -\n        &a\n        SYS_ADMIN'
+r5_judged yes deploy/compose.yml "${r6_hdr}"$'    cap_add:\n      -\n        !!str\n        SYS_ADMIN'
+r5_judged yes deploy/compose.yml "${r6_hdr}"$'    cap_add:\n      - &a\n        !!str\n        SYS_ADMIN'
+r5_judged yes deploy/compose.yml "${r6_hdr}"$'    cap_add:\n      -\n        &a # why\n        SYS_ADMIN'
+r5_judged yes deploy/compose.yml "${r6_hdr}"$'    cap_add:\n      -\n        &a\n        !!str\n        # c\n        SYS_ADMIN'
+r5_judged yes deploy/compose.yml "${r6_hdr}"$'    security_opt:\n      -\n        &a\n        seccomp=unconfined'
+r5_judged no  deploy/compose.yml "${r6_hdr}"$'    cap_add:\n      -\n        &a\n        CHOWN'
+r5_judged yes deploy/compose.yml $'services:\n  web:\n    image: x\n    cap_add:\n      -\n        &a\n        SYS_ADMIN\n  db:\n    image: y\n    cap_add: [*a]'
+# 3. A command continued over lines in a file with CRLF line endings is read like the same file with LF.
+for r6_rt in 'docker' '"$RT"' 'sudo docker'; do
+  r5_judged yes scripts/run.sh "$r6_rt \\"$'\r\n'"  run \\"$'\r\n'"  --privileged \\"$'\r\n'"  img"$'\r'
+  r5_judged yes scripts/run.sh "$r6_rt \\"$'\r\n'"  run \\"$'\r\n'"  -u root img"$'\r'
+  r5_judged yes scripts/run.sh "$r6_rt run \\"$'\r\n'"  --privileged \\"$'\r\n'"  img"$'\r'
+  r5_judged no  scripts/run.sh "$r6_rt \\"$'\r\n'"  run \\"$'\r\n'"  --rm \\"$'\r\n'"  img"$'\r'
+done

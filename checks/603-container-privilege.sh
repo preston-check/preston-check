@@ -880,12 +880,30 @@ function docreset(   m) {
 # is the content of the list item, whether it is a scalar, a flow collection or an alias. A deeper line that is itself a key or a
 # nested dash is read as it always was.
 function bareitem(x) { x = vprops(x); sub(/^[ \t]*(#.*)?$/, "", x); return (x == "") }
-function barecontent(b) { return (b !~ /:([ \t]|$)/ && b !~ /^[?:]([ \t]|$)/ && b !~ /^-([ \t]|$)/ && b !~ /^#/) }
+# The value line under a bare dash, as opposed to a key line of a mapping: the comment is removed first (a colon in a comment is
+# not a key), and a quoted scalar is a key only when a colon follows its closing quote.
+function barecontent(b,   t, sq, sf, c, i, n) {
+  sq = FQS; sf = FPV; FQS = 0; FPV = ""; t = stripc(b); FQS = sq; FPV = sf
+  if (t == "" || t ~ /^[?:]([ \t]|$)/ || t ~ /^-([ \t]|$)/) return 0
+  c = substr(t, 1, 1)
+  if (c == DQ || c == SQ) {
+    n = length(t)
+    for (i = 2; i <= n; i++) {
+      if (c == DQ && substr(t, i, 1) == "\\") { i++; continue }
+      if (substr(t, i, 1) == c) { if (c == SQ && substr(t, i + 1, 1) == SQ) { i++; continue } break }
+    }
+    return (substr(t, i + 1) !~ /^[ \t]*:([ \t]|$)/)
+  }
+  return (t !~ /:([ \t]|$)/)
+}
 function blk(line, st, loc,   n, item, body, n2, b2, x, kk, rv, raw, m, kb, rl, vv, an, wb) {
   n = length(line) - length(st)
   item = 0; body = st; n2 = n
   wb = bare; bare = -1
   if (body ~ /^-([ \t]|$)/) { item = 1; b2 = body; sub(/^-[ \t]*/, "", b2); n2 = n + (length(body) - length(b2)); body = b2; lkv = 0; if (bareitem(b2)) bare = n }
+  # Node properties (an anchor, a tag) or a comment alone on a line below a bare dash leave the dash pending: its value is a
+  # later line, and an anchor given this way is not resolved.
+  else if (wb >= 0 && n > wb && bareitem(body)) { if (VAN != "") anchorset(VAN, "x", ""); bare = wb; return }
   else if (wb >= 0 && n > wb && (flowtext(body) != "" || barecontent(body))) { item = 1; n = wb; n2 = length(line) - length(st) }
   # A new item ends every key the previous item opened, so a flow collection in it is not read under a key left over from there.
   if (item) for (m in K) if (m + 0 > n) delete K[m]
@@ -1035,7 +1053,7 @@ _ct_rx2="(^|[[:space:]])[\"']?(run|create)[\"']?[[:space:]](.*[[:space:]])?$CT_F
 _ct_rx3="(^|[[:space:]])[\"']?(run|create)[\"']?[[:space:]].*(docker|podman|containerd)\\.sock"
 # A command continued over lines can carry run or create on one line and the flag on a later one, so a line that has run or create
 # and ends in a backslash selects the file too; the awk pass joins the lines and decides.
-_ct_rx4="(^|[[:space:]])[\"']?(run|create)[\"']?([[:space:]].*)?\\\\\$"
+_ct_rx4="(^|[[:space:]])[\"']?(run|create)[\"']?([[:space:]].*)?\\\\[[:space:]]*\$"
 RUN_FILES="$(_pq_files -i "$_ct_rx1|$_ct_rx2|$_ct_rx3|$_ct_rx4" "${_PQ_CODE[@]}" "${_PQ_CONF[@]}" --include='*.mk' | grep -vE '(^|/)Dockerfile[^/]*$' || true)"
 _ct_loose=""
 for _ct_w in $CT_SCALAR_KEYS $CT_LIST_KEYS $CT_CONTEXT_KEYS $CT_SOCKET_WORDS; do
