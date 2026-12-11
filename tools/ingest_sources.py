@@ -1212,6 +1212,8 @@ _RSS_FEEDS: list[tuple[str, str]] = [
     ("sift", "https://www.sift.com/blog/rss"),
     ("finextra_security", "https://www.finextra.com/rss/channel.aspx?channel=security"),
     # Developer / supply chain security
+    ("assetnote", "https://blog.assetnote.io/feed.xml"),
+    ("threatpost", "https://threatpost.com/feed/"),
     ("sysdig", "https://sysdig.com/blog/feed/"),
     ("halborn_2", "https://halborn.com/blog/feed/"),
     ("securityboulevard", "https://securityboulevard.com/feed/"),
