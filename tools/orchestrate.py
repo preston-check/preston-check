@@ -11,10 +11,11 @@ Pipeline order:
   2. Synthesize candidates from correlated records (tools/synthesize.py)
   3. For each synthesized candidate:
      a. sandbox_validate → reject on fail
-     b. validate_candidate (TPR/FPR/stability) → reject on fail
-     c. adversarial_loop → reject on evasion success
-     d. attest sign → write attestation JSON to attestations/
-     e. move check from .preston-check/candidates/ → checks/community/accepted/
+     b. lint (strict shellcheck + tools/lint-check.sh) → reject on fail, before any model spend
+     c. validate_candidate (TPR/FPR/stability) → reject on fail
+     d. adversarial_loop → reject on evasion success
+     e. attest sign → write attestation JSON to attestations/
+     f. move check from .preston-check/candidates/ → checks/community/accepted/
   4. Emit summary JSON for the workflow to publish in PR body
 
 Kill switch: env var PRESTON_AUTOMERGE_ENABLED must be "true". If
@@ -68,6 +69,38 @@ CANDIDATES_DIR = ROOT / ".preston-check" / "candidates"
 
 def _run(cmd: list[str], capture: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=capture, text=True, cwd=ROOT)
+
+
+def _first_lines(text: str) -> str:
+    return " | ".join(ln.strip() for ln in text.splitlines() if ln.strip())[:600]
+
+
+def _gate_lint(check_path: Path) -> dict[str, Any]:
+    """The two checks the workflow's lint step applies after promotion (strict shellcheck, then tools/lint-check.sh),
+    applied to one candidate before it. Run only afterwards, one unlintable model-written check failed the whole run
+    and discarded every good promotion beside it. The workflow step stays as the backstop for what lands.
+
+    lint-check.sh runs sandbox_validate.py under the `python3` on PATH, which falls back to a much stricter regex mode
+    without bashlex, so it is given the interpreter orchestrate itself runs under.
+    """
+    reasons: list[str] = []
+    shellcheck = shutil.which("shellcheck")
+    if shellcheck:
+        res = _run([shellcheck, "-S", "warning", str(check_path)])
+        if res.returncode != 0:
+            reasons.append("shellcheck: " + _first_lines(res.stdout + res.stderr))
+    env = {**os.environ, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}"}
+    res = subprocess.run(
+        ["bash", str(TOOLS / "lint-check.sh"), str(check_path)],
+        capture_output=True, text=True, cwd=ROOT, env=env,
+    )
+    if res.returncode != 0:
+        reasons.append("lint-check: " + _first_lines(res.stdout + res.stderr))
+    return {
+        "pass": not reasons,
+        "reasons": reasons,
+        "shellcheck": "run" if shellcheck else "not installed here; the workflow lint step installs and runs it",
+    }
 
 
 def _gate_sandbox(check_path: Path) -> dict[str, Any]:
@@ -220,6 +253,13 @@ def process_candidate(
     summary["sandbox"] = sandbox
     if not sandbox.get("pass"):
         summary["outcome"] = "rejected:sandbox"
+        _route_to_retry(candidate_check, summary)
+        return summary
+
+    lint = _gate_lint(candidate_check)
+    summary["lint"] = lint
+    if not lint.get("pass"):
+        summary["outcome"] = "rejected:lint"
         _route_to_retry(candidate_check, summary)
         return summary
 

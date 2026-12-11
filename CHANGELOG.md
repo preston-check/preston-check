@@ -56,6 +56,13 @@ state (queue, per-feed health, drift report) was lost with a green run. They now
 concurrent pushes, fails loudly), guarded by `inv.state-push-not-swallowed`. A newly listed feed queues its newest ten items and marks
 its back catalogue seen (the first run had queued 2,203 candidates).
 
+### Fixed — One lint-failing generated check discarded a whole orchestrate run
+
+The workflow's lint step ran after orchestrate had promoted the run's checks, so one model-written check with an unused variable
+(SC2034, run 48720280803) failed the run and discarded the good promotions beside it. Strict shellcheck and `tools/lint-check.sh`
+now run per candidate inside orchestrate, right after the sandbox gate and before any model spend: that candidate alone is
+rejected (`rejected:lint`, retry queue) and the rest continue. The workflow step remains as the backstop.
+
 ### Added — More threat-intelligence sources, and per-feed health
 
 The RSS source had 151 feeds, 31 of which (21 percent) produced nothing usable (closed, moved, or an HTML page served with HTTP 200),

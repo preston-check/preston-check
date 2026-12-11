@@ -1255,5 +1255,36 @@ renderer), <code>CorroborationTests</code> (one definition, both
 predicates over a table) and <code>HeaderIntegrityTests</code>; nine of
 the new tests fail on the previous code and the rest pin behaviour that
 must not change.</p>
+<p>Dispatching the orchestrate workflow to watch the merged change run
+(run 48720280803) showed it working as intended on the corroborated
+path: five records synthesized, two promoted through their provenance
+sidecars, three rejected at validation. The run still failed, in the
+<code>Lint generated checks</code> step, and that failure is separate
+from this change: one model-written check
+(<code>1804-cve-2026-137097-strict.sh</code>) carried an unused variable
+(SC2034), and because the step runs after orchestrate has already
+promoted the run’s checks, that one rejection failed the whole run and
+discarded the two good promotions with it. Two of the last thirty runs
+ended this way (seventeen of the other failures were the stuck
+promotion-PR mode closed on 9 December, and three scheduled runs have
+succeeded since). The same two checks, strict
+<code>shellcheck -S warning</code> and <code>tools/lint-check.sh</code>,
+now run as a gate on each candidate inside
+<code>orchestrate.process_candidate</code>, directly after the sandbox
+gate and before validation and the adversarial round, so a candidate
+that cannot pass lint is rejected as <code>rejected:lint</code>, routed
+to the retry queue on its own, and costs no model spend. The workflow
+step stays as the backstop for whatever lands.
+<code>lint-check.sh</code> is run under the interpreter orchestrate
+itself uses, because without <code>bashlex</code> on <code>PATH</code>
+its sandbox step falls back to a stricter regex mode that rejects checks
+CI accepts. If <code>shellcheck</code> is not installed where
+orchestrate runs, the gate says so in the candidate’s summary rather
+than passing silently, and the workflow step installs and runs it.
+Mechanism: <code>LintGateTests</code> (a clean check passes, the
+unused-variable check fails on SC2034, a check without required metadata
+fails, a missing <code>shellcheck</code> is reported, a lint failure
+stops the candidate before validation, and one failing candidate does
+not stop the next one); all seven fail on the previous code.</p>
 </body>
 </html>
