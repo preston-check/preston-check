@@ -653,6 +653,33 @@ rm -rf "$vr"
 rg_fn() { awk '/^function nrm\(/{on=1} on{print} on && /^function sockbad\(/{inb=1} inb && /^}$/{exit}' "$1"; }
 assert "P-603 the two awk programs carry the same nrm and sockbad" "$([[ -n "$(rg_fn "$CT")" && "$(awk "/^AWK_RUN='/{on=1} /^AWK_YAML='/{on=0} on" "$CT" | awk '/^function nrm\(/{on=1} on{print} on && /^function sockbad\(/{inb=1} inb && /^}$/{exit}')" == "$(awk "/^AWK_YAML='/{on=1} on" "$CT" | awk '/^function nrm\(/{on=1} on{print} on && /^function sockbad\(/{inb=1} inb && /^}$/{exit}')" ]] && echo yes || echo no)" "yes"
 
+# The same comparison against a pinned list, so it does not depend on which Docker (if any) runs the tests. RAN 2026-12-11:
+# `docker run --help` of Docker CLI 24.0.9, 25.0.5, 26.1.4, 27.5.1, 28.0.4, 28.1.1, 28.3.3, 28.4.0, 28.5.2, 29.10.2 (the docker:<version>-cli images, no daemon),
+# 105 distinct options, and no option changes between taking a value and not taking one across them. The local
+# comparison below failed on a CI runner whose older CLI still lists --kernel-memory, which the table lacked; the Windows-only
+# --cpu-count, --cpu-percent, --io-maxbandwidth and --io-maxiops were absent too. All five take a value.
+ct_pinned_opts="
+  add-host annotation attach blkio-weight blkio-weight-device cap-add cap-drop cgroup-parent cgroupns cidfile
+  cpu-count cpu-percent cpu-period cpu-quota cpu-rt-period cpu-rt-runtime cpu-shares cpus cpuset-cpus
+  cpuset-mems detach detach-keys device device-cgroup-rule device-read-bps device-read-iops device-write-bps
+  device-write-iops disable-content-trust dns dns-option dns-search domainname entrypoint env env-file expose
+  gpus group-add health-cmd health-interval health-retries health-start-interval health-start-period
+  health-timeout help hostname init interactive io-maxbandwidth io-maxiops ip ip6 ipc isolation kernel-memory
+  label label-file link link-local-ip log-driver log-opt mac-address memory memory-reservation memory-swap
+  memory-swappiness mount name network network-alias no-healthcheck oom-kill-disable oom-score-adj pid
+  pids-limit platform privileged publish publish-all pull quiet read-only restart rm runtime security-opt
+  shm-size sig-proxy stop-signal stop-timeout storage-opt sysctl tmpfs tty ulimit umask use-api-socket user
+  userns uts volume volume-driver volumes-from workdir
+"
+ct_pinned_missing=""
+for o in $ct_pinned_opts; do grep -qF -- " --$o " "$CT" || ct_pinned_missing="$ct_pinned_missing --$o"; done
+assert "P-603 the closed option table covers every docker run option listed by Docker CLI 24 to 29" "${ct_pinned_missing:-none}" "none"
+for ct_o in cpu-count cpu-percent io-maxbandwidth io-maxiops kernel-memory; do
+  run U no "docker run --$ct_o 4 img"
+  run R yes "docker run --$ct_o 4 --privileged img"
+  run R yes "docker run --$ct_o=4 --privileged img"
+done
+
 # The closed option table must cover every option the Docker CLI lists, so a new release cannot slip an option past it.
 if command -v docker >/dev/null 2>&1 && docker run --help >/dev/null 2>&1; then
   ct_opts="$(docker run --help 2>&1 | grep -oE '^ +(-[A-Za-z], )?--[a-z0-9-]+' | grep -oE -- '--[a-z0-9-]+')"
