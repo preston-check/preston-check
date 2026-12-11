@@ -1452,3 +1452,110 @@ ct_case U yes scripts/run.sh 'nerdctl run --ipfs-address x img'
 ct_all_judged scripts/run.sh 'nerdctl run --rm img'
 ct_all_judged scripts/run.sh 'docker run --rm img && nerdctl run --rm img2'
 ct_judge scripts/run.sh '"nerdctl" run --rm --privileged img' 1 1
+
+# 6. The category, not the examples: every audited key against every way YAML lets it be written. A cell must end in a finding;
+#    the explicit-key form (? key) is the one this reader does not model, so there it must end in "not judged" (never a PASS).
+nl=$'\n'
+ct_notclean() { # <file> <content>: not a clean pass; a finding, an unreadable value or a candidate not judged
+  local d out bad
+  d="$(rg_tree)"; printf '%s\n' "$2" | rg_put "$d" "$1"
+  out="$(rg_full "$CT" "$d")"
+  bad="$(printf '%s\n' "$out" | grep -cE '^REC:PASS\|P-603 (Compose|Kubernetes)')"
+  assert "P-603 table, never clean: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-90)" "$bad" "0"
+  rm -rf "$d"
+}
+# A Compose scalar key with a weak value, in each form.
+ct_table_scalar_c() { # <key> <value>
+  local k="$1" v="$2" h=$'services:\n  app:\n    image: x\n'
+  ct_case C yes deploy/compose.yaml "$h    $k: $v"
+  ct_case C yes deploy/compose.yaml "$h    \"$k\": $v"
+  ct_case C yes deploy/compose.yaml "$h    '$k': $v"
+  ct_case C yes deploy/compose.yaml "$h    &a $k: $v"
+  ct_case C yes deploy/compose.yaml "$h    !!str $k: $v"
+  ct_case C yes deploy/compose.yaml "$h    $k: \"$v\""
+  ct_case C yes deploy/compose.yaml "$h    $k: &q $v"
+  ct_case C yes deploy/compose.yaml "$h    $k:${nl}      $v"
+  ct_case C yes deploy/compose.yaml "$h    $k: |-${nl}      $v"
+  ct_case C yes deploy/compose.yaml "$h    $k: >-${nl}      $v"
+  ct_case C yes deploy/compose.yaml "services:${nl}  app: {image: x, $k: $v}"
+  ct_case C yes deploy/compose.yaml "$h    <<: {$k: $v}"
+  ct_case C yes deploy/compose.yaml "x-v: &v $v${nl}services:${nl}  app:${nl}    image: x${nl}    $k: *v"
+  ct_notclean deploy/compose.yaml "$h    ? $k${nl}    : $v"
+}
+ct_table_scalar_c privileged true
+ct_table_scalar_c network_mode host
+ct_table_scalar_c pid host
+ct_table_scalar_c ipc host
+ct_table_scalar_c use_api_socket true
+ct_table_scalar_c user root
+# A Kubernetes scalar key with a weak value, pod-level and container-level.
+ct_table_scalar_k() { # <key> <value> <pod|ctr>
+  local k="$1" v="$2" h ind
+  if [[ "$3" == pod ]]; then h=$'apiVersion: v1\nkind: Pod\nspec:\n'; ind="  "; else h=$'apiVersion: v1\nkind: Pod\nspec:\n  containers:\n    - name: a\n      securityContext:\n'; ind="        "; fi
+  ct_case K yes deploy/pod.yaml "$h$ind$k: $v"
+  ct_case K yes deploy/pod.yaml "$h$ind\"$k\": $v"
+  ct_case K yes deploy/pod.yaml "$h$ind&a $k: $v"
+  ct_case K yes deploy/pod.yaml "$h$ind!!str $k: $v"
+  ct_case K yes deploy/pod.yaml "$h$ind$k: |-${nl}$ind  $v"
+  ct_case K yes deploy/pod.yaml "$h$ind$k: >-${nl}$ind  $v"
+  ct_case K yes deploy/pod.yaml "$h$ind$k:${nl}$ind  $v"
+  ct_case K yes deploy/pod.yaml "$h$ind<<: {$k: $v}"
+  ct_case K yes deploy/pod.yaml "x-v: &v $v${nl}$h$ind$k: *v"
+  ct_notclean deploy/pod.yaml "$h$ind? $k${nl}$ind: $v"
+}
+ct_table_scalar_k hostNetwork true pod
+ct_table_scalar_k hostPID true pod
+ct_table_scalar_k hostIPC true pod
+ct_table_scalar_k privileged true ctr
+ct_table_scalar_k runAsUser 0 ctr
+ct_table_scalar_k runAsNonRoot false ctr
+ct_table_scalar_k allowPrivilegeEscalation true ctr
+# A Compose list key holding a weak entry, in each form.
+ct_table_list_c() { # <key> <value>
+  local k="$1" v="$2" h=$'services:\n  app:\n    image: x\n'
+  ct_case C yes deploy/compose.yaml "$h    $k:${nl}      - $v"
+  ct_case C yes deploy/compose.yaml "$h    $k:${nl}    - $v"
+  ct_case C yes deploy/compose.yaml "$h    $k: [\"$v\"]"
+  ct_case C yes deploy/compose.yaml "$h    $k:${nl}      [\"$v\"]"
+  ct_case C yes deploy/compose.yaml "$h    \"$k\":${nl}      - $v"
+  ct_case C yes deploy/compose.yaml "$h    &a $k:${nl}      - $v"
+  ct_case C yes deploy/compose.yaml "$h    !!str $k:${nl}      - $v"
+  ct_case C yes deploy/compose.yaml "$h    $k:${nl}      - |-${nl}        $v"
+  ct_case C yes deploy/compose.yaml "$h    $k:${nl}      - \"$v\""
+  ct_case C yes deploy/compose.yaml "x-l: &l [\"$v\"]${nl}services:${nl}  app:${nl}    image: x${nl}    $k: *l"
+  ct_case C yes deploy/compose.yaml "x-l: &l${nl}  - $v${nl}services:${nl}  app:${nl}    image: x${nl}    $k: *l"
+  ct_case C yes deploy/compose.yaml "services:${nl}  app: {image: x, $k: [\"$v\"]}"
+  ct_case C yes deploy/compose.yaml "$h    <<: {$k: [\"$v\"]}"
+  ct_notclean deploy/compose.yaml "$h    ? $k${nl}    : [\"$v\"]"
+}
+ct_table_list_c cap_add SYS_ADMIN
+ct_table_list_c cap_add ALL
+ct_table_list_c security_opt seccomp=unconfined
+ct_table_list_c security_opt apparmor=unconfined
+ct_table_list_c security_opt no-new-privileges:false
+ct_table_list_c volumes /var/run/docker.sock:/s
+ct_table_list_c volumes /run/containerd/containerd.sock:/s
+# The Kubernetes capability list and hostPath, in each form.
+ct_table_k8s_lists() {
+  local h=$'apiVersion: v1\nkind: Pod\nspec:\n  containers:\n    - name: a\n      securityContext:\n        capabilities:\n' k v
+  for v in SYS_ADMIN ALL NET_ADMIN SYS_PTRACE SYS_MODULE; do
+    ct_case K yes deploy/pod.yaml "$h          add:${nl}            - $v"
+    ct_case K yes deploy/pod.yaml "$h          add: [$v]"
+    ct_case K yes deploy/pod.yaml "$h          add:${nl}            [$v]"
+    ct_case K yes deploy/pod.yaml "$h          \"add\": [\"$v\"]"
+    ct_case K yes deploy/pod.yaml "$h          &a add: [$v]"
+    ct_case K yes deploy/pod.yaml "$h          add:${nl}            - |-${nl}              $v"
+    ct_case K yes deploy/pod.yaml "$h          { add: [$v] }"
+    ct_case K yes deploy/pod.yaml "x-l: &l [$v]${nl}${h}          add: *l"
+  done
+  h=$'apiVersion: v1\nkind: Pod\nspec:\n  volumes:\n    - name: s\n'
+  for v in /var/run/docker.sock /run/podman/podman.sock /run/containerd/containerd.sock /var/run /run; do
+    ct_case K yes deploy/pod.yaml "$h      hostPath:${nl}        path: $v"
+    ct_case K yes deploy/pod.yaml "$h      hostPath:${nl}        \"path\": \"$v\""
+    ct_case K yes deploy/pod.yaml "$h      hostPath:${nl}        path: |-${nl}          $v"
+    ct_case K yes deploy/pod.yaml "$h      hostPath: {path: $v}"
+    ct_case K yes deploy/pod.yaml "$h      hostPath:${nl}        {path: $v}"
+    ct_case K yes deploy/pod.yaml "$h      &a hostPath:${nl}        path: $v"
+  done
+}
+ct_table_k8s_lists
