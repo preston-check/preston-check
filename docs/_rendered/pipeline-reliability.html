@@ -1126,7 +1126,13 @@ telemetry aggregation). They now push through
 <code>tools/push-state.sh</code>, which rebases over concurrent pushes,
 replaying the run’s own commit so its per-source state wins and the
 derived <code>correlated.json</code> is its own, and exits non-zero with
-a message that the state was not saved when it cannot push. Mechanisms:
+a message that the state was not saved when it cannot push. It is not a
+way to put unreviewed code on master either: workflows can be dispatched
+from any ref, and replaying a feature branch’s commits would succeed
+where a plain push is rejected, so the script refuses unless it runs on
+the target branch, exactly one commit is ahead (the run’s own state
+commit) and every path that commit changes matches a pattern the calling
+workflow declares, checked again after every rebase. Mechanisms:
 <code>tests/lib/test_push_state.sh</code> uses a real bare remote and
 two real clones and includes the reproduction of the old behaviour, and
 the quality-gate invariant <code>inv.state-push-not-swallowed</code>
