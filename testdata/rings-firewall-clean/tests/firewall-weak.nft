@@ -1,0 +1,4 @@
+# Test code that uses every open-default pattern on purpose; the checks exclude tests/.
+table inet filter {
+  chain input { type filter hook input priority filter; policy accept; counter accept; }
+}

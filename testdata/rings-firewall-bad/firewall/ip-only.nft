@@ -1,0 +1,7 @@
+# Fixture: an input chain that exists only for IPv4, with nothing for IPv6.
+table ip filter {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    ct state established,related accept
+  }
+}

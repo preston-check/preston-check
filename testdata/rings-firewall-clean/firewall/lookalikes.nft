@@ -1,0 +1,32 @@
+# Things that resemble an open default and are not.
+# A table flagged dormant hooks nothing, so its policy accept is not counted.
+table inet parked {
+  flags dormant;
+  chain input {
+    type filter hook input priority filter; policy accept;
+  }
+}
+
+# Not input or forward: a NAT hook accepts by design.
+table ip nat {
+  chain prerouting {
+    type nat hook prerouting priority dstnat; policy accept;
+  }
+}
+
+# Conditional accepts, a set whose braces sit inside a rule, a commented-out policy, and a quoted string that
+# holds a brace and a hash.
+table inet guarded {
+  chain input {
+    type filter hook input priority filter;
+    # policy accept
+    policy drop;
+    iif "lo" accept
+    ct state established,related accept
+    ip saddr { 192.0.2.0/24, 198.51.100.0/24 } tcp dport 22 accept
+    log prefix "in-drop #{1}: " level info
+  }
+  chain output {
+    type filter hook output priority filter; policy accept;
+  }
+}
