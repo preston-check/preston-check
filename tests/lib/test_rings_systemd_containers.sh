@@ -1559,3 +1559,6 @@ ct_table_k8s_lists() {
   done
 }
 ct_table_k8s_lists
+# Prose that merely contains the words is not a command: a metadata sentence, a help text, a flag with no run, create or runtime.
+ct_all_judged scripts/run.sh $'cat <<EOF\ncommands that run code in Dockerfiles, scripts and CI\n  --privileged   show what a privileged container may touch\nEOF\ndocker run --rm img'
+ct_all_judged scripts/run.sh $'usage() { echo "options: --privileged --cap-add"; }\ndocker run --rm img'

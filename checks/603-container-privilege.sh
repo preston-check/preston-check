@@ -4,7 +4,7 @@
 schema_version: 1
 id: P-603
 name: Container Privilege
-description: Reads docker and podman run commands in shell scripts, Makefiles and CI definitions, Compose files and Kubernetes pod specs, and reports explicit privilege that widens what a container can touch. Privileged mode; a container runtime socket mounted (docker.sock, podman.sock, containerd.sock, or any directory that holds one, after resolving repeated slashes, dot and dot-dot; the -v form, the --mount form with its case-insensitive keys and the src alias, Compose long syntax and a Kubernetes hostPath; and docker's --use-api-socket); the host network, process or IPC namespace; an explicit root user (a plain decimal non-zero uid is the only form read as non-root, and a user name is never reported because the image decides what it means); added capabilities that amount to control of the host (SYS_ADMIN, ALL, NET_ADMIN, SYS_PTRACE, SYS_MODULE); and security options that switch the defaults off (seccomp or apparmor unconfined, no-new-privileges false, --read-only=false, allowPrivilegeEscalation true). A docker run command line is read with a closed option table taken from the Docker CLI: an option the table does not know, a shell expansion or glob before the image, a wrapper such as sh -c, env or xargs, or a global option before the subcommand makes the command unreadable, and it is reported as unreadable instead of guessed, because an unknown option that takes a value decides where the image name is and can hide every flag after it. Attached short-flag values are read as docker reads them (-u=0 and -v=SRC:DST lose one leading equals sign), a mount source that starts with an expansion of the project or home directory is judged by what follows the expansion, YAML anchors, tags and comments are stripped from values, and flow collections ({...} and [...]) are parsed; a flow value that cannot be parsed under an audited key is reported as unreadable, never judged clean. A missing hardening flag (--read-only, --cap-drop, --user) is not reported: the image or the runtime may supply it and a file cannot show that.
+description: Reads docker, podman and nerdctl run commands in shell scripts, Makefiles and CI definitions, Compose files and Kubernetes pod specs, and reports explicit privilege that widens what a container can touch. Privileged mode; a container runtime socket mounted (docker.sock, podman.sock, containerd.sock, or any directory that holds one, after resolving repeated slashes, dot and dot-dot; the -v form, the --mount form with its case-insensitive keys and the src alias, Compose long syntax and a Kubernetes hostPath; and docker's --use-api-socket); the host network, process or IPC namespace; an explicit root user (a plain decimal non-zero uid is the only form read as non-root, and a user name is never reported because the image decides what it means); added capabilities that amount to control of the host (SYS_ADMIN, ALL, NET_ADMIN, SYS_PTRACE, SYS_MODULE); and security options that switch the defaults off (seccomp or apparmor unconfined, no-new-privileges false, --read-only=false, allowPrivilegeEscalation true). A docker run command line is read with a closed option table taken from the Docker CLI: an option the table does not know, a shell expansion or glob before the image, a wrapper such as sh -c, env or xargs, or a global option before the subcommand makes the command unreadable, and it is reported as unreadable instead of guessed, because an unknown option that takes a value decides where the image name is and can hide every flag after it. Attached short-flag values are read as docker reads them (-u=0 and -v=SRC:DST lose one leading equals sign), a mount source that starts with an expansion of the project or home directory is judged by what follows the expansion, YAML anchors, tags and comments are stripped from values and from keys, and flow collections ({...} and [...]) are parsed, including one that starts on the line after its key; the text of a block scalar (| or >) under an audited key or in an audited list is judged line by line; an alias (*name) is judged as the anchored plain value, one-line flow collection or block sequence it stands for, and a merge key (<<) brings in settings that are judged where they are written; a value that cannot be parsed, or an alias that cannot be resolved, under an audited key is reported as unreadable, never judged clean. A command line is accounted for per command: every command that names a runtime with run or create, or carries a flag that widens a container (--privileged, --cap-add, --security-opt, --use-api-socket, a host namespace, a runtime socket mounted), must be judged on its own, whether or not its runtime is a name this check recognises. The audited YAML keys, the runtimes and those flags are lists defined once at the top of the check. A missing hardening flag (--read-only, --cap-drop, --user) is not reported: the image or the runtime may supply it and a file cannot show that.
 category: infra-scan
 severity: high
 languages: any
@@ -347,6 +347,12 @@ function scan(s,   ls, candl, g, ncand, unj, ok) {
   }
 }
 function hasrt(w,   i, lw) { lw = tolower(w); for (i = 1; i <= nrt; i++) if (index(lw, RTN[i]) > 0) return 1; return 0 }
+# A word that stands for a runtime: the name itself, a path ending in it, or a variable expansion that holds it ($DOCKER).
+function rtish(w,   lw) {
+  if (isrt(w)) return 1
+  lw = w; sub(/^[`(]+/, "", lw)
+  return (substr(lw, 1, 1) == "$" && hasrt(lw))
+}
 function isrt(w,   i, n) {
   for (i = 1; i <= nrt; i++) {
     if (w == RTN[i]) return 1
@@ -364,24 +370,31 @@ function dflag(w, k,   lw) {
   if (k > 1 && !TS[k - 1] && (T[k - 1] == "-v" || T[k - 1] == "--volume" || T[k - 1] == "--mount") && lw ~ /(docker|podman|containerd)\.sock/) return 1
   return 0
 }
-function segmentise(   k, g, w, f, dis) {
+function segmentise(   k, g, w, f, dis, j) {
   g = 1
   for (k = 1; k <= nt; k++) { SG[k] = g; if (TS[k]) g++ }
   nseg = g
-  for (g = 1; g <= nseg; g++) { SCAND[g] = 0; SJ[g] = 0; SRT[g] = 0; SRN[g] = 0; SDF[g] = 0; SFT[g] = 0 }
+  for (g = 1; g <= nseg; g++) { SCAND[g] = 0; SJ[g] = 0; SADJ[g] = 0; SRT[g] = 0; SRN[g] = 0; SDF[g] = 0; SFT[g] = 0 }
   for (k = 1; k <= nt; k++) {
     if (TS[k]) continue
     g = SG[k]; w = T[k]
     if (!SFT[g]) SFT[g] = k
-    if (hasrt(w)) SRT[g] = 1
+    if (rtish(w)) {
+      SRT[g] = 1
+      j = k + 1
+      if (j <= nt && !TS[j] && T[j] == "container") j++
+      if (j <= nt && !TS[j] && (T[j] == "run" || T[j] == "create")) SADJ[g] = 1
+    }
     if (!TQ[k] && (w == "run" || w == "create")) SRN[g] = 1
     if (!TQ[k] && dflag(w, k)) SDF[g] = 1
   }
+  # A runtime directly followed by run or create is a candidate; so is a command with a flag that widens a container when it
+  # also has a run or create word or names a runtime (a flag alone, as in a help text, is not a command).
   for (g = 1; g <= nseg; g++) {
     if (!SFT[g]) continue
     f = T[SFT[g]]; if (length(f) > 1) sub(/^[@+-]+/, "", f)
     dis = (f == "echo" || f == "printf" || f == "cat" || f == "grep" || f == "man" || f == "type" || f == "which" || f == "alias" || f == "help" || f == "read")
-    SCAND[g] = (!dis && ((SRT[g] && SRN[g]) || SDF[g]))
+    SCAND[g] = (!dis && (SADJ[g] || (SDF[g] && (SRN[g] || SRT[g]))))
   }
 }
 function scan1(s,   i, j, k, cs, w, pc, loc) {
@@ -443,9 +456,12 @@ END { if (BAD) exit 2; if (acc != "") scan(acc) }
 '
 
 # Compose and Kubernetes: a line-based reader with an indentation stack. Explicit privilege is reported where it is
-# written, so YAML anchors and merge keys (<<: *profile) are not expanded: nothing absent is judged, and a weak line in an
-# anchor is still a weak line. (A service that merges a weak anchor and then overrides it locally is reported at the
-# anchor; the override is not followed.) Output: C file:line (Compose-style key), K file:line (Kubernetes-style key).
+# written, so a block mapping behind an anchor is not expanded where a merge key (<<: *profile) brings it in: a weak line in
+# an anchor is still a weak line, reported at the anchor. (A service that merges a weak anchor and then overrides it locally
+# is reported at the anchor; the override is not followed.) An alias that stands where a value is read (privileged: *p,
+# cap_add: *caps) is different: the weak value exists only at the anchor, so it is resolved when the anchor is a plain value,
+# a one-line flow collection or a block sequence of plain items, and reported as unreadable otherwise.
+# Output: C file:line (Compose-style key), K file:line (Kubernetes-style key), U (a value that could not be read).
 AWK_YAML='
 function nrm(p,   n, a, i, k, out) {
   for (i in NS) delete NS[i]
@@ -974,7 +990,7 @@ acc_m="$(printf '%s\n%s\n' "$run_m" "$yaml_m" | sed '/^$/d' | LC_ALL=C sort -u)"
 acc_n="$(printf '%s\n%s\n' "$run_n" "$yaml_n" | sed '/^$/d' | LC_ALL=C sort -u)"
 if [[ -n "$acc_n" ]]; then
   n=$(printf '%s\n' "$acc_n" | wc -l | tr -d ' '); m=$(printf '%s\n' "$acc_m" | wc -l | tr -d ' ')
-  record "WARN" "P-603 Candidates not judged" "could not judge $n of $m candidate line(s): each names docker or podman with run or create, --privileged, a container runtime socket, or a key this check audits (privileged, hostPath, securityContext, capabilities, cap_add, hostNetwork, hostPID, hostIPC, network_mode, runAsUser, runAsNonRoot, allowPrivilegeEscalation), and no rule judged it and it is not data on purpose (a comment, a block scalar, a command, environment or label value): a construct this check does not model may carry privilege, so the line is reported and not assumed clean" "$(printf '%s\n' "$acc_n" | _pq_show)"
+  record "WARN" "P-603 Candidates not judged" "could not judge $n of $m candidate line(s): each names a container runtime with run or create, a flag that widens a container (--privileged, --cap-add, --security-opt, a host namespace), a container runtime socket, or a key this check audits (the list at the top of the check: privileged, security_opt, use_api_socket, user, pid, ipc, volumes, hostPath, securityContext, capabilities, cap_add, hostNetwork, hostPID, hostIPC, network_mode, runAsUser, runAsNonRoot, allowPrivilegeEscalation), and no rule judged it and it is not data on purpose (a comment, a block scalar, a command, environment or label value): a construct this check does not model may carry privilege, so the line is reported and not assumed clean" "$(printf '%s\n' "$acc_n" | _pq_show)"
 fi
 
 _fin_parse_report "P-603"
