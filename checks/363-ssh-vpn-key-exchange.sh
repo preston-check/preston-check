@@ -89,16 +89,21 @@ if [[ -n "$kex" ]]; then
   # prepends, so the first listed algorithm decides, as in a plain list. A leading - removes algorithms from the
   # default list: removing the hybrid, by name or by a pattern that matches it, leaves a classical group to be
   # negotiated. Values may be quoted. Patterns are OpenSSH match patterns (* and ?); every other character is
-  # literal, so they are matched by a small glob matcher and never turned into a regular expression. A parse
+  # literal, so they are matched by a small iterative glob matcher (backtracking only to the last *, so a hostile pattern with
+  # many stars cannot stall the scan) and never turned into a regular expression. A parse
   # that fails is reported, never read as "nothing found".
   kex_class="$(printf '%s\n' "$kex" | LC_ALL=C awk '
-    function gm(p, s,   pc, rest, k) {
-      if (p == "") return s == ""
-      pc = substr(p, 1, 1)
-      if (pc == "*") { rest = substr(p, 2); for (k = 0; k <= length(s); k++) if (gm(rest, substr(s, k + 1))) return 1; return 0 }
-      if (s == "") return 0
-      if (pc == "?" || pc == substr(s, 1, 1)) return gm(substr(p, 2), substr(s, 2))
-      return 0
+    function gm(p, s,   pl, sl, pi, si, star, mark, pc) {
+      pl = length(p); sl = length(s); pi = 1; si = 1; star = 0; mark = 0
+      while (si <= sl) {
+        pc = substr(p, pi, 1)
+        if (pi <= pl && pc == "*") { star = pi; mark = si; pi++ }
+        else if (pi <= pl && (pc == "?" || pc == substr(s, si, 1))) { pi++; si++ }
+        else if (star) { pi = star + 1; mark++; si = mark }
+        else return 0
+      }
+      while (pi <= pl && substr(p, pi, 1) == "*") pi++
+      return pi > pl
     }
     function hyb(s) { return s ~ /mlkem|sntrup761/ }
     {

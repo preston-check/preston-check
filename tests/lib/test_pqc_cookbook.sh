@@ -316,6 +316,28 @@ meta_case '-(foo'
 meta_case '-a+b|c'
 meta_case '-\'
 
+# A hostile pattern must not stall the scanner: a recursive glob matcher backtracks exponentially on many stars, and the
+# pattern comes from the scanned repository. Both lines below must be classified within a few seconds.
+pcb_timed() { # <seconds> <outfile> <check> <dir>: run the check, kill the classifier if it overruns; 0 = finished
+  ( pcb_full "$3" "$4" > "$2" ) & local pid=$! t=0
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 1; t=$((t + 1))
+    if [[ $t -ge $1 ]]; then pkill -f 'function gm' 2>/dev/null; kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; return 1; fi
+  done
+  wait "$pid" 2>/dev/null; return 0
+}
+star_case() { # <expect removed yes|no> <pattern>
+  local d o; d="$(pcb_tree)"; o="$(mktemp)"
+  printf 'Host *\n  KexAlgorithms -%s\n' "$2" | pcb_put "$d" config/ssh_config
+  if pcb_timed 20 "$o" "$(pcb 363)" "$d"; then fin=yes; else fin=no; fi
+  assert "ssh: a pattern with many stars is classified within 20 seconds ($(printf '%s' "$2" | cut -c1-40)...)" "$fin" "yes"
+  assert "ssh: ... and a pattern that matches the hybrid is a removal: $1" "$(pcb_has "$(cat "$o")" WARN "hybrid removed")" "$1"
+  rm -rf "$d" "$o"
+}
+star_case no  'a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*b'
+star_case no  '*?*?*?*?*?*?*?*?*?*?*?*?*?*?*?*?*?*?*?*?*?x'
+star_case yes '*m*l*k*e*m*7*6*8*x*2*5*5*1*9*-*s*h*a*2*5*6*'
+
 # A classifier that fails to run must say so, never pass.
 real_awk="$(command -v awk)"
 shim="$(pcb_tree)"; printf '#!/bin/sh\ncase "$*" in *kexalgorithms*) exit 2;; esac\nexec %s "$@"\n' "$real_awk" > "$shim/awk"; chmod +x "$shim/awk"
