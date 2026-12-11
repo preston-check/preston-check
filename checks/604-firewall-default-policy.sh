@@ -126,7 +126,7 @@ _fin_parse_report() {
 AWK_NFT='
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
 function reset_file() {
-  depth = 0; defined = 0; carry = ""; stcond = 0; np = 0; unreliable = 0
+  depth = 0; defined = 0; carry = ""; stcond = 0; np = 0; unreliable = 0; nbase = 0; ncmd = 0
 }
 function pend(k, loc) { P[++np] = k " " loc }
 function hookof(s) {
@@ -137,8 +137,10 @@ function polof(s) {
   if (!match(s, /policy[ \t]+(accept|drop)/)) return ""
   s = substr(s, RSTART, RLENGTH); sub(/^policy[ \t]+/, "", s); return s
 }
+function isfam(s) { return (s ~ /^(ip|ip6|inet|arp|bridge|netdev)$/) }
 function chain_done(   fam) {
   if (ch_hook != "input" && ch_hook != "forward") return
+  nbase++
   if (ch_pol != "drop") pend("POLICY", FILENAME ":" ch_line)
   if (ch_unc > 0) pend("UNCOND", FILENAME ":" ch_unc)
   if (ch_hook == "input") pend("INCH", tb_fam " " (ch_pol == "" ? "none" : ch_pol) " " FILENAME ":" ch_line)
@@ -147,18 +149,7 @@ function table_done(   i) {
   if (!tb_dorm) for (i = 1; i <= np; i++) print P[i]
   np = 0; defined = 1
 }
-function stmt(buf,   s, r, h, p, i) {
-  s = tolower(trim(buf))
-  if (s == "") return
-  if (depth == 0) {
-    if (defined && s ~ /^(nft[ \t]+)?(delete|flush|destroy)[ \t]+/ && !unreliable) { unreliable = 1; print "UNRELIABLE " FILENAME ":" FNR }
-    return
-  }
-  if (ctx[depth] == "table") { if (s ~ /^flags[ \t]+dormant/) tb_dorm = 1; return }
-  if (ctx[depth] != "chain") return
-  if (s ~ /^type[ \t]/) { h = hookof(s); if (h != "") ch_hook = h; return }
-  if (s ~ /^policy[ \t]+/) { p = s; sub(/^policy[ \t]+/, "", p); sub(/[ \t].*$/, "", p); ch_pol = p; return }
-  if (s ~ /^(flags|priority|comment|devices)[ \t]/) return
+function strip_rule(s,   r, i) {
   r = s
   for (i = 0; i < 12; i++) {
     sub(/^[ \t]+/, "", r)
@@ -168,7 +159,23 @@ function stmt(buf,   s, r, h, p, i) {
     else if (r ~ /^comment[ \t]+[^ \t]+/) sub(/^comment[ \t]+[^ \t]+/, "", r)
     else break
   }
-  r = trim(r)
+  return trim(r)
+}
+function stmt(buf,   s, r, h, p) {
+  s = tolower(trim(buf))
+  # A statement ends at a newline or a semicolon. When the parser is back at chain depth, an empty buffer is a
+  # terminator too (the text after a closing set brace), so a match condition cannot leak into the next statement.
+  if (s == "") { if (depth >= 1 && ctx[depth] == "chain") stcond = 0; return }
+  if (depth == 0) {
+    if (defined && s ~ /^(nft[ \t]+)?(delete|flush|destroy)[ \t]+/ && !unreliable) { unreliable = 1; print "UNRELIABLE " FILENAME ":" FNR }
+    return
+  }
+  if (ctx[depth] == "table") { if (s ~ /^flags[ \t]+dormant/) tb_dorm = 1; return }
+  if (ctx[depth] != "chain") return
+  if (s ~ /^type[ \t]/) { h = hookof(s); if (h != "") ch_hook = h; return }
+  if (s ~ /^policy[ \t]+/) { p = s; sub(/^policy[ \t]+/, "", p); sub(/[ \t].*$/, "", p); ch_pol = p; return }
+  if (s ~ /^(flags|priority|comment|devices)[ \t]/) return
+  r = strip_rule(s)
   if (r == "accept" && !stcond && ch_unc == 0) ch_unc = FNR
   stcond = 0
 }
@@ -181,7 +188,7 @@ function open_ctx(buf,   h, w, n) {
     if (h !~ /^table[ \t]+[A-Za-z0-9_.-]+([ \t]+[A-Za-z0-9_.-]+)?$/) return
     n = split(h, w, /[ \t]+/)
     tb_fam = "ip"
-    if (n >= 3 && w[2] ~ /^(ip|ip6|inet|arp|bridge|netdev)$/) tb_fam = w[2]
+    if (n >= 3 && isfam(w[2])) tb_fam = w[2]
     tb_dorm = 0; tb_line = FNR; np = 0
     depth = 1; ctx[1] = "table"
     return
@@ -199,19 +206,65 @@ function close_ctx() {
   depth--
   if (depth == 0) table_done()
 }
-FNR == 1 { if (inf && depth > 0) print "BAD " pf ":" tb_line; reset_file(); inf = 1; pf = FILENAME }
+# The command forms: nft add chain [family] table name { type ...; policy ...; } and nft add rule [family] table
+# chain <rule>, with or without sudo, a path to nft and flags, with the body single- or double-quoted or with its
+# braces and semicolons backslash-escaped. Quoting and escapes are removed (never blanked) so that what the shell
+# would hand to nft is what is read. An omitted family is ip. A chain written this way is judged when the file ends,
+# so a rule added later can still be attached to it. A name that is a shell variable cannot be read and is left out.
+function cmd_line(raw,   c, w, n, k, fam, tb, nm, m, rest, i, j, rt) {
+  c = raw; gsub(/\\/, "", c); gsub(/[\047"]/, " ", c); sub(/[ \t]*#.*$/, "", c)
+  if (match(c, /(^|[^A-Za-z0-9_])chain[ \t]+((ip6|ip|inet|arp|bridge|netdev)[ \t]+)?[A-Za-z0-9_.-]+[ \t]+[A-Za-z0-9_.-]+[ \t]*[{]/)) {
+    m = substr(c, RSTART + RLENGTH); rest = substr(c, RSTART, RLENGTH)
+    sub(/[ \t]*[{]$/, "", rest); sub(/^[^c]*chain[ \t]+/, "", rest)
+    n = split(rest, w, /[ \t]+/)
+    if (isfam(w[1])) { fam = w[1]; tb = w[2]; nm = w[3] } else { fam = "ip"; tb = w[1]; nm = w[2] }
+    k = fam SUBSEP tb SUBSEP nm
+    if (!(k in ckl)) cord[++ncmd] = k
+    m = tolower(m); ckh[k] = hookof(m); ckp[k] = polof(m); ckl[k] = FNR; ckf[k] = fam
+    return 1
+  }
+  if (match(c, /(^|[^A-Za-z0-9_])(add|insert)[ \t]+rule[ \t]+[^ \t]/)) {
+    rest = substr(c, RSTART + RLENGTH - 1)
+    n = split(rest, w, /[ \t]+/)
+    i = 1; fam = "ip"
+    if (isfam(w[1])) { fam = w[1]; i = 2 }
+    tb = w[i]; nm = w[i + 1]
+    rt = rest
+    for (j = 1; j <= i + 1; j++) sub(/^[ \t]*[^ \t]+/, "", rt)
+    if (tb != "" && nm != "" && strip_rule(tolower(rt)) == "accept") {
+      k = fam SUBSEP tb SUBSEP nm
+      if (!(k in rul)) rul[k] = FNR
+    }
+    return 1
+  }
+  return 0
+}
+function flush_cmd(   i, k, kk) {
+  for (i = 1; i <= ncmd; i++) {
+    k = cord[i]
+    ch_hook = ckh[k]; ch_pol = ckp[k]; ch_line = ckl[k]; tb_fam = ckf[k]
+    ch_unc = (k in rul) ? rul[k] : 0
+    chain_done()
+  }
+  for (i = 1; i <= np; i++) print P[i]
+  np = 0; ncmd = 0
+  for (kk in ckh) delete ckh[kk]
+  for (kk in ckp) delete ckp[kk]
+  for (kk in ckl) delete ckl[kk]
+  for (kk in ckf) delete ckf[kk]
+  for (kk in rul) delete rul[kk]
+  for (kk in cord) delete cord[kk]
+}
+function file_end() {
+  if (depth > 0) print "BAD " pf ":" tb_line
+  flush_cmd()
+  if (nbase == 0) print "NOCHAIN " pf ":1"
+}
+FNR == 1 { if (inf) file_end(); reset_file(); inf = 1; pf = FILENAME }
 {
   line = $0; sub(/\r$/, "", line)
+  if (depth == 0 && cmd_line(line)) next
   t = line; gsub(/"[^"]*"/, "\"\"", t); sub(/[ \t]*#.*$/, "", t)
-  if (depth == 0 && t ~ /chain[ \t]+(ip6|ip|inet)[ \t]+[A-Za-z0-9_.-]+[ \t]+[A-Za-z0-9_.-]+[ \t]*[\047]?[{]/) {
-    m = t; sub(/^.*[{]/, "", m); m = tolower(m)
-    ch_hook = hookof(m); ch_pol = polof(m); ch_line = FNR; ch_unc = 0
-    f = t; sub(/^.*chain[ \t]+/, "", f); sub(/[ \t].*$/, "", f); tb_fam = f
-    chain_done()
-    for (i = 1; i <= np; i++) print P[i]
-    np = 0
-    next
-  }
   n = length(t); buf = ""
   for (i = 1; i <= n; i++) {
     c = substr(t, i, 1)
@@ -223,7 +276,7 @@ FNR == 1 { if (inf && depth > 0) print "BAD " pf ":" tb_line; reset_file(); inf 
   stmt(buf)
   if (trim(buf) != "") carry = trim(buf)
 }
-END { if (inf && depth > 0) print "BAD " pf ":" tb_line }
+END { if (inf) file_end() }
 '
 
 # iptables, ufw and firewalld defaults. iptables-save keeps each chain default on a :CHAIN POLICY line inside a
@@ -258,6 +311,9 @@ else
     while IFS= read -r _bad; do
       [[ -n "$_bad" ]] && _fin_note_fail "${_bad%:*}"
     done <<< "$(printf '%s\n' "$nft_out" | sed -n 's/^BAD //p')"
+    while IFS= read -r _bad; do
+      [[ -n "$_bad" ]] && _fin_note_fail "${_bad%:*}"
+    done <<< "$(printf '%s\n' "$nft_out" | sed -n 's/^NOCHAIN //p')"
     nft_pol="$(printf '%s\n' "$nft_out" | sed -n 's/^POLICY //p')"
     nft_unc="$(printf '%s\n' "$nft_out" | sed -n 's/^UNCOND //p')"
     nft_unr="$(printf '%s\n' "$nft_out" | sed -n 's/^UNRELIABLE //p')"

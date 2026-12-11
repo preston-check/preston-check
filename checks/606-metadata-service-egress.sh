@@ -127,6 +127,7 @@ AWK_IMDS='
 function ind(s,  m) { m = s; sub(/[^ \t].*$/, "", m); return length(m) }
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
 function val(l,   v) { v = l; sub(/^[^=:]*[=:][ \t]*/, "", v); sub(/[ \t]*(#.*)?$/, "", v); gsub(/["\047]/, "", v); return tolower(v) }
+function note_cand(n) { cn[curf]++; if (!(curf in cfl)) cfl[curf] = n }
 function begin_res(line_no) { has_mo = 0; dyn_mo = 0; mo_line = 0; tok = ""; tok_line = 0; tok_unk = 0; hop = ""; hop_line = 0; hop_unk = 0; ep = ""; res_line = line_no }
 function mo_facts(l) {
   if (l ~ /http_tokens[\047"]?[ \t]*[=:]/ || l ~ /httptokens[\047"]?[ \t]*:/) {
@@ -140,6 +141,7 @@ function mo_facts(l) {
   }
 }
 function judge() {
+  jn[curf]++
   if (!has_mo) { if (!dyn_mo) print "IMDS " curf ":" res_line; return }
   if (ep == "disabled") return
   if (tok == "optional") print "IMDS " curf ":" tok_line
@@ -148,16 +150,18 @@ function judge() {
 }
 FNR == 1 {
   if (started && yres) { judge(); yres = 0 }
-  started = 1; curf = FILENAME; hcl = (FILENAME ~ /\.tf$/); depth = 0; inres = 0; in_mo = 0; hd = ""; yres = 0
+  started = 1; curf = FILENAME; hcl = (FILENAME ~ /\.tf$/); json = (FILENAME ~ /\.json$/); depth = 0; inres = 0; in_mo = 0; hd = ""; yres = 0
 }
 {
   line = $0; sub(/\r$/, "", line)
   if (hd != "") { if (trim(line) == hd) hd = ""; next }
   if (line ~ /^[ \t]*(#|\/\/)/) next
   l = tolower(line)
+  lq = l; gsub(/["\047]/, "", lq)
   if (hcl) {
     t = line; gsub(/"[^"]*"/, "\"\"", t); sub(/[ \t]*#.*$/, "", t)
     if (t ~ /<<[-~]?[A-Za-z_][A-Za-z0-9_]*[ \t]*$/) { hd = t; sub(/^.*<<[-~]?/, "", hd); hd = trim(hd) }
+    if (depth == 0 && l ~ /^[ \t]*resource[ \t]+["\047]?(aws_instance|aws_launch_template|aws_launch_configuration)["\047]?([ \t]|$)/) note_cand(FNR)
     if (depth == 0 && line ~ /^[ \t]*resource[ \t]+"(aws_instance|aws_launch_template|aws_launch_configuration)"/) { inres = 1; in_mo = 0; begin_res(FNR) }
     else if (inres && depth >= 1) {
       if (l ~ /^[ \t]*dynamic[ \t]+"metadata_options"/) dyn_mo = 1
@@ -170,17 +174,24 @@ FNR == 1 {
     if (depth <= 0) { if (inres) judge(); depth = 0; inres = 0; in_mo = 0 }
     next
   }
-  if (l ~ /^[ \t]*type:[ \t]*aws::(ec2::instance|ec2::launchtemplate|autoscaling::launchconfiguration)[ \t]*$/) {
+  # A Type that names one of the three resources is a candidate in any quoting or layout; only a plain YAML
+  # layout is read, so a JSON template, a flow mapping or a trailing comma leaves a candidate unjudged.
+  if (lq ~ /type[ \t]*:[ \t]*aws::(ec2::instance|ec2::launchtemplate|autoscaling::launchconfiguration)/) note_cand(FNR)
+  if (json) next
+  if (lq ~ /^[ \t]*type:[ \t]*aws::(ec2::instance|ec2::launchtemplate|autoscaling::launchconfiguration)[ \t]*$/) {
     if (yres) judge()
     yres = 1; yti = ind(line); begin_res(FNR); next
   }
   if (yres) {
-    if (l !~ /^[ \t]*$/ && ind(line) < yti) { judge(); yres = 0; next }
-    if (l ~ /^[ \t]*metadataoptions[ \t]*:/) { has_mo = 1; mo_line = FNR; next }
-    mo_facts(l)
+    if (lq !~ /^[ \t]*$/ && ind(line) < yti) { judge(); yres = 0; next }
+    if (lq ~ /^[ \t]*metadataoptions[ \t]*:/) { has_mo = 1; mo_line = FNR; next }
+    mo_facts(lq)
   }
 }
-END { if (started && yres) judge() }
+END {
+  if (started && yres) judge()
+  for (f in cn) if (cn[f] > jn[f]) print "UNJUDGED " f ":" cfl[f]
+}
 '
 
 # Egress. A rule that allows every protocol to every destination is judged by its own attributes (HCL by
@@ -189,6 +200,7 @@ END { if (started && yres) judge() }
 AWK_EGRESS='
 function ind(s,  m) { m = s; sub(/[^ \t].*$/, "", m); return length(m) }
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+function note_cand(n) { cn[curf]++; if (!(curf in cfl)) cfl[curf] = n }
 function reset_rule() { r_dir = ""; r_proto = ""; r_world = 0; r_wline = 0; r_unk = 0; incidr = 0 }
 function eval_rule() {
   if (r_dir == "egress" && r_world && !r_unk && (r_proto == "-1" || r_proto == "all")) print "EGRESS " curf ":" r_wline
@@ -214,7 +226,7 @@ function yaml_attr(l,   v) {
 }
 FNR == 1 {
   if (started && yitem) eval_rule()
-  started = 1; curf = FILENAME; hcl = (FILENAME ~ /\.tf$/); depth = 0; res_type = ""; in_nested = 0; hd = ""; yitem = 0; ydir = ""; ylist_ind = -1
+  started = 1; curf = FILENAME; hcl = (FILENAME ~ /\.tf$/); json = (FILENAME ~ /\.json$/); depth = 0; res_type = ""; in_nested = 0; hd = ""; yitem = 0; ydir = ""; ylist_ind = -1
   reset_rule()
 }
 {
@@ -222,12 +234,15 @@ FNR == 1 {
   if (hd != "") { if (trim(line) == hd) hd = ""; next }
   if (line ~ /^[ \t]*(#|\/\/)/) next
   l = tolower(line)
+  lq = l; gsub(/["\047]/, "", lq)
   if (hcl) {
     t = line; gsub(/"[^"]*"/, "\"\"", t); sub(/[ \t]*#.*$/, "", t)
     if (t ~ /<<[-~]?[A-Za-z_][A-Za-z0-9_]*[ \t]*$/) { hd = t; sub(/^.*<<[-~]?/, "", hd); hd = trim(hd) }
+    if (depth == 0 && l ~ /^[ \t]*resource[ \t]+["\047]?aws_(security_group|security_group_rule|vpc_security_group_ingress_rule|vpc_security_group_egress_rule)["\047]?([ \t]|$)/) note_cand(FNR)
     if (depth == 0 && line ~ /^[ \t]*resource[ \t]+"[A-Za-z0-9_]+"/) {
       res_type = line; sub(/^[ \t]*resource[ \t]+"/, "", res_type); sub(/".*$/, "", res_type)
       reset_rule(); in_nested = 0
+      if (res_type ~ /^aws_(security_group|security_group_rule|vpc_security_group_ingress_rule|vpc_security_group_egress_rule)$/) jn[curf]++
       if (res_type == "aws_vpc_security_group_egress_rule") r_dir = "egress"
     } else if (depth >= 1) {
       if (res_type == "aws_security_group" && depth == 1 && line ~ /^[ \t]*(ingress|egress)[ \t]*\{/) {
@@ -243,21 +258,31 @@ FNR == 1 {
     }
     next
   }
-  if (l ~ /^[ \t]*securitygroupegress[ \t]*:[ \t]*$/) { ydir = "egress"; ylist_ind = ind(line); next }
-  if (l ~ /^[ \t]*securitygroupingress[ \t]*:[ \t]*$/) { ydir = "ingress"; ylist_ind = ind(line); next }
-  if (l ~ /type:[ \t]*aws::ec2::securitygroupegress[ \t]*$/) { if (yitem) eval_rule(); yitem = 2; yind = ind(line); reset_rule(); r_dir = "egress"; next }
+  # A SecurityGroupIngress or SecurityGroupEgress key, or a Type naming a standalone rule, is a candidate in any
+  # quoting or layout; only a plain YAML layout is read (JSON, an inline flow list, a trailing comma are not).
+  if (lq ~ /securitygroup(ingress|egress)[ \t]*:/ || lq ~ /type[ \t]*:[ \t]*aws::ec2::securitygroup(ingress|egress)/) note_cand(FNR)
+  if (json) next
+  if (lq ~ /^[ \t]*securitygroupegress[ \t]*:[ \t]*$/) { if (yitem) { eval_rule(); yitem = 0 }; jn[curf]++; ydir = "egress"; ylist_ind = ind(line); next }
+  if (lq ~ /^[ \t]*securitygroupingress[ \t]*:[ \t]*$/) { if (yitem) { eval_rule(); yitem = 0 }; jn[curf]++; ydir = "ingress"; ylist_ind = ind(line); next }
+  if (lq ~ /^[ \t]*type:[ \t]*aws::ec2::securitygroup(egress|ingress)[ \t]*$/) {
+    if (yitem) eval_rule()
+    jn[curf]++; yitem = 2; yind = ind(line); reset_rule(); r_dir = (lq ~ /egress[ \t]*$/) ? "egress" : "ingress"; next
+  }
   if (yitem == 2) {
-    if (l !~ /^[ \t]*$/ && ind(line) < yind) { eval_rule(); yitem = 0 } else { yaml_attr(l); next }
+    if (lq !~ /^[ \t]*$/ && ind(line) < yind) { eval_rule(); yitem = 0 } else { yaml_attr(lq); next }
   }
   if (ydir != "") {
-    if (l !~ /^[ \t]*$/ && ind(line) <= ylist_ind && l !~ /^[ \t]*-/) { if (yitem) eval_rule(); yitem = 0; ydir = "" }
-    else if (l ~ /^[ \t]*-[ \t]*/ && ind(line) > ylist_ind && (!yitem || ind(line) <= yind)) {
+    if (lq !~ /^[ \t]*$/ && ind(line) <= ylist_ind && lq !~ /^[ \t]*-/) { if (yitem) eval_rule(); yitem = 0; ydir = "" }
+    else if (lq ~ /^[ \t]*-[ \t]*/ && ind(line) >= ylist_ind && (!yitem || ind(line) <= yind)) {
       if (yitem) eval_rule()
-      yitem = 1; yind = ind(line); reset_rule(); r_dir = ydir; yaml_attr(l); next
-    } else if (yitem) yaml_attr(l)
+      yitem = 1; yind = ind(line); reset_rule(); r_dir = ydir; yaml_attr(lq); next
+    } else if (yitem) yaml_attr(lq)
   }
 }
-END { if (started && yitem) eval_rule() }
+END {
+  if (started && yitem) eval_rule()
+  for (f in cn) if (cn[f] > jn[f]) print "UNJUDGED " f ":" cfl[f]
+}
 '
 
 IMDS_SEL='aws_instance|aws_launch_template|aws_launch_configuration|AWS::EC2::Instance|AWS::EC2::LaunchTemplate|AWS::AutoScaling::LaunchConfiguration'
@@ -268,6 +293,9 @@ if [[ -z "$imds_files" ]]; then
   record "SKIP" "P-606 Instance metadata service" "No instance, launch template or launch configuration found"
 else
   imds_out=""; _fin_awk imds_out "$imds_files" "$AWK_IMDS"
+  while IFS= read -r _u; do
+    [[ -n "$_u" ]] && _fin_note_fail "${_u%:*}"
+  done <<< "$(printf '%s\n' "$imds_out" | sed -n 's/^UNJUDGED //p')"
   imds_hits="$(printf '%s\n' "$imds_out" | sed -n 's/^IMDS //p')"
   if [[ -n "$imds_hits" ]]; then
     cnt=$(printf '%s\n' "$imds_hits" | wc -l | tr -d ' ')
@@ -282,6 +310,9 @@ if [[ -z "$egress_files" ]]; then
   record "SKIP" "P-606 Unrestricted egress" "No security group found"
 else
   egress_out=""; _fin_awk egress_out "$egress_files" "$AWK_EGRESS"
+  while IFS= read -r _u; do
+    [[ -n "$_u" ]] && _fin_note_fail "${_u%:*}"
+  done <<< "$(printf '%s\n' "$egress_out" | sed -n 's/^UNJUDGED //p')"
   egress_hits="$(printf '%s\n' "$egress_out" | sed -n 's/^EGRESS //p')"
   if [[ -n "$egress_hits" ]]; then
     cnt=$(printf '%s\n' "$egress_hits" | wc -l | tr -d ' ')

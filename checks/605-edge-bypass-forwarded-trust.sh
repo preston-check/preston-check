@@ -129,6 +129,7 @@ FNR == 1 { hdr = 0; hdr_ind = 0; toml = 0 }
   line = $0; sub(/\r$/, "", line)
   if (line ~ /^[ \t]*(#|\/\/|\*|\/\*)/) next
   l = tolower(line)
+  lq = l; gsub(/["\047]/, "", lq)
   if (l ~ /trust[ \t_]*proxy[\047"]?[ \t]*[,:=][ \t]*[\[\047"]*(true|0\.0\.0\.0\/0|::\/0)([^a-z0-9_.]|$)/) { print "TRUST " FILENAME ":" FNR; next }
   if (l ~ /app\.proxy[ \t]*=[ \t]*true([^a-z0-9_]|$)/) { print "TRUST " FILENAME ":" FNR; next }
   if (l ~ /enable\([\047"]trust[ \t_]*proxy[\047"]\)/) { print "TRUST " FILENAME ":" FNR; next }
@@ -139,24 +140,28 @@ FNR == 1 { hdr = 0; hdr_ind = 0; toml = 0 }
   if (l ~ /^[ \t]*real_ip_header[ \t]+(x-forwarded-for|x-real-ip)[ \t]*;/) { print "NGXH " FILENAME ":" FNR; next }
   if (l ~ /^\[.*forwardedheaders\][ \t]*$/) { toml = 1; hdr = 0; next }
   if (l ~ /^\[/) toml = 0
-  if (l ~ /^[ \t]*forwardedheaders[ \t]*:[ \t]*$/) { hdr = 1; hdr_ind = ind(line); next }
+  if (lq ~ /forwardedheaders[ \t]*:[ \t]*\{[^}]*insecure[ \t]*:[ \t]*true/) { print "TRUST " FILENAME ":" FNR; next }
+  if (lq ~ /^[ \t]*forwardedheaders[ \t]*:[ \t]*$/) { hdr = 1; hdr_ind = ind(line); next }
   if (hdr && l !~ /^[ \t]*$/ && ind(line) <= hdr_ind) hdr = 0
   if (hdr || toml) {
-    if (l ~ /insecure[ \t]*[:=][ \t]*true/ || l ~ /0\.0\.0\.0\/0|::\/0/) print "TRUST " FILENAME ":" FNR
+    if (lq ~ /insecure[ \t]*[:=][ \t]*true/ || lq ~ /0\.0\.0\.0\/0|::\/0/) print "TRUST " FILENAME ":" FNR
   }
 }
 '
 
 # The origin side of the edge. EDGE marks an edge configured in front of an origin, BIND marks evidence that the
-# origin is bound to it (a managed prefix list, authenticated origin pulls or a client certificate, a secret
-# origin header), and OPEN marks a security-group rule that admits the whole internet on port 80 or 443 (or on
+# origin is bound to it (a prefix list inside an ingress rule, authenticated origin pulls or a client certificate,
+# a header check inside a listener rule: evidence counts only where it binds, never because the word appears
+# somewhere in the repository), and OPEN marks a security-group rule that admits the whole internet on port 80 or 443 (or on
 # every port). The rule is judged by its own attributes, in HCL by brace-matched block and in CloudFormation by
 # list item or standalone resource; an attribute that is not a literal is not guessed at.
 AWK_ORIGIN='
 function ind(s,  m) { m = s; sub(/[^ \t].*$/, "", m); return length(m) }
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
-function reset_rule() { r_dir = ""; r_from = ""; r_to = ""; r_proto = ""; r_world = 0; r_wline = 0; r_unk = 0; incidr = 0 }
+function note_cand(n) { cn[curf]++; if (!(curf in cfl)) cfl[curf] = n }
+function reset_rule() { r_dir = ""; r_from = ""; r_to = ""; r_proto = ""; r_world = 0; r_wline = 0; r_unk = 0; incidr = 0; r_bind = 0 }
 function eval_rule(   f, t) {
+  if (r_dir == "ingress" && r_bind) print "BIND " curf ":" r_bind
   if (r_dir == "ingress" && r_world && !r_unk) {
     if (r_proto == "-1" || r_proto == "all") print "OPEN " curf ":" r_wline
     else if (r_proto == "tcp" && r_from != "" && r_to != "") {
@@ -174,6 +179,7 @@ function num_attr(l, key,   v) {
   return 1
 }
 function hcl_attr(l,   v) {
+  if (l ~ /^[ \t]*prefix_list_ids?[ \t]*=/) { r_bind = FNR; return }
   if (num_attr(l, "from_port")) return
   if (num_attr(l, "to_port")) return
   if (l ~ /^[ \t]*(ip_)?protocol[ \t]*=/) {
@@ -190,6 +196,7 @@ function hcl_attr(l,   v) {
   }
 }
 function yaml_attr(l,   v) {
+  if (l ~ /sourceprefixlistid[ \t]*:/) r_bind = FNR
   if (match(l, /ipprotocol[\047"]?:[ \t]*[\047"]?[a-z0-9-]+/)) { v = substr(l, RSTART, RLENGTH); sub(/^[^:]*:[ \t]*[\047"]?/, "", v); r_proto = v }
   if (match(l, /fromport[\047"]?:[ \t]*[\047"]?[0-9]+/)) { v = substr(l, RSTART, RLENGTH); sub(/^[^:]*:[ \t]*[\047"]?/, "", v); r_from = v }
   if (match(l, /toport[\047"]?:[ \t]*[\047"]?[0-9]+/)) { v = substr(l, RSTART, RLENGTH); sub(/^[^:]*:[ \t]*[\047"]?/, "", v); r_to = v }
@@ -197,7 +204,7 @@ function yaml_attr(l,   v) {
 }
 FNR == 1 {
   if (started && yitem) eval_rule()
-  started = 1; curf = FILENAME; hcl = (FILENAME ~ /\.tf$/); depth = 0; res_type = ""; in_nested = 0; hd = ""; yitem = 0; ydir = ""; ylist_ind = -1
+  started = 1; curf = FILENAME; hcl = (FILENAME ~ /\.tf$/); json = (FILENAME ~ /\.json$/); depth = 0; res_type = ""; in_nested = 0; hd = ""; yitem = 0; ydir = ""; ylist_ind = -1; ylr = 0; ylr_ind = 0
   reset_rule()
 }
 {
@@ -205,17 +212,21 @@ FNR == 1 {
   if (hd != "") { if (trim(line) == hd) hd = ""; next }
   if (line ~ /^[ \t]*(#|\/\/)/) next
   l = tolower(line)
-  if (l ~ /prefix_list_ids?[ \t]*=|aws_ec2_managed_prefix_list|origin-facing|authenticated_origin_pull|ssl_client_certificate|ssl_verify_client|http_header_name|custom_header[ \t]*\{|sourceprefixlistid|origincustomheaders/) print "BIND " FILENAME ":" FNR
+  lq = l; gsub(/["\047]/, "", lq)
+  if (l ~ /authenticated_origin_pull|ssl_client_certificate|ssl_verify_client/) print "BIND " FILENAME ":" FNR
   if (hcl) {
     t = line; gsub(/"[^"]*"/, "\"\"", t); sub(/[ \t]*#.*$/, "", t)
     if (t ~ /<<[-~]?[A-Za-z_][A-Za-z0-9_]*[ \t]*$/) { hd = t; sub(/^.*<<[-~]?/, "", hd); hd = trim(hd) }
+    if (depth == 0 && l ~ /^[ \t]*resource[ \t]+["\047]?aws_(security_group|security_group_rule|vpc_security_group_ingress_rule|vpc_security_group_egress_rule)["\047]?([ \t]|$)/) note_cand(FNR)
     if (depth == 0 && line ~ /^[ \t]*resource[ \t]+"[A-Za-z0-9_]+"/) {
       res_type = line; sub(/^[ \t]*resource[ \t]+"/, "", res_type); sub(/".*$/, "", res_type)
       reset_rule(); in_nested = 0
+      if (res_type ~ /^aws_(security_group|security_group_rule|vpc_security_group_ingress_rule|vpc_security_group_egress_rule)$/) jn[curf]++
       if (res_type == "aws_cloudfront_distribution" || res_type ~ /^cloudflare_(zero_trust_)?tunnel(_cloudflared)?(_config)?$/) print "EDGE " FILENAME ":" FNR
       if (res_type == "aws_vpc_security_group_ingress_rule") r_dir = "ingress"
     } else if (depth >= 1) {
       if ((res_type == "cloudflare_record" || res_type == "cloudflare_dns_record") && l ~ /^[ \t]*proxied[ \t]*=[ \t]*true/) print "EDGE " FILENAME ":" FNR
+      if ((res_type == "aws_lb_listener_rule" || res_type == "aws_alb_listener_rule") && l ~ /^[ \t]*http_header_name[ \t]*=/) print "BIND " FILENAME ":" FNR
       if (res_type == "aws_security_group" && depth == 1 && line ~ /^[ \t]*(ingress|egress)[ \t]*\{/) {
         in_nested = 1; reset_rule(); r_dir = (line ~ /^[ \t]*ingress/) ? "ingress" : "egress"
       } else if (in_nested || res_type == "aws_security_group_rule" || res_type == "aws_vpc_security_group_ingress_rule") hcl_attr(l)
@@ -229,22 +240,36 @@ FNR == 1 {
     }
     next
   }
-  if (l ~ /type:[ \t]*aws::cloudfront::distribution/) print "EDGE " FILENAME ":" FNR
-  if (l ~ /^[ \t]*securitygroupingress[ \t]*:[ \t]*$/) { ydir = "ingress"; ylist_ind = ind(line); next }
-  if (l ~ /^[ \t]*securitygroupegress[ \t]*:[ \t]*$/) { ydir = "egress"; ylist_ind = ind(line); next }
-  if (l ~ /type:[ \t]*aws::ec2::securitygroupingress[ \t]*$/) { if (yitem) eval_rule(); yitem = 2; yind = ind(line); reset_rule(); r_dir = "ingress"; next }
+  if (lq ~ /type[ \t]*:[ \t]*aws::cloudfront::distribution/) print "EDGE " FILENAME ":" FNR
+  # A SecurityGroupIngress or SecurityGroupEgress key, or a Type naming a standalone rule, is a candidate in any
+  # quoting or layout; only a plain YAML layout is read (JSON, an inline flow list, a trailing comma are not).
+  if (lq ~ /securitygroup(ingress|egress)[ \t]*:/ || lq ~ /type[ \t]*:[ \t]*aws::ec2::securitygroup(ingress|egress)/) note_cand(FNR)
+  if (json) next
+  # A header check in a listener rule is the only YAML place a secret origin header binds the origin.
+  if (lq ~ /^[ \t]*type:[ \t]*aws::/) { ylr = (lq ~ /aws::elasticloadbalancingv2::listenerrule[ \t]*$/) ? 1 : 0; ylr_ind = ind(line) }
+  else if (ylr && lq !~ /^[ \t]*$/ && ind(line) < ylr_ind) ylr = 0
+  if (ylr && lq ~ /httpheadername[ \t]*:/) print "BIND " FILENAME ":" FNR
+  if (lq ~ /^[ \t]*securitygroupingress[ \t]*:[ \t]*$/) { if (yitem) { eval_rule(); yitem = 0 }; jn[curf]++; ydir = "ingress"; ylist_ind = ind(line); next }
+  if (lq ~ /^[ \t]*securitygroupegress[ \t]*:[ \t]*$/) { if (yitem) { eval_rule(); yitem = 0 }; jn[curf]++; ydir = "egress"; ylist_ind = ind(line); next }
+  if (lq ~ /^[ \t]*type:[ \t]*aws::ec2::securitygroup(ingress|egress)[ \t]*$/) {
+    if (yitem) eval_rule()
+    jn[curf]++; yitem = 2; yind = ind(line); reset_rule(); r_dir = (lq ~ /egress[ \t]*$/) ? "egress" : "ingress"; next
+  }
   if (yitem == 2) {
-    if (l !~ /^[ \t]*$/ && ind(line) < yind) { eval_rule(); yitem = 0 } else { yaml_attr(l); next }
+    if (lq !~ /^[ \t]*$/ && ind(line) < yind) { eval_rule(); yitem = 0 } else { yaml_attr(lq); next }
   }
   if (ydir != "") {
-    if (l !~ /^[ \t]*$/ && ind(line) <= ylist_ind && l !~ /^[ \t]*-/) { if (yitem) eval_rule(); yitem = 0; ydir = "" }
-    else if (l ~ /^[ \t]*-[ \t]*/ && ind(line) > ylist_ind && (!yitem || ind(line) <= yind)) {
+    if (lq !~ /^[ \t]*$/ && ind(line) <= ylist_ind && lq !~ /^[ \t]*-/) { if (yitem) eval_rule(); yitem = 0; ydir = "" }
+    else if (lq ~ /^[ \t]*-[ \t]*/ && ind(line) >= ylist_ind && (!yitem || ind(line) <= yind)) {
       if (yitem) eval_rule()
-      yitem = 1; yind = ind(line); reset_rule(); r_dir = ydir; yaml_attr(l); next
-    } else if (yitem) yaml_attr(l)
+      yitem = 1; yind = ind(line); reset_rule(); r_dir = ydir; yaml_attr(lq); next
+    } else if (yitem) yaml_attr(lq)
   }
 }
-END { if (started && yitem) eval_rule() }
+END {
+  if (started && yitem) eval_rule()
+  for (f in cn) if (cn[f] > jn[f]) print "UNJUDGED " f ":" cfl[f]
+}
 '
 
 FWD_SEL='trust[ _-]?proxy|app\.proxy|set_real_ip_from|real_ip_header|forwarded[-_]allow[-_]ips|forwardedheaders|trusted_proxies'
@@ -273,17 +298,23 @@ if [[ -z "$origin_files" ]]; then
   record "SKIP" "P-605 Origin reachable without the edge" "No edge or origin security-group configuration found"
 else
   origin_out=""; _fin_awk origin_out "$origin_files" "$AWK_ORIGIN"
-  if [[ "$_FIN_SITE_OK" -eq 1 ]]; then
-    origin_edge="$(printf '%s\n' "$origin_out" | sed -n 's/^EDGE //p' | head -1)"
-    origin_bind="$(printf '%s\n' "$origin_out" | sed -n 's/^BIND //p' | head -1)"
-    origin_open="$(printf '%s\n' "$origin_out" | sed -n 's/^OPEN //p')"
-    if [[ -z "$origin_edge" ]]; then
-      record "SKIP" "P-605 Origin reachable without the edge" "No CDN, proxied record or tunnel is configured in front of an origin"
-    elif [[ -n "$origin_bind" ]]; then
-      record "PASS" "P-605 Origin reachable without the edge" "An edge is configured and the origin is bound to it (a managed prefix list, authenticated origin pulls or client certificate, or a secret origin header)"
-    elif [[ -n "$origin_open" ]]; then
-      cnt=$(printf '%s\n' "$origin_open" | wc -l | tr -d ' ')
-      record "WARN" "P-605 Origin reachable without the edge" "$cnt security-group rule(s) admit the whole internet on port 80 or 443 while an edge is configured and nothing binds the origin to it: the origin address is public (DNS history, certificate transparency) and can be reached directly, so the edge only decorates. Prefer a private origin or tunnel, then the edge's prefix list, then a secret header or per-zone client certificate. A public load balancer behind CloudFront is a recognised but weaker pattern" "$(printf '%s\n' "$origin_open" | _pq_show)"
+  # A file that names a security group rule list the parser did not read is not judgeable, whatever else is found.
+  while IFS= read -r _u; do
+    [[ -n "$_u" ]] && _fin_note_fail "${_u%:*}"
+  done <<< "$(printf '%s\n' "$origin_out" | sed -n 's/^UNJUDGED //p')"
+  origin_edge="$(printf '%s\n' "$origin_out" | sed -n 's/^EDGE //p' | head -1)"
+  origin_bind="$(printf '%s\n' "$origin_out" | sed -n 's/^BIND //p' | head -1)"
+  origin_open="$(printf '%s\n' "$origin_out" | sed -n 's/^OPEN //p')"
+  if [[ -z "$origin_edge" ]]; then
+    [[ "$_FIN_SITE_OK" -eq 1 ]] && record "SKIP" "P-605 Origin reachable without the edge" "No CDN, proxied record or tunnel is configured in front of an origin"
+  elif [[ -n "$origin_open" ]]; then
+    cnt=$(printf '%s\n' "$origin_open" | wc -l | tr -d ' ')
+    origin_note=""
+    [[ -n "$origin_bind" ]] && origin_note=" A binding exists elsewhere in the repository (a prefix list, a client certificate or a listener-rule header check) and was not shown to protect these rules: evidence on another resource does not close an open rule."
+    record "WARN" "P-605 Origin reachable without the edge" "$cnt security-group rule(s) admit the whole internet on port 80 or 443 while an edge is configured: the origin address is public (DNS history, certificate transparency) and can be reached directly, so the edge only decorates.$origin_note Prefer a private origin or tunnel, then the edge's prefix list, then a secret header or per-zone client certificate. A public load balancer behind CloudFront is a recognised but weaker pattern" "$(printf '%s\n' "$origin_open" | _pq_show)"
+  elif [[ "$_FIN_SITE_OK" -eq 1 ]]; then
+    if [[ -n "$origin_bind" ]]; then
+      record "PASS" "P-605 Origin reachable without the edge" "An edge is configured and the origin is bound to it (a prefix list inside an ingress rule, authenticated origin pulls or a client certificate, or a header check inside a listener rule), and no security-group rule admits the whole internet on port 80 or 443"
     else
       record "PASS" "P-605 Origin reachable without the edge" "An edge is configured and no security-group rule admits the whole internet on port 80 or 443"
     fi

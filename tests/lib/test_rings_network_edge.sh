@@ -499,12 +499,20 @@ resource "aws_security_group" "o" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 }'
-rg_org_case "an AWS managed prefix list anywhere in the repository binds the origin" no infra/a.tf "$RG_CF
+rg_org_case "an AWS managed prefix list data source in another file is not a binding: the open rule is reported" yes infra/a.tf "$RG_CF
 $(rg_sg_443 443 443 tcp 0.0.0.0/0)" infra/b.tf 'data "aws_ec2_managed_prefix_list" "cf" { name = "com.amazonaws.global.cloudfront.origin-facing" }'
-rg_org_case "authenticated origin pulls anywhere bind the origin"          no infra/a.tf "$RG_CF
+rg_org_case "authenticated origin pulls elsewhere do not silence an open rule: it is reported as unproven" yes infra/a.tf "$RG_CF
 $(rg_sg_443 443 443 tcp 0.0.0.0/0)" infra/b.tf 'resource "cloudflare_authenticated_origin_pulls" "a" {}'
-rg_org_case "a secret origin header (custom_header) binds the origin"      no infra/a.tf "$RG_CF
+rg_org_case "a listener-rule header check elsewhere does not silence an open rule: it is reported as unproven" yes infra/a.tf "$RG_CF
 $(rg_sg_443 443 443 tcp 0.0.0.0/0)" infra/b.tf 'resource "aws_lb_listener_rule" "r" {
+  condition {
+    http_header { http_header_name = "x-origin" }
+  }
+}'
+rg_org_case "authenticated origin pulls with no open rule bind the origin" no infra/a.tf "$RG_CF
+$(rg_sg_443 443 443 tcp 10.0.0.0/8)" infra/b.tf 'resource "cloudflare_authenticated_origin_pulls" "a" {}'
+rg_org_case "a listener-rule header check with no open rule binds the origin" no infra/a.tf "$RG_CF
+$(rg_sg_443 443 443 tcp 10.0.0.0/8)" infra/b.tf 'resource "aws_lb_listener_rule" "r" {
   condition {
     http_header { http_header_name = "x-origin" }
   }
@@ -533,7 +541,7 @@ rg_org_case "a CloudFormation open 443 ingress behind CloudFront is flagged" yes
     Properties:
       SecurityGroupIngress:
         - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}'
-rg_org_case "a CloudFormation source prefix list binds the origin"         no infra/t.yaml 'Resources:
+rg_org_case "a CloudFormation open item beside a prefix-list item is still reported"         yes infra/t.yaml 'Resources:
   Cdn:
     Type: AWS::CloudFront::Distribution
   Sg:
@@ -762,6 +770,294 @@ rg_egress_case "a standalone CloudFormation egress resource is flagged" yes infr
       GroupId: sg-1
       IpProtocol: -1
       CidrIp: 0.0.0.0/0'
+
+
+# ---------------------------------------------------------------------------
+# Review round. P-604: statement state must not drift across statements, and the one-line command forms (shell
+# quoting, backslash escapes, an omitted family, add rule) are read, not blanked. A file selected for its input or
+# forward hook in which no base chain could be parsed is not judgeable: Parser coverage, never a PASS.
+# ---------------------------------------------------------------------------
+rg_nft_case "a vmap rule followed by a bare accept on the next line still reports the unconditional accept" "P-604 Unconditional accept," ring2.nft \
+  'table inet ring2 {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    ip saddr vmap { 192.0.2.1 : drop, 192.0.2.2 : accept }
+    accept
+  }
+}'
+rg_nft_case "a set rule followed by a bare accept on the next line still reports the unconditional accept" "P-604 Unconditional accept," ring2.nft \
+  'table inet ring2 {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    ip saddr { 192.0.2.0/24 } tcp dport 22 accept
+    accept
+  }
+}'
+rg_nft_case "a multi-line set rule that ends in accept is conditional and passes" "" ring2.nft \
+  'table inet ring2 {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    ip saddr {
+      192.0.2.1,
+      192.0.2.2
+    } accept
+  }
+  chain forward { type filter hook forward priority filter; policy drop; }
+}'
+rg_nft_case "a bare accept after a rule with a set on its own line is still reported" "P-604 Unconditional accept," ring2.nft \
+  'table inet ring2 {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    ip saddr {
+      192.0.2.1,
+      192.0.2.2
+    } accept
+    accept
+  }
+}'
+
+RG_CMD_DROP="nft add chain inet filter input '{ type filter hook input priority 0; policy drop; }'
+nft add chain inet filter forward '{ type filter hook forward priority 0; policy drop; }'"
+rg_nft_case "command line, single-quoted body, policy accept" "P-604 Base chain default policy," fw.sh \
+  "nft add chain inet filter input '{ type filter hook input priority 0; policy accept; }'"
+rg_nft_case "command line, double-quoted body, policy accept" "P-604 Base chain default policy," fw.sh \
+  'nft add chain inet filter input "{ type filter hook input priority 0; policy accept; }"'
+rg_nft_case "command line, backslash-escaped braces and semicolons, policy accept" "P-604 Base chain default policy," fw.sh \
+  'nft add chain inet filter input \{ type filter hook input priority 0\; policy accept\; \}'
+rg_nft_case "command line with sudo, a path and a flag" "P-604 Base chain default policy," fw.sh \
+  "sudo /usr/sbin/nft -f /dev/null; sudo /usr/sbin/nft add chain inet filter input '{ type filter hook input priority 0; policy accept; }'"
+rg_nft_case "command line with the family omitted (defaults to ip), policy accept" "P-604 Base chain default policy," fw.sh \
+  "nft add chain filter input '{ type filter hook input priority 0; policy accept; }'"
+rg_nft_case "command line with the family omitted and policy drop leaves IPv6 open" "P-604 Address-family coverage," fw.sh \
+  "nft add chain filter input '{ type filter hook input priority 0; policy drop; }'"
+rg_nft_case "command lines with policy drop in inet pass clean" "" fw.sh "$RG_CMD_DROP"
+rg_nft_case "command line: add rule inet filter input accept is an unconditional accept" "P-604 Unconditional accept," fw.sh \
+  "$RG_CMD_DROP
+nft add rule inet filter input accept"
+rg_nft_case "command line: add rule with a counter accept is an unconditional accept" "P-604 Unconditional accept," fw.sh \
+  "$RG_CMD_DROP
+nft add rule inet filter input counter accept"
+rg_nft_case "command line: add rule with a match and accept is conditional" "" fw.sh \
+  "$RG_CMD_DROP
+nft add rule inet filter input tcp dport 22 accept"
+rg_nft_case "command line: a bare accept on an output chain is not judged" "" fw.sh \
+  "$RG_CMD_DROP
+nft add chain inet filter output '{ type filter hook output priority 0; policy accept; }'
+nft add rule inet filter output accept"
+
+# A file picked for `hook input` in which no base chain could be read is not judgeable.
+rg_nochain_case() {   # <description> <file name> <content>
+  local d out; d="$(mktemp -d)"; printf '%s\n' "$3" | rg_put "$d" "firewall/$2"
+  out="$(run_check_output "$(rg 604)" "$d")"
+  assert "P-604 $1: Parser coverage is reported" "$(rg_has "$out" WARN "Parser coverage")" "yes"
+  assert "P-604 $1: no nftables PASS" "$(rg_has "$out" PASS "nftables base chains")" "no"
+  rm -rf "$d"
+}
+rg_nochain_case "a chain header the parser cannot read (stray text, no braces)" stray.nft 'type filter hook input priority 0; policy accept;'
+rg_nochain_case "a command whose family is a shell variable" broken.sh 'nft add chain "$FAM" filter input '"'"'{ type filter hook input priority 0; policy drop; }'"'"''
+rg_nochain_case "a command whose table is a shell variable" broken.sh 'nft add chain inet "$TABLE" input '"'"'{ type filter hook input priority 0; policy drop; }'"'"''
+
+
+# ---------------------------------------------------------------------------
+# Review round. P-606 and P-605: a file picked for a resource it then does not read must not end in a PASS.
+# (a) quoted keys and values in YAML, (b) JSON templates are not judgeable, (c) every parser counts what it judged,
+# (d) YAML block sequences whose dashes sit at the parent key's indentation, (e) origin-binding evidence counts only
+# where it binds: a prefix list inside an ingress rule, a header condition inside a listener rule.
+# ---------------------------------------------------------------------------
+rg_cf_case() {   # <check id> <description> <label> <expect WARN yes|no> <file> <content>
+  local d out; d="$(mktemp -d)"; printf '%s\n' "$6" | rg_put "$d" "$5"
+  out="$(run_check_output "$(rg "$1")" "$d")"
+  assert "P-$1 $2" "$(rg_has "$out" WARN "$3")" "$4"
+  rm -rf "$d"
+}
+rg_nopass_case() {   # <check id> <description> <pass label> <file> <content>: Parser coverage WARN, no PASS for the site
+  local d out; d="$(mktemp -d)"; printf '%s\n' "$5" | rg_put "$d" "$4"
+  out="$(run_check_output "$(rg "$1")" "$d")"
+  assert "P-$1 $2: Parser coverage is reported" "$(rg_has "$out" WARN "Parser coverage")" "yes"
+  assert "P-$1 $2: no PASS for the site" "$(rg_has "$out" PASS "$3")" "no"
+  rm -rf "$d"
+}
+IMDS_MISSING_YAML=$'Resources:\n  Web:\n    Type: %s\n    Properties:\n      ImageId: ami-1\n'
+rg_cf_case 606 "single-quoted Type value, no MetadataOptions, is reported" "Instance metadata service" yes tpl/web.yaml \
+  "$(printf "$IMDS_MISSING_YAML" "'AWS::EC2::Instance'")"
+rg_cf_case 606 "double-quoted Type value, no MetadataOptions, is reported" "Instance metadata service" yes tpl/web.yaml \
+  "$(printf "$IMDS_MISSING_YAML" '"AWS::EC2::Instance"')"
+rg_cf_case 606 "quoted keys and values: HttpTokens optional is reported" "Instance metadata service" yes tpl/web.yaml \
+$'Resources:
+  Web:
+    "Type": "AWS::EC2::Instance"
+    "Properties":
+      "MetadataOptions":
+        "HttpTokens": "optional"'
+rg_cf_case 606 "quoted keys and values: HttpTokens required is clean" "Instance metadata service" no tpl/web.yaml \
+$'Resources:
+  Web:
+    "Type": "AWS::EC2::Instance"
+    "Properties":
+      "MetadataOptions":
+        "HttpTokens": "required"
+        "HttpPutResponseHopLimit": "1"'
+rg_cf_case 606 "quoted launch template with HttpPutResponseHopLimit 3 is reported" "Instance metadata service" yes tpl/lt.yaml \
+$'Resources:
+  LT:
+    Type: "AWS::EC2::LaunchTemplate"
+    Properties:
+      LaunchTemplateData:
+        MetadataOptions:
+          HttpTokens: "required"
+          HttpPutResponseHopLimit: "3"'
+rg_nopass_case 606 "a JSON template with an instance and no MetadataOptions is not judgeable" "Instance metadata service" tpl/web.json \
+'{"Resources":{"Web":{"Type":"AWS::EC2::Instance","Properties":{"ImageId":"ami-1"}}}}'
+rg_nopass_case 606 "a pretty-printed JSON template is not judgeable either" "Instance metadata service" tpl/web.json \
+$'{\n  "Resources": {\n    "Web": {\n      "Type": "AWS::EC2::Instance",\n      "Properties": {\n        "ImageId": "ami-1"\n      }\n    }\n  }\n}'
+rg_nopass_case 606 "a resource declaration the parser does not read (single-quoted type)" "Instance metadata service" infra/main.tf \
+"resource 'aws_instance' \"web\" {
+  ami = \"ami-1\"
+}"
+rg_nopass_case 606 "a JSON template with a security group egress list is not judgeable" "Unrestricted egress" tpl/sg.json \
+'{"Resources":{"SG":{"Type":"AWS::EC2::SecurityGroup","Properties":{"SecurityGroupEgress":[{"IpProtocol":"-1","CidrIp":"0.0.0.0/0"}]}}}}'
+rg_cf_case 606 "a quoted SecurityGroupEgress key is read: every protocol to the world is reported" "Unrestricted egress" yes tpl/sg.yaml \
+$'Resources:\n  SG:\n    Type: AWS::EC2::SecurityGroup\n    Properties:\n      "SecurityGroupEgress":\n        - "IpProtocol": "-1"\n          "CidrIp": "0.0.0.0/0"'
+rg_cf_case 606 "a quoted SecurityGroupEgress key is read: tcp to a private range is clean" "Unrestricted egress" no tpl/sg.yaml \
+$'Resources:\n  SG:\n    Type: AWS::EC2::SecurityGroup\n    Properties:\n      "SecurityGroupEgress":\n        - "IpProtocol": "tcp"\n          "CidrIp": "10.0.0.0/8"'
+
+# Zero-indent block sequences: the dashes sit at the key's own indentation.
+SG_ZERO=$'Resources:\n  SG:\n    Type: AWS::EC2::SecurityGroup\n    Properties:\n      GroupDescription: x\n      %s:\n      - IpProtocol: %s\n        CidrIp: %s\n'
+rg_cf_case 606 "zero-indent SecurityGroupEgress with every protocol to the world is reported" "Unrestricted egress" yes tpl/sg.yaml \
+  "$(printf "$SG_ZERO" SecurityGroupEgress -1 0.0.0.0/0)"
+rg_cf_case 606 "zero-indent SecurityGroupEgress limited to tcp is clean" "Unrestricted egress" no tpl/sg.yaml \
+  "$(printf "$SG_ZERO" SecurityGroupEgress tcp 10.0.0.0/8)"
+rg_cf_case 606 "zero-indent SecurityGroupEgress, second item opens the world" "Unrestricted egress" yes tpl/sg.yaml \
+$'Resources:\n  SG:\n    Type: AWS::EC2::SecurityGroup\n    Properties:\n      SecurityGroupEgress:\n      - IpProtocol: tcp\n        CidrIp: 10.0.0.0/8\n      - IpProtocol: -1\n        CidrIp: 0.0.0.0/0\n      Tags:\n      - Key: a\n        Value: b'
+
+CF_EDGE=$'Resources:\n  Dist:\n    Type: AWS::CloudFront::Distribution\n  SG:\n    Type: AWS::EC2::SecurityGroup\n    Properties:\n      GroupDescription: x\n      SecurityGroupIngress:\n      - IpProtocol: tcp\n        FromPort: %s\n        ToPort: %s\n        %s: %s\n'
+rg_cf_case 605 "zero-indent SecurityGroupIngress open on 443 behind CloudFront is reported" "Origin reachable without the edge" yes tpl/origin.yaml \
+  "$(printf "$CF_EDGE" 443 443 CidrIp 0.0.0.0/0)"
+rg_cf_case 605 "zero-indent SecurityGroupIngress from a prefix list is not open" "Origin reachable without the edge" no tpl/origin.yaml \
+  "$(printf "$CF_EDGE" 443 443 SourcePrefixListId pl-3b927c52)"
+rg_cf_case 605 "zero-indent SecurityGroupIngress open on 22 only is not P-605's" "Origin reachable without the edge" no tpl/origin.yaml \
+  "$(printf "$CF_EDGE" 22 22 CidrIp 0.0.0.0/0)"
+rg_nopass_case 605 "a JSON security group with an ingress list is not judgeable" "Origin reachable without the edge" tpl/origin.json \
+'{"Resources":{"Dist":{"Type":"AWS::CloudFront::Distribution"},"SG":{"Type":"AWS::EC2::SecurityGroup","Properties":{"SecurityGroupIngress":[{"IpProtocol":"tcp","FromPort":443,"ToPort":443,"CidrIp":"0.0.0.0/0"}]}}}}'
+rg_cf_case 605 "a quoted SecurityGroupIngress key is read: open 443 behind CloudFront is reported" "Origin reachable without the edge" yes tpl/origin.yaml \
+$'Resources:\n  Dist:\n    Type: AWS::CloudFront::Distribution\n  SG:\n    Type: AWS::EC2::SecurityGroup\n    Properties:\n      "SecurityGroupIngress":\n        - IpProtocol: tcp\n          FromPort: 443\n          ToPort: 443\n          CidrIp: 0.0.0.0/0'
+rg_nopass_case 605 "an inline flow SecurityGroupIngress list is not judgeable" "Origin reachable without the edge" tpl/origin.yaml \
+$'Resources:\n  Dist:\n    Type: AWS::CloudFront::Distribution\n  SG:\n    Type: AWS::EC2::SecurityGroup\n    Properties:\n      SecurityGroupIngress: [{IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}]'
+
+# Origin-binding evidence counts only where it binds.
+EDGE_TF='resource "aws_cloudfront_distribution" "d" {
+  enabled = true
+}
+resource "aws_vpc_security_group_ingress_rule" "web" {
+  security_group_id = "sg-1"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  cidr_ipv4         = "0.0.0.0/0"
+}'
+rg_org2_case() {   # <description> <expect WARN yes|no> <content> [<second file content>]
+  local d out; d="$(mktemp -d)"; printf '%s\n' "$3" | rg_put "$d" infra/main.tf
+  [[ -n "${4:-}" ]] && printf '%s\n' "$4" | rg_put "$d" infra/other.tf
+  out="$(run_check_output "$(rg 605)" "$d")"
+  assert "P-605 $1" "$(rg_has "$out" WARN "Origin reachable without the edge")" "$2"
+  rm -rf "$d"
+}
+rg_org2_case "an open 443 ingress and nothing else is reported" yes "$EDGE_TF"
+rg_org2_case "a prefix_list_ids on an egress block does not bind the origin" yes "$EDGE_TF" \
+'resource "aws_security_group" "app" {
+  name = "app"
+  egress {
+    from_port       = 443
+    to_port         = 443
+    protocol        = "tcp"
+    prefix_list_ids = ["pl-63a5400a"]
+  }
+}'
+rg_org2_case "an AWS managed prefix list data source alone does not bind the origin" yes "$EDGE_TF" \
+'data "aws_ec2_managed_prefix_list" "cloudfront" {
+  name = "com.amazonaws.global.cloudfront.origin-facing"
+}'
+rg_org2_case "an http_header_name in an unrelated resource does not bind the origin" yes "$EDGE_TF" \
+'resource "aws_apigatewayv2_route" "r" {
+  api_id = "a"
+  http_header_name = "x-test"
+}'
+rg_org2_case "a CloudFront custom_header alone does not bind the origin (the origin must check it)" yes "$EDGE_TF
+resource \"aws_cloudfront_distribution\" \"e\" {
+  origin {
+    custom_header {
+      name  = \"X-Origin-Verify\"
+      value = \"s\"
+    }
+  }
+}"
+rg_org2_case "a listener rule that checks the header does not make the open rule safe: it is reported as unproven" yes "$EDGE_TF" \
+'resource "aws_lb_listener_rule" "secret" {
+  listener_arn = "arn:l"
+  condition {
+    http_header {
+      http_header_name = "X-Origin-Verify"
+      values           = ["secret"]
+    }
+  }
+}'
+rg_org2_case "a prefix list inside an ingress rule binds the origin (no open rule)" no \
+'resource "aws_cloudfront_distribution" "d" {
+  enabled = true
+}
+resource "aws_vpc_security_group_ingress_rule" "from_cf" {
+  security_group_id = "sg-1"
+  prefix_list_id    = data.aws_ec2_managed_prefix_list.cloudfront.id
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+}'
+rg_org2_case "a prefix list inside a security group ingress block binds the origin (no open rule)" no \
+'resource "aws_cloudfront_distribution" "d" {
+  enabled = true
+}
+resource "aws_security_group" "origin" {
+  ingress {
+    from_port       = 443
+    to_port         = 443
+    protocol        = "tcp"
+    prefix_list_ids = ["pl-3b927c52"]
+  }
+}'
+# The coexistence message says a binding exists elsewhere and was not shown to protect the open rule.
+rg_org_msg="$(mktemp -d)"; printf '%s\n' "$EDGE_TF" | rg_put "$rg_org_msg" infra/main.tf
+printf '%s\n' 'resource "aws_lb_listener_rule" "secret" {
+  condition {
+    http_header {
+      http_header_name = "X-Origin-Verify"
+    }
+  }
+}' | rg_put "$rg_org_msg" infra/lb.tf
+assert "P-605 when an open rule coexists with a binding elsewhere, the message says the binding was not shown to protect it" \
+  "$(run_check_output "$(rg 605)" "$rg_org_msg" | grep -c 'RESULT:WARN:P-605 Origin reachable without the edge')" "1"
+assert "P-605 ... and the record is a WARN, never the bound PASS" \
+  "$(rg_has "$(run_check_output "$(rg 605)" "$rg_org_msg")" PASS "Origin reachable without the edge")" "no"
+rg_org_full="$(_HARNESS_FIXTURE="$rg_org_msg" _HARNESS_CHECK="$(rg 605)" bash --noprofile --norc <<'RGMSG' 2>/dev/null
+unset -f grep 2>/dev/null || true
+record() { printf 'REC|%s|%s|%s\n' "$1" "$2" "$3"; }
+SOURCE_DIR="$_HARNESS_FIXTURE"
+source "$_HARNESS_CHECK"
+RGMSG
+)"
+assert "P-605 ... naming a binding elsewhere" "$(printf '%s\n' "$rg_org_full" | grep -c 'binding exists elsewhere')" "1"
+rm -rf "$rg_org_msg"
+
+
+# Sweep: the forwarded-header parser read a quoted forwardedHeaders key as no key at all, and a zero-indent or flow
+# YAML mapping as no mapping, so each of these passed in silence.
+rg_fwd_case "Traefik YAML with a quoted forwardedHeaders key and insecure true"      yes traefik.yml $'entryPoints:\n  web:\n    "forwardedHeaders":\n      "insecure": true'
+rg_fwd_case "Traefik YAML trustedIPs as a zero-indent sequence of 0.0.0.0/0"         yes traefik.yml $'entryPoints:\n  web:\n    forwardedHeaders:\n      trustedIPs:\n      - 0.0.0.0/0'
+rg_fwd_case "Traefik YAML trustedIPs with a quoted 0.0.0.0/0"                        yes traefik.yml $'entryPoints:\n  web:\n    forwardedHeaders:\n      trustedIPs:\n        - "0.0.0.0/0"'
+rg_fwd_case "Traefik YAML flow mapping forwardedHeaders: {insecure: true}"           yes traefik.yml $'entryPoints:\n  web:\n    forwardedHeaders: {insecure: true}'
+rg_fwd_case "Traefik YAML quoted flow mapping"                                       yes traefik.yml $'entryPoints:\n  web:\n    "forwardedHeaders": {"insecure": true}'
+rg_fwd_case "Traefik YAML trustedIPs with a private range only is clean"            no  traefik.yml $'entryPoints:\n  web:\n    forwardedHeaders:\n      trustedIPs:\n      - 10.0.0.0/8'
+rg_fwd_case "Traefik YAML flow mapping with insecure false is clean"                no  traefik.yml $'entryPoints:\n  web:\n    forwardedHeaders: {insecure: false}'
+rg_fwd_case "Traefik TOML with a quoted table segment"                              yes traefik.toml $'[entryPoints."web".forwardedHeaders]\n  insecure = true'
 
 # ---------------------------------------------------------------------------
 # Findings must not carry text from scanned files. A flagged line can hold a credential, and reports go to CI
