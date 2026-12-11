@@ -28,8 +28,26 @@ The catalog is now 1,387 checks (335 main, 20 deep, 1,032 promoted).
 
 A record with no CVE id could never be corroborated by a second source, so a proactive record was always dropped: all of
 DeFiLlama's incidents (107 queued by the first run) would have gone nowhere. A source can now mark a labelled, curated record
-`standalone`: it passes the two-source rule alone, stays quarantined as uncorroborated downstream, and at most 25 per run reach
-synthesis, strongest first.
+`standalone`: it passes the two-source rule alone and is written with `proactive_only` and `standalone_only` set; at most 25 per
+run are written to `correlated.json`, strongest first.
+
+### Fixed — Standalone records could borrow another record's provenance, and held records were synthesized every run
+
+Orchestrate matched a candidate to its correlated record by testing whether an id appeared inside the candidate's filename, so a
+standalone candidate could take another record's authoritative sources and ship as verified (and CVE-2024-12345's files matched
+CVE-2024-1234). Synthesize now writes the record beside each candidate, orchestrate reads exactly that file, a candidate with no
+readable sidecar is held as uncorroborated, and a `standalone_only` or `proactive_only` record is never corroborated. Synthesis
+only skipped ids in the accepted tier, so a record held in the proposed tier was synthesized again every run (65 checks for one
+CVE had accumulated): it now skips ids held in either tier, reads them from the rendered header, serves corroborated records
+first and gives standalone records one slot in five. The CVE id pattern has one definition (case-insensitive, upper-cased,
+bounded) shared by ingest and the correlator.
+
+Review of that fix found three defects in it, also fixed. A record held in the proposed tier is now synthesized again once an
+authoritative source corroborates it (skipping it would have kept it unverified forever and let a proactive post pre-seed an
+id); the synthesis quota applies to every record resting on one proactive signal, not only the `standalone_only` flag; and the
+check header is written and read with one idea of a line (no Unicode line separator or control character survives rendering, so
+a title can no longer forge a `description:` line), guarded by a test over every committed header. "Corroborated" now has a
+single definition, `tools/corroboration.py`, shared by synthesize and orchestrate.
 
 ### Fixed — Ingest state could silently fail to reach master; a new feed flooded the queue
 
@@ -37,6 +55,15 @@ Four workflows ended with `git push origin HEAD:master || true`; when two runs o
 state (queue, per-feed health, drift report) was lost with a green run. They now push through `tools/push-state.sh` (rebases over
 concurrent pushes, fails loudly), guarded by `inv.state-push-not-swallowed`. A newly listed feed queues its newest ten items and marks
 its back catalogue seen (the first run had queued 2,203 candidates).
+
+### Fixed — One lint-failing generated check discarded a whole orchestrate run
+
+The workflow's lint step ran after orchestrate had promoted the run's checks, so one model-written check with an unused variable
+(SC2034, run 48720280803) failed the run and discarded the good promotions beside it. Strict shellcheck and `tools/lint-check.sh`
+now run per candidate inside orchestrate, right after the sandbox gate and before any model spend: that candidate alone is
+rejected (`rejected:lint`, retry queue) and the rest continue. The workflow step remains as the backstop.
+The run log now prints one line per candidate with its lint verdict and, for a rejection, the reasons (counts alone read the
+same with or without the gate).
 
 ### Added — More threat-intelligence sources, and per-feed health
 

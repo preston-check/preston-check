@@ -1,7 +1,7 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-11T03:28:23.370752+00:00",
-  "last_successful_fetch": "2026-12-11T03:28:23.373169+00:00",
+  "last_run": "2026-12-11T09:13:21.239751+00:00",
+  "last_successful_fetch": "2026-12-11T09:13:21.240477+00:00",
   "processed_ids": [
     "defillama:Mt. Gox:1308441600",
     "defillama:Bitcoinica:1330560000",

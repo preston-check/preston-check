@@ -11,10 +11,11 @@ Pipeline order:
   2. Synthesize candidates from correlated records (tools/synthesize.py)
   3. For each synthesized candidate:
      a. sandbox_validate → reject on fail
-     b. validate_candidate (TPR/FPR/stability) → reject on fail
-     c. adversarial_loop → reject on evasion success
-     d. attest sign → write attestation JSON to attestations/
-     e. move check from .preston-check/candidates/ → checks/community/accepted/
+     b. lint (strict shellcheck + tools/lint-check.sh) → reject on fail, before any model spend
+     c. validate_candidate (TPR/FPR/stability) → reject on fail
+     d. adversarial_loop → reject on evasion success
+     e. attest sign → write attestation JSON to attestations/
+     f. move check from .preston-check/candidates/ → checks/community/accepted/
   4. Emit summary JSON for the workflow to publish in PR body
 
 Kill switch: env var PRESTON_AUTOMERGE_ENABLED must be "true". If
@@ -41,6 +42,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from corroboration import is_corroborated
+
 ROOT = Path(__file__).parent.parent
 TOOLS = ROOT / "tools"
 ATTESTATIONS = ROOT / "attestations"
@@ -51,21 +54,53 @@ SUMMARY_FILE = ROOT / ".preston-check" / "orchestrate-summary.json"
 
 # Source-corroboration policy. A candidate is auto-merged and SHIPPED
 # (checks/community/accepted/) only when at least one of its sources is a
-# reactive authoritative feed. Candidates synthesised only from attacker-
-# influenceable proactive text (Reddit, Mastodon, mailing lists, RSS, GitHub
-# trending, conference/newsletter) are routed to the unverified tier
+# reactive authoritative feed (see corroboration.py, the one definition shared
+# with synthesize.py). Candidates synthesised only from attacker-influenceable
+# proactive text (Reddit, Mastodon, mailing lists, RSS, GitHub trending,
+# conference/newsletter) are routed to the unverified tier
 # (checks/community/proposed/): committed and attested as an audit trail and
 # available to users via --include-proposed as labelled early warnings, but
 # not shipped as verified and not triggering a version release. The wall stops
 # malicious CODE regardless; this stops uncorroborated (possibly misleading)
 # detections from shipping as verified. See docs/pipeline-reliability.md.
-AUTHORITATIVE_SOURCES: frozenset[str] = frozenset({"kev", "ghsa", "nvd", "osv"})
 
 CANDIDATES_DIR = ROOT / ".preston-check" / "candidates"
 
 
 def _run(cmd: list[str], capture: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=capture, text=True, cwd=ROOT)
+
+
+def _first_lines(text: str) -> str:
+    return " | ".join(ln.strip() for ln in text.splitlines() if ln.strip())[:600]
+
+
+def _gate_lint(check_path: Path) -> dict[str, Any]:
+    """The two checks the workflow's lint step applies after promotion (strict shellcheck, then tools/lint-check.sh),
+    applied to one candidate before it. Run only afterwards, one unlintable model-written check failed the whole run
+    and discarded every good promotion beside it. The workflow step stays as the backstop for what lands.
+
+    lint-check.sh runs sandbox_validate.py under the `python3` on PATH, which falls back to a much stricter regex mode
+    without bashlex, so it is given the interpreter orchestrate itself runs under.
+    """
+    reasons: list[str] = []
+    shellcheck = shutil.which("shellcheck")
+    if shellcheck:
+        res = _run([shellcheck, "-S", "warning", str(check_path)])
+        if res.returncode != 0:
+            reasons.append("shellcheck: " + _first_lines(res.stdout + res.stderr))
+    env = {**os.environ, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}"}
+    res = subprocess.run(
+        ["bash", str(TOOLS / "lint-check.sh"), str(check_path)],
+        capture_output=True, text=True, cwd=ROOT, env=env,
+    )
+    if res.returncode != 0:
+        reasons.append("lint-check: " + _first_lines(res.stdout + res.stderr))
+    return {
+        "pass": not reasons,
+        "reasons": reasons,
+        "shellcheck": "run" if shellcheck else "not installed here; the workflow lint step installs and runs it",
+    }
 
 
 def _gate_sandbox(check_path: Path) -> dict[str, Any]:
@@ -221,6 +256,13 @@ def process_candidate(
         _route_to_retry(candidate_check, summary)
         return summary
 
+    lint = _gate_lint(candidate_check)
+    summary["lint"] = lint
+    if not lint.get("pass"):
+        summary["outcome"] = "rejected:lint"
+        _route_to_retry(candidate_check, summary)
+        return summary
+
     import tempfile
 
     with tempfile.TemporaryDirectory() as td:
@@ -249,7 +291,7 @@ def process_candidate(
     sources = set(candidate_meta.get("merged_sources", []))
     if not sources and candidate_meta.get("source"):
         sources = {candidate_meta["source"]}
-    corroborated = bool(sources & AUTHORITATIVE_SOURCES)
+    corroborated = is_corroborated(candidate_meta)
     summary["corroborated"] = corroborated
     summary["sources"] = sorted(sources)
 
@@ -278,6 +320,21 @@ def _route_to_retry(candidate_check: Path, summary: dict) -> None:
     )
 
 
+def _load_provenance(check: Path) -> dict:
+    """The record synthesize.py wrote beside this exact check. A candidate whose sidecar is missing or unreadable
+    has unknown provenance: it names no sources, so it is held as uncorroborated rather than matched to a record
+    by id, which is how one record's authoritative sources could be attributed to another's check."""
+    sidecar = check.with_name(f"{check.stem}.provenance.json")
+    try:
+        data = json.loads(sidecar.read_text())
+    except (OSError, ValueError):
+        data = None
+    if isinstance(data, dict):
+        return data
+    print(f"[orchestrate] {check.name}: no readable provenance sidecar; treating as uncorroborated", file=sys.stderr)
+    return {"canonical_id": check.stem}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run the end-to-end auto-merge orchestrator.")
     parser.add_argument("--positive-corpus", type=Path, required=True)
@@ -293,18 +350,10 @@ def main() -> int:
         print(f"correlated input missing: {args.correlated}", file=sys.stderr)
         return 1
 
-    correlated = json.loads(args.correlated.read_text()).get("candidates", [])
-    by_id = {c.get("canonical_id", ""): c for c in correlated}
-
-    summaries: list[dict] = []
     candidate_files = sorted(CANDIDATES_DIR.glob("*.sh")) if CANDIDATES_DIR.is_dir() else []
+    summaries: list[dict] = []
     for cf in candidate_files[: args.max_candidates]:
-        cid_match = ""
-        for cid in by_id.keys():
-            if cid.lower().replace("-", "").replace("_", "") in cf.stem.lower().replace("-", "").replace("_", ""):
-                cid_match = cid
-                break
-        meta = by_id.get(cid_match, {"canonical_id": cf.stem})
+        meta = _load_provenance(cf)
         summary = process_candidate(cf, meta, args.positive_corpus, args.negative_corpus, dry_run)
         summaries.append(summary)
 
@@ -329,6 +378,14 @@ def main() -> int:
         counts[s["outcome"]] = counts.get(s["outcome"], 0) + 1
     for outcome, n in sorted(counts.items()):
         print(f"  {outcome}: {n}")
+    # Counts read the same with or without a gate, and the summary JSON is not kept, so say what each candidate got.
+    for s in summaries:
+        lint = s.get("lint")
+        verdict = "n/a" if lint is None else ("pass" if lint.get("pass") else "FAIL")
+        line = f"  {s.get('check_id', '?')}: {s['outcome']} (lint {verdict})"
+        if verdict == "FAIL":
+            line += " -- " + "; ".join(lint.get("reasons", []))
+        print(line)
     print(f"Summary: {SUMMARY_FILE}")
     return 0
 
