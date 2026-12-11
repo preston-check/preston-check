@@ -1,0 +1,9 @@
+Include /etc/ssh/sshd_config.d/*.conf
+PermitRootLogin yes
+PermitEmptyPasswords yes
+LoginGraceTime 2m
+AllowTcpForwarding yes
+KbdInteractiveAuthentication yes
+AllowUsers alice *
+Match Address 10.0.0.0/8
+  PasswordAuthentication yes

@@ -1,0 +1,11 @@
+Include /etc/ssh/sshd_config.d/*.conf
+# Dead after the include: sshd reads the first value of a keyword, and the drop-ins already set these.
+PasswordAuthentication yes
+PermitRootLogin yes
+X11Forwarding yes
+Subsystem sftp internal-sftp
+# PasswordAuthentication yes
+Match User backup
+  ForceCommand internal-sftp
+  AllowTcpForwarding no
+  X11Forwarding no
