@@ -1,6 +1,7 @@
 {
-  "last_run": "2026-12-10T14:25:00.714145+00:00",
-  "last_successful_fetch": "2026-12-10T14:25:06.665847+00:00",
+  "consecutive_failures": 0,
+  "last_run": "2026-12-11T09:12:37.783142+00:00",
+  "last_successful_fetch": "2026-12-11T09:12:42.868125+00:00",
   "processed_ids": [
     "GHSA-4487-x383-qpph",
     "GHSA-45vg-2v73-vm62",

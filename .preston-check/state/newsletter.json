@@ -1,10 +1,14 @@
 {
-  "last_run": "2026-12-10T14:25:16.399904+00:00",
+  "consecutive_failures": 1,
+  "last_error": "s3://preston-check-inbound-mail/newsletters/: An error occurred (InvalidAccessKeyId) when calling the ListObjectsV2 operation: The AWS Access Key Id you provided does not exist in our records.",
+  "last_error_at": "2026-12-11T09:12:45.289179+00:00",
+  "last_run": "2026-12-11T09:12:45.289179+00:00",
   "last_successful_fetch": null,
   "processed_ids": [],
   "source_id": "newsletter",
   "stats": {
     "total_fetched": 0,
     "total_relevant": 0
-  }
+  },
+  "status": "error"
 }
