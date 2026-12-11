@@ -141,7 +141,7 @@ jobs:
           if [[ -n "$(git status --porcelain .preston-check/state .preston-check/queue .preston-check/correlated.json 2>/dev/null)" ]]; then
             git add .preston-check/state .preston-check/queue .preston-check/correlated.json 2>/dev/null || true
             git diff --cached --quiet || git commit -m "ingest: scheduled run $SOURCES"
-            git push origin HEAD:master || true
+            bash tools/push-state.sh master '.preston-check/state/*' '.preston-check/queue/*' '.preston-check/correlated.json'
           else
             echo "No state changes to commit"
           fi
