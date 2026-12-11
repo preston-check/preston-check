@@ -522,7 +522,13 @@ the accessor most web frameworks put in between:
 <code>request.POST.get("kyc_passed")</code> all passed. Both forms are
 now reported, and a device class that is looked up in an enrolment
 directory, a limit read from policy or configuration, and a file that
-signs nothing are not.</p>
+signs nothing are not. The judgement is by the names around the field,
+which is why it is a warning: a device record fetched from an enrolment
+directory and then read as <code>device.device_class</code> or
+<code>device["hardware_backed"]</code> is reported, because a scan
+cannot see where the object came from, while the same lookup read
+through the directory call or through a field such as
+<code>class_name</code> is not.</p>
 <h2 id="stated-limits-of-the-host-and-network-checks">Stated limits of
 the host and network checks</h2>
 <p>A line scanner cannot judge some constructs, and the rule for these
