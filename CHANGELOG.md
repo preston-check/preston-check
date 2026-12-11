@@ -24,6 +24,17 @@ payment credentials, OAuth token hygiene, phishing-resistant MFA, payment data i
 Incident narrative, incident-to-check matrix and what no source scan can see: `docs/incident-coverage.md`.
 The catalog is now 1,387 checks (335 main, 20 deep, 1,032 promoted).
 
+### Added — More threat-intelligence sources, and per-feed health
+
+The RSS source had 151 feeds, 31 of which (21 percent) produced nothing usable (closed, moved, or an HTML page served with HTTP 200),
+and nothing said so. Now each feed's health is recorded in the committed state file, a non-feed response counts as a failed
+request, the parser reads RSS 1.0 (RDF) as well as RSS 2.0 and Atom, feeds are fetched concurrently, and the watchdog escalates
+when a quarter of the feeds have been dead for two weeks. The list has 181 feeds: 9 dead ones removed, 11 repointed, 39 added
+across attack-technique and detection content (ATT&CK, Sigma, Nuclei, Metasploit, Atomic Red Team, LOLBAS), offensive research,
+on-chain incident reporting, cloud, software supply chain, AI agents and government advisories. New source `defillama_hacks`:
+DeFiLlama's incident database with the technique used, the loss and the chains (first run emits the last 90 days only).
+Detail: `docs/pipeline-reliability.md`, addendum 2026-12-11.
+
 ### Changed — Post-quantum checks measured against the Post-Quantum Cookbook
 
 `tests/lib/test_pqc_cookbook.sh` (100 assertions) treats the cookbook (written 2026-12-10, examples compiled

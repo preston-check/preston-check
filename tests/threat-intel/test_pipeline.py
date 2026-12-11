@@ -553,7 +553,7 @@ class IngestRunnerTests(unittest.TestCase):
         for src in [
             "kev", "ghsa", "nvd", "osv",
             "github_trending", "abuse_ch", "reddit", "mastodon",
-            "mailing_list", "conference_zdi", "newsletter", "rss_feeds", "partner_feed",
+            "mailing_list", "conference_zdi", "newsletter", "rss_feeds", "partner_feed", "defillama_hacks",
         ]:
             self.assertIn(src, data, f"source '{src}' missing from SOURCES registry")
 
@@ -1950,3 +1950,307 @@ class WatchdogAlertIssueTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------------------------------------
+# Threat-intel sources: the feed list, the parser, per-feed health and the DeFiLlama source.
+# A probe of the 151 feeds then configured found 31 that produced nothing usable (closed, moved,
+# returning an HTML page with HTTP 200). A feed that fails was only printed to stderr and skipped, so a
+# dead feed was invisible, the same defect as the abuse_ch outage at feed granularity.
+# ---------------------------------------------------------------------------------------------
+class FeedListTests(unittest.TestCase):
+    def setUp(self) -> None:
+        import ingest_sources  # type: ignore[import-not-found]
+
+        self.feeds = ingest_sources._RSS_FEEDS
+
+    def test_names_are_unique_and_well_formed(self) -> None:
+        import re
+
+        names = [n for n, _ in self.feeds]
+        self.assertEqual(len(names), len(set(names)), sorted({n for n in names if names.count(n) > 1}))
+        for n in names:
+            self.assertRegex(n, r"^[a-z0-9_]+$", n)
+
+    def test_urls_are_https_and_unique(self) -> None:
+        urls = [u for _, u in self.feeds]
+        self.assertTrue(all(u.startswith("https://") for u in urls), [u for u in urls if not u.startswith("https://")])
+        self.assertEqual(len(urls), len(set(urls)), sorted({u for u in urls if urls.count(u) > 1}))
+
+    def test_feeds_that_are_closed_or_stale_for_over_a_year_are_gone(self) -> None:
+        names = {n for n, _ in self.feeds}
+        for dead in ("threatpost", "securityfocus", "assetnote"):
+            self.assertNotIn(dead, names, f"{dead} stopped publishing and returns nothing")
+
+    def test_repaired_feeds_use_the_working_url(self) -> None:
+        by = dict(self.feeds)
+        self.assertEqual(by["mandiant"], "https://cloudblog.withgoogle.com/topics/threat-intelligence/rss/")
+        self.assertEqual(by["certik_medium"], "https://medium.com/feed/certik")
+        self.assertEqual(by["oak_security"], "https://medium.com/feed/oak-security")
+
+    def test_a_broken_original_is_dropped_when_a_working_twin_is_already_listed(self) -> None:
+        # medium.com/slowmist/feed returns an HTML page; slowmist_2 is the working form of the same feed.
+        by = dict(self.feeds)
+        for broken, twin in (("slowmist", "slowmist_2"), ("peckshield", "peckshield_2")):
+            self.assertNotIn(broken, by)
+            self.assertIn(twin, by)
+
+    def test_technique_and_exploit_sources_are_present(self) -> None:
+        names = {n for n, _ in self.feeds}
+        wanted = {
+            # technique frameworks and detection content
+            "mitre_attack", "sigma_rules", "nuclei_templates", "metasploit", "atomic_red_team", "lolbas", "loldrivers",
+            # offensive research and exploit write-ups
+            "watchtowr", "rapid7", "zdi_published", "greynoise", "exploitdb_git",
+            # incidents and on-chain security
+            "web3_going_great", "defihacklabs", "chainlight", "immunefi_medium", "trm_labs",
+            # cloud, supply chain, AI agents
+            "wiz", "datadog_seclabs", "socket", "stepsecurity", "reversinglabs", "aikido", "embracethered",
+            # government advisories
+            "cisa_ics", "ic3_psa", "canada_cyber",
+        }
+        self.assertEqual(sorted(wanted - names), [])
+
+
+class FeedParseTests(unittest.TestCase):
+    RSS2 = '<?xml version="1.0"?><rss version="2.0"><channel><item><title>A</title><link>https://x/a</link><guid>g1</guid><description>d1</description></item></channel></rss>'
+    ATOM = ('<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><title>B</title>'
+            '<link href="https://x/b"/><id>g2</id><summary>d2</summary></entry></feed>')
+    RDF = ('<?xml version="1.0"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+           'xmlns="http://purl.org/rss/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/">'
+           '<channel rdf:about="https://x/"><title>t</title></channel>'
+           '<item rdf:about="https://x/c"><title>C</title><link>https://x/c</link><description>d3</description></item></rdf:RDF>')
+
+    def _parse(self, text: str):
+        import ingest_sources  # type: ignore[import-not-found]
+
+        return ingest_sources._parse_feed(text)
+
+    def test_rss_2_is_read(self) -> None:
+        self.assertEqual(self._parse(self.RSS2), [("g1", "A", "d1", "https://x/a")])
+
+    def test_atom_is_read(self) -> None:
+        self.assertEqual(self._parse(self.ATOM), [("g2", "B", "d2", "https://x/b")])
+
+    def test_rss_1_rdf_is_read(self) -> None:
+        # JPCERT/CC publishes RSS 1.0. The previous parser found no items in it and said nothing.
+        self.assertEqual(self._parse(self.RDF), [("https://x/c", "C", "d3", "https://x/c")])
+
+    def test_an_html_page_is_not_a_feed(self) -> None:
+        with self.assertRaises(ValueError):
+            self._parse("<html><body>Just a moment...</body></html>")
+
+    def test_malformed_xml_is_not_a_feed(self) -> None:
+        with self.assertRaises(ValueError):
+            self._parse("<rss><channel><item>")
+
+
+class RssFeedHealthTests(unittest.TestCase):
+    GOOD = ('<?xml version="1.0"?><rss version="2.0"><channel><item><title>Critical RCE exploit in payment gateway</title>'
+            '<link>https://x/{n}</link><guid>g{n}</guid><description>A new exploit technique for ransomware</description></item></channel></rss>')
+
+    def setUp(self) -> None:
+        import ingest_common  # type: ignore[import-not-found]
+        import ingest_sources  # type: ignore[import-not-found]
+
+        self.ic, self.src = ingest_common, ingest_sources
+        self.ic.reset_fetch_log()
+
+    def _run(self, feeds, responses, state=None):
+        def fake(url, headers=None, timeout=30):
+            r = responses[url]
+            if r is None:
+                self.ic.note_fetch(False, f"{url}: HTTP Error 404: Not Found")
+                return None, f"{url}: HTTP Error 404: Not Found"
+            self.ic.note_fetch(True)
+            return r, ""
+
+        with patch.object(self.src, "_RSS_FEEDS", feeds), patch.object(self.src, "http_get_text_ex", fake):
+            return self.src._rss_feeds_fetch(state or {})
+
+    def test_health_is_recorded_per_feed(self) -> None:
+        feeds = [("good", "https://g/feed"), ("dead", "https://d/feed")]
+        records, st = self._run(feeds, {"https://g/feed": self.GOOD.format(n=1), "https://d/feed": None})
+        self.assertEqual(len(records), 1)
+        self.assertEqual(st["feeds"]["good"]["consecutive_failures"], 0)
+        self.assertIsNotNone(st["feeds"]["good"]["last_ok"])
+        self.assertEqual(st["feeds"]["dead"]["consecutive_failures"], 1)
+        self.assertIn("404", st["feeds"]["dead"]["last_error"])
+        self.assertIsNotNone(st["feeds"]["dead"]["failing_since"])
+        self.assertEqual(st["feeds_summary"], {"configured": 2, "ok": 1, "failing": 1})
+
+    def test_an_html_page_served_with_http_200_is_a_failed_feed_and_a_failed_request(self) -> None:
+        feeds = [("blocked", "https://b/feed")]
+        records, st = self._run(feeds, {"https://b/feed": "<html>Just a moment...</html>"})
+        self.assertEqual(records, [])
+        self.assertEqual(st["feeds"]["blocked"]["consecutive_failures"], 1)
+        self.assertIn("not a feed", st["feeds"]["blocked"]["last_error"])
+        log = self.ic.fetch_log()
+        self.assertEqual((log["attempts"], log["failures"]), (1, 1), "an all-HTML run must read as a failed source")
+
+    def test_failures_accumulate_keep_the_first_failure_time_and_a_recovery_resets_them(self) -> None:
+        feeds = [("f", "https://f/feed")]
+        _, s1 = self._run(feeds, {"https://f/feed": None})
+        first = s1["feeds"]["f"]["failing_since"]
+        _, s2 = self._run(feeds, {"https://f/feed": None}, s1)
+        self.assertEqual(s2["feeds"]["f"]["consecutive_failures"], 2)
+        self.assertEqual(s2["feeds"]["f"]["failing_since"], first)
+        _, s3 = self._run(feeds, {"https://f/feed": self.GOOD.format(n=2)}, s2)
+        self.assertEqual(s3["feeds"]["f"]["consecutive_failures"], 0)
+        self.assertIsNone(s3["feeds"]["f"]["failing_since"])
+
+    def test_a_feed_removed_from_the_list_drops_out_of_the_state(self) -> None:
+        _, s1 = self._run([("a", "https://a/f"), ("b", "https://b/f")],
+                          {"https://a/f": self.GOOD.format(n=3), "https://b/f": self.GOOD.format(n=4)})
+        _, s2 = self._run([("a", "https://a/f")], {"https://a/f": self.GOOD.format(n=3)}, s1)
+        self.assertEqual(sorted(s2["feeds"]), ["a"])
+
+    def test_one_dead_feed_among_many_is_not_a_failed_source(self) -> None:
+        feeds = [("a", "https://a/f"), ("b", "https://b/f")]
+        with tempfile.TemporaryDirectory() as td, \
+                patch.object(self.src, "_RSS_FEEDS", feeds), \
+                patch.object(self.src, "http_get_text_ex", lambda url, headers=None, timeout=30: self._ex(url)), \
+                patch.object(self.ic, "STATE_DIR", Path(td) / "state"), patch.object(self.ic, "QUEUE_DIR", Path(td) / "q"), \
+                patch.object(self.ic, "BUDGET_FILE", Path(td) / "b.json"):
+            import ingest_runner  # type: ignore[import-not-found]
+
+            with patch.dict(ingest_runner.SOURCES, {"rss_feeds": {**ingest_runner.SOURCES["rss_feeds"]}}):
+                result = ingest_runner.run_source("rss_feeds")
+        self.assertTrue(result["ok"], result)
+
+    def _ex(self, url):
+        if url == "https://b/f":
+            self.ic.note_fetch(False, f"{url}: HTTP Error 404")
+            return None, "HTTP Error 404"
+        self.ic.note_fetch(True)
+        return self.GOOD.format(n=9), ""
+
+    def test_feeds_are_fetched_concurrently_without_losing_counts(self) -> None:
+        feeds = [(f"f{i}", f"https://h/{i}") for i in range(40)]
+        responses = {f"https://h/{i}": (None if i % 5 == 0 else self.GOOD.format(n=100 + i)) for i in range(40)}
+        _, st = self._run(feeds, responses)
+        log = self.ic.fetch_log()
+        self.assertEqual((log["attempts"], log["failures"]), (40, 8))
+        self.assertEqual(st["feeds_summary"], {"configured": 40, "ok": 32, "failing": 8})
+
+
+class DefiLlamaHacksTests(unittest.TestCase):
+    NOW = 1796688000 + 3 * 86400  # three days after the newest fixture entry
+
+    @staticmethod
+    def _entry(i: int, days_ago: float, **kw):
+        base = {"date": DefiLlamaHacksTests.NOW - int(days_ago * 86400), "name": f"Proto{i}", "classification": "Oracle Manipulation",
+                "technique": "Spot Price Manipulation", "amount": 6850000, "chain": ["Terra2"], "targetType": "DeFi Protocol",
+                "source": "https://x/post", "returnedFunds": None, "defillamaId": str(3000 + i), "language": "Rust",
+                "description": "Two pools had their price oracles manipulated through a series of deposits and withdrawals."}
+        base.update(kw)
+        return base
+
+    def setUp(self) -> None:
+        import ingest_sources  # type: ignore[import-not-found]
+
+        self.src = ingest_sources
+
+    def _fetch(self, data, state=None):
+        with patch.object(self.src, "http_get_json", return_value=data), patch.object(self.src, "_now_epoch", lambda: self.NOW):
+            return self.src._defillama_hacks_fetch(state or {})
+
+    def test_registered_as_a_proactive_source(self) -> None:
+        import ingest_runner  # type: ignore[import-not-found]
+
+        cfg = ingest_runner.SOURCES["defillama_hacks"]
+        self.assertTrue(cfg["proactive"])
+        self.assertIsNotNone(cfg["budget_usd_daily"])
+
+    def test_a_record_carries_the_technique_amount_chain_and_description(self) -> None:
+        records, _ = self._fetch([self._entry(1, 2)])
+        self.assertEqual(len(records), 1)
+        r = records[0]
+        self.assertEqual(r["source"], "defillama_hacks")
+        self.assertEqual(r["source_id"], "defillama:3001")
+        self.assertIn("Spot Price Manipulation", r["title"])
+        for fragment in ("6,850,000", "Terra2", "Oracle Manipulation", "price oracles manipulated"):
+            self.assertIn(fragment, r["description"])
+        self.assertEqual(r["languages"], ["Rust"])
+        self.assertIn("https://x/post", r["references"])
+        self.assertTrue(r["proactive"])
+
+    def test_severity_follows_the_amount(self) -> None:
+        recs, _ = self._fetch([self._entry(1, 1, amount=25_000_000), self._entry(2, 1, amount=2_000_000),
+                               self._entry(3, 1, amount=900), self._entry(4, 1, amount=None)])
+        self.assertEqual([r["severity"] for r in recs], ["critical", "high", "medium", "medium"])
+
+    def test_the_first_run_does_not_backfill_the_whole_history(self) -> None:
+        old = [self._entry(10 + i, 400 + i) for i in range(50)]
+        recs, st = self._fetch(old + [self._entry(1, 5)])
+        self.assertEqual([r["source_id"] for r in recs], ["defillama:3001"])
+        self.assertGreaterEqual(len(st["processed_ids"]), 51, "history is marked seen so it is never emitted later")
+        recs2, _ = self._fetch(old + [self._entry(1, 5)], st)
+        self.assertEqual(recs2, [], "nothing is emitted twice")
+
+    def test_a_new_incident_after_the_first_run_is_emitted_once(self) -> None:
+        _, st = self._fetch([self._entry(1, 5)])
+        recs, st2 = self._fetch([self._entry(1, 5), self._entry(2, 1)], st)
+        self.assertEqual([r["source_id"] for r in recs], ["defillama:3002"])
+        self.assertIsNotNone(st2.get("last_successful_fetch"))
+
+    def test_an_unlabelled_incident_has_lower_confidence_than_a_labelled_one(self) -> None:
+        recs, _ = self._fetch([self._entry(1, 1), self._entry(2, 1, technique=None, classification=None)])
+        self.assertGreater(recs[0]["confidence"], recs[1]["confidence"])
+
+    def test_an_unreachable_api_changes_nothing_and_does_not_advance_last_successful_fetch(self) -> None:
+        recs, st = self._fetch(None, {"processed_ids": ["x"]})
+        self.assertEqual(recs, [])
+        self.assertNotIn("last_successful_fetch", st)
+
+    def test_a_payload_that_is_not_a_list_is_not_trusted(self) -> None:
+        recs, st = self._fetch({"error": "rate limited"})
+        self.assertEqual(recs, [])
+        self.assertNotIn("last_successful_fetch", st)
+
+    def test_malformed_entries_are_skipped_not_fatal(self) -> None:
+        recs, _ = self._fetch(["nope", {"name": "no date"}, {"date": "yesterday", "name": "x"}, self._entry(1, 1)])
+        self.assertEqual([r["source_id"] for r in recs], ["defillama:3001"])
+
+
+class WatchdogFeedHealthTests(unittest.TestCase):
+    @staticmethod
+    def _iso(days_ago: float) -> str:
+        import datetime
+
+        return (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days_ago)).isoformat()
+
+    def _check(self, feeds: dict) -> list[str]:
+        import watchdog  # type: ignore[import-not-found]
+
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "rss_feeds.json").write_text(json.dumps({"feeds": feeds}))
+            out: list[str] = []
+            watchdog.check_feed_health(out, state_dir=Path(td))
+        return out
+
+    def _feeds(self, ok: int, dead_long: int, dead_short: int = 0) -> dict:
+        f = {f"ok{i}": {"consecutive_failures": 0, "failing_since": None} for i in range(ok)}
+        f.update({f"dead{i}": {"consecutive_failures": 60, "failing_since": self._iso(30), "last_error": "HTTP Error 404"} for i in range(dead_long)})
+        f.update({f"new{i}": {"consecutive_failures": 2, "failing_since": self._iso(1)} for i in range(dead_short)})
+        return f
+
+    def test_a_few_dead_feeds_are_not_an_escalation(self) -> None:
+        self.assertEqual(self._check(self._feeds(ok=90, dead_long=5)), [])
+
+    def test_a_quarter_of_the_feeds_dead_for_two_weeks_is_an_escalation_naming_some(self) -> None:
+        out = self._check(self._feeds(ok=60, dead_long=40))
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("40 of 100", out[0])
+        self.assertIn("dead", out[0])
+
+    def test_recent_failures_do_not_count_toward_the_threshold(self) -> None:
+        self.assertEqual(self._check(self._feeds(ok=60, dead_long=0, dead_short=40)), [])
+
+    def test_a_missing_state_file_is_not_an_escalation(self) -> None:
+        import watchdog  # type: ignore[import-not-found]
+
+        with tempfile.TemporaryDirectory() as td:
+            out: list[str] = []
+            watchdog.check_feed_health(out, state_dir=Path(td))
+        self.assertEqual(out, [])

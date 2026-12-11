@@ -365,6 +365,35 @@ def check_ingest_health(escalations: list[str], now: datetime.datetime | None = 
             escalations.append(f"ingest source {name} is not delivering: " + "; ".join(reasons))
 
 
+# Per-feed health (state/rss_feeds.json, written by the RSS source). With around 180 feeds a handful are always
+# blocked from CI or between redesigns, so one dead feed is not an escalation. A quarter of them dead for two weeks is:
+# the feed list is rotting, and the pipeline is quietly watching a smaller part of the internet than it claims to.
+FEED_DEAD_DAYS = 14
+FEED_DEAD_SHARE = 0.25
+
+
+def check_feed_health(escalations: list[str], now: datetime.datetime | None = None,
+                      state_dir: Path = INGEST_STATE_DIR) -> None:
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    path = state_dir / "rss_feeds.json"
+    try:
+        feeds = json.loads(path.read_text()).get("feeds")
+    except (OSError, ValueError):
+        return  # a missing or unreadable file is check_ingest_health's to report, once
+    if not isinstance(feeds, dict) or not feeds:
+        return
+    dead: list[str] = []
+    for name, h in sorted(feeds.items()):
+        since = _parse_ts((h or {}).get("failing_since")) if isinstance(h, dict) else None
+        if since and (now - since).total_seconds() / 86400 >= FEED_DEAD_DAYS:
+            dead.append(name)
+    if len(dead) / len(feeds) >= FEED_DEAD_SHARE:
+        escalations.append(
+            f"RSS feeds: {len(dead)} of {len(feeds)} have failed for {FEED_DEAD_DAYS}+ days "
+            f"(e.g. {', '.join(dead[:6])}): the feed list is rotting, see .preston-check/state/rss_feeds.json"
+        )
+
+
 ALERT_LABEL = "watchdog-alert"
 ALERT_TITLE = "Pipeline watchdog: needs attention, and the alert e-mail did not arrive"
 
@@ -498,6 +527,7 @@ def main() -> int:
 
     # 5c — ingest sources record their own health; read it from outside the workflow.
     check_ingest_health(escalations)
+    check_feed_health(escalations)
 
     # 6 — report.
     lines = ["Pipeline watchdog report", f"repo: {REPO}", ""]
