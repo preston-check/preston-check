@@ -1,16 +1,8 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-16T01:02:56.916509+00:00",
-  "last_successful_fetch": "2026-12-16T01:03:00.361208+00:00",
+  "last_run": "2026-12-16T12:18:02.697689+00:00",
+  "last_successful_fetch": "2026-12-16T12:18:06.355613+00:00",
   "processed_ids": [
-    "github:hacbs-release-tests/collectors-no-cve-8224306d",
-    "github:AdityaBhatt3010/React2Shell-CVE-2025-55182",
-    "github:Za1kafps/cve-global",
-    "github:diedromeo/CVE-Labs-2025-2026",
-    "github:ricktor0/CVE-Labs",
-    "github:0xdenis77/CVE-2026-56291.yaml",
-    "github:0xdenis77/CVE-2026-56291",
-    "github:LL-V/wp-cve-disclosures",
     "github:cc-crack/cve-reports",
     "github:singetu0096/CVE-2025-46731",
     "github:Chinesespeople/CVE-2026-52614",
@@ -5002,7 +4994,15 @@
     "github:s3cmind/cve-tracker",
     "github:matesz44/CVE-2023-20938",
     "github:sergiofra98/java-cve-demo",
-    "github:dhondta/cve-poc-scripts"
+    "github:dhondta/cve-poc-scripts",
+    "github:tangxiaofeng7/CVE-2026-142748-NemesIIS",
+    "github:liwnght/kult-cvetov",
+    "github:itdinges/CVEWatcher",
+    "github:dinosn/CVE-2026-127507",
+    "github:santoscaio/cve",
+    "github:Quaerendir/cve-2026-127507-oracle24shell-audit",
+    "github:yarencheng/cve-devops-playground",
+    "github:P1temax/Spearhook"
   ],
   "source_id": "github_trending",
   "stats": {
