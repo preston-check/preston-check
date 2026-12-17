@@ -1,7 +1,7 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-17T09:38:28.814025+00:00",
-  "last_successful_fetch": "2026-12-17T09:38:28.814474+00:00",
+  "last_run": "2026-12-17T16:28:34.872379+00:00",
+  "last_successful_fetch": "2026-12-17T16:28:34.872709+00:00",
   "processed_ids": [
     "GHSA-pp85-5j63-xpq3",
     "GHSA-rxpr-wq63-jr7p",
