@@ -1,11 +1,8 @@
 {
-  "consecutive_failures": 1,
-  "last_error": "https://api.github.com/advisories?[query removed]: HTTP Error 403: rate limit exceeded",
-  "last_error_at": "2026-12-17T02:16:59.241882+00:00",
-  "last_run": "2026-12-17T02:16:59.241882+00:00",
-  "last_successful_fetch": "2026-12-16T21:40:06.202657+00:00",
+  "consecutive_failures": 0,
+  "last_run": "2026-12-17T09:38:28.814025+00:00",
+  "last_successful_fetch": "2026-12-17T09:38:28.814474+00:00",
   "processed_ids": [
-    "GHSA-pgcq-8grm-5rx9",
     "GHSA-pp85-5j63-xpq3",
     "GHSA-rxpr-wq63-jr7p",
     "GHSA-4w5w-4fhm-q483",
@@ -5004,12 +5001,12 @@
     "GHSA-v267-gpq6-pvhv",
     "GHSA-984c-w4rc-mv87",
     "GHSA-jrxx-w2m8-5hf5",
-    "GHSA-p4f5-76q4-ffq7"
+    "GHSA-p4f5-76q4-ffq7",
+    "GHSA-qc22-rmgc-vg94"
   ],
   "source_id": "ghsa",
   "stats": {
     "total_fetched": 0,
     "total_relevant": 0
-  },
-  "status": "error"
+  }
 }
