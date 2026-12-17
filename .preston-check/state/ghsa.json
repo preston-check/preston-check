@@ -1,6 +1,8 @@
 {
-  "consecutive_failures": 0,
-  "last_run": "2026-12-16T21:40:06.202099+00:00",
+  "consecutive_failures": 1,
+  "last_error": "https://api.github.com/advisories?[query removed]: HTTP Error 403: rate limit exceeded",
+  "last_error_at": "2026-12-17T02:16:59.241882+00:00",
+  "last_run": "2026-12-17T02:16:59.241882+00:00",
   "last_successful_fetch": "2026-12-16T21:40:06.202657+00:00",
   "processed_ids": [
     "GHSA-pgcq-8grm-5rx9",
@@ -5008,5 +5010,6 @@
   "stats": {
     "total_fetched": 0,
     "total_relevant": 0
-  }
+  },
+  "status": "error"
 }
