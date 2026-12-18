@@ -1,9 +1,8 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-17T21:08:30.703836+00:00",
-  "last_successful_fetch": "2026-12-17T21:08:30.704269+00:00",
+  "last_run": "2026-12-18T01:26:21.000367+00:00",
+  "last_successful_fetch": "2026-12-18T01:26:21.000881+00:00",
   "processed_ids": [
-    "GHSA-6xw4-2g22-26h8",
     "GHSA-h8vq-8gpg-mhcg",
     "GHSA-8x9c-rmqh-456c",
     "GHSA-5v5v-ww74-355v",
@@ -5002,7 +5001,8 @@
     "GHSA-qc22-rmgc-vg94",
     "GHSA-v8x5-rchq-jr47",
     "GHSA-fr98-mjq9-7jmj",
-    "GHSA-rhpm-4qpj-gpx6"
+    "GHSA-rhpm-4qpj-gpx6",
+    "GHSA-w8m6-r35w-9xrq"
   ],
   "source_id": "ghsa",
   "stats": {
