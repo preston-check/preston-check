@@ -1,7 +1,7 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-19T16:57:37.983049+00:00",
-  "last_successful_fetch": "2026-12-19T16:57:37.983512+00:00",
+  "last_run": "2026-12-19T21:12:42.463277+00:00",
+  "last_successful_fetch": "2026-12-19T21:12:42.463700+00:00",
   "processed_ids": [
     "oss-security:2026/05/08/9",
     "oss-security:2026/05/08/8",
