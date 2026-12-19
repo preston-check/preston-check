@@ -1,13 +1,8 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-18T23:36:39.892792+00:00",
-  "last_successful_fetch": "2026-12-18T23:36:43.155175+00:00",
+  "last_run": "2026-12-19T04:57:55.001636+00:00",
+  "last_successful_fetch": "2026-12-19T04:57:58.442102+00:00",
   "processed_ids": [
-    "github:Rat5ak/Rat5ak-Nadsec-2026-CVE-CERTIFIED-HOOD-CLASSICS",
-    "github:tahaXafous/CVE_PoC_Finder",
-    "github:hacbs-release-tests/collectors-no-cve-902c7469",
-    "github:BardLaudian/CVE-2023-23752",
-    "github:whoistekendra/cve-list-",
     "github:oscerd/CVE-2026-48205",
     "github:PN-Tester/CVE-2022-35497",
     "github:tc4dy/CVE-2026-15409-PoC-Exploit",
@@ -5002,7 +4997,12 @@
     "github:googlesky/CVE-2026-155908",
     "github:Byungju/cve-research-lab",
     "github:valystrum/Valystrum-CVE-2026-105519-Hunt",
-    "github:suominen/CVE-2026-111497"
+    "github:suominen/CVE-2026-111497",
+    "github:hyeondata/packages-cve-scanner",
+    "github:hyeondata/rust-cve-scanner",
+    "github:NAHTMP/cve-intelligence-agent",
+    "github:wdavalos/cve-intelligence-mcp",
+    "github:SecurityTwoPointO/BGL-CVE"
   ],
   "source_id": "github_trending",
   "stats": {
