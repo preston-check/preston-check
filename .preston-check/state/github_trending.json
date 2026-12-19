@@ -1,14 +1,8 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-19T19:45:42.906587+00:00",
-  "last_successful_fetch": "2026-12-19T19:45:46.796407+00:00",
+  "last_run": "2026-12-19T22:57:37.739708+00:00",
+  "last_successful_fetch": "2026-12-19T22:57:40.825300+00:00",
   "processed_ids": [
-    "github:aureliate/cvekou",
-    "github:vinodhossa/cveqjc",
-    "github:4minx/CVE-2026-63030",
-    "github:d224407/CVE-2026-43499",
-    "github:Hritikkk9/cve",
-    "github:ridansuper08-hash/cveshtari",
     "github:Arturo0x90/CVE-2026-51385",
     "github:coolnn/CVE-2021-41773-Analysis-And-Fix",
     "github:mverschu/CVE-2026-63030",
@@ -5002,7 +4996,13 @@
     "github:im0xfay/CVE-2026-7275",
     "github:im0xfay/CVE-2026-18322",
     "github:im0xfay/CVE-2026-136988",
-    "github:im0xfay/CVE-2026-123007"
+    "github:im0xfay/CVE-2026-123007",
+    "github:Zainappc/powerbi-cve-analysis",
+    "github:miguelgonpam/CVE-2026-155970",
+    "github:Aws-Abdullah/cve-triage",
+    "github:ahmedfhakim/cve-exploitation-analysis",
+    "github:olise-j/CVE-2026-143945-poc",
+    "github:CainSoulless/CVENews"
   ],
   "source_id": "github_trending",
   "stats": {
