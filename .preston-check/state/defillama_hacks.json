@@ -1,7 +1,7 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-18T21:56:24.002412+00:00",
-  "last_successful_fetch": "2026-12-18T21:56:24.002901+00:00",
+  "last_run": "2026-12-19T05:06:16.888604+00:00",
+  "last_successful_fetch": "2026-12-19T05:06:16.889453+00:00",
   "processed_ids": [
     "defillama:Mt. Gox:1308441600",
     "defillama:Bitcoinica:1330560000",
@@ -1331,7 +1331,8 @@
     "defillama:Telos EVM:1797465600",
     "defillama:7889",
     "defillama:Auric Network:1797552000",
-    "defillama:stBNB:1797552000"
+    "defillama:stBNB:1797552000",
+    "defillama:BFZ:1797465600"
   ],
   "source_id": "defillama_hacks",
   "stats": {
