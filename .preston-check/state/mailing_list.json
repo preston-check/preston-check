@@ -1,7 +1,7 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-22T15:50:10.099896+00:00",
-  "last_successful_fetch": "2026-12-22T15:50:10.100539+00:00",
+  "last_run": "2026-12-22T21:25:40.530079+00:00",
+  "last_successful_fetch": "2026-12-22T21:25:40.530747+00:00",
   "processed_ids": [
     "oss-security:2026/05/08/9",
     "oss-security:2026/05/08/8",
@@ -3106,7 +3106,22 @@
     "oss-security:2026/12/22/4",
     "oss-security:2026/12/22/3",
     "oss-security:2026/12/22/2",
-    "oss-security:2026/12/22/1"
+    "oss-security:2026/12/22/1",
+    "oss-security:2026/12/22/32",
+    "oss-security:2026/12/22/31",
+    "oss-security:2026/12/22/30",
+    "oss-security:2026/12/22/29",
+    "oss-security:2026/12/22/28",
+    "oss-security:2026/12/22/27",
+    "oss-security:2026/12/22/26",
+    "oss-security:2026/12/22/25",
+    "oss-security:2026/12/22/24",
+    "oss-security:2026/12/22/23",
+    "oss-security:2026/12/22/22",
+    "oss-security:2026/12/22/21",
+    "oss-security:2026/12/22/20",
+    "oss-security:2026/12/22/19",
+    "oss-security:2026/12/22/18"
   ],
   "source_id": "mailing_list",
   "stats": {
