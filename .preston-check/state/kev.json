@@ -1,7 +1,7 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-22T18:16:01.093132+00:00",
-  "last_successful_fetch": "2026-12-22T18:16:01.093319+00:00",
+  "last_run": "2026-12-22T23:25:19.982076+00:00",
+  "last_successful_fetch": "2026-12-22T23:25:19.982486+00:00",
   "processed_ids": [
     "CVE-2026-6973",
     "CVE-2026-0300",
@@ -1866,11 +1866,13 @@
     "CVE-2026-146857",
     "CVE-2026-155117",
     "CVE-2026-155111",
-    "CVE-2026-155112"
+    "CVE-2026-155112",
+    "CVE-2026-138442",
+    "CVE-2026-145459"
   ],
   "source_id": "kev",
   "stats": {
-    "total_fetched": 3671628,
-    "total_relevant": 1864
+    "total_fetched": 3673491,
+    "total_relevant": 1866
   }
 }
