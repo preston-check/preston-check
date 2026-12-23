@@ -1,15 +1,8 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-23T00:23:37.104172+00:00",
-  "last_successful_fetch": "2026-12-23T00:23:41.065390+00:00",
+  "last_run": "2026-12-23T07:08:23.819303+00:00",
+  "last_successful_fetch": "2026-12-23T07:08:28.202799+00:00",
   "processed_ids": [
-    "github:YumeSecurity/CVE-2018-3214",
-    "github:Squamity/CVE-2026-8181-PoC",
-    "github:MinhHK68/CVE-2026-13156",
-    "github:Unoong/CVE_BOT",
-    "github:axion-dev-enterprise/cve-intel-estadopara",
-    "github:MSNightmare/LegacyHive",
-    "github:open-inc/cve-scanner",
     "github:oscerd/CVE-2026-49099",
     "github:SUSE/suse-add-cves",
     "github:johnhsb/dirty-frag-cve-2026-mitigation",
@@ -5002,7 +4995,14 @@
     "github:Ishanoshada/Vulnerability-Research",
     "github:rocrisp/olmv1-cve-support-knowledgebase",
     "github:datasets/software-vulnerabilities-cve",
-    "github:luuvasara/unraid-cve-lens"
+    "github:luuvasara/unraid-cve-lens",
+    "github:fitfuuxdev/cvety-zdes-krsk",
+    "github:pouyadarabi/CVE-2026-142383",
+    "github:Tholep/cve-watch-daily",
+    "github:dogasantos/nuclei-cve-index",
+    "github:clbsoldev/cve-evidence",
+    "github:owencherry/CVE-2026-142748-Defender",
+    "github:fitfuuxdev/cvetograd-krsk"
   ],
   "source_id": "github_trending",
   "stats": {
