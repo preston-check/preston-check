@@ -1,14 +1,8 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-24T10:08:13.099241+00:00",
-  "last_successful_fetch": "2026-12-24T10:08:16.386768+00:00",
+  "last_run": "2026-12-24T17:40:02.501980+00:00",
+  "last_successful_fetch": "2026-12-24T17:40:05.537712+00:00",
   "processed_ids": [
-    "github:jrld7/GIT-CVE_Analyzer",
-    "github:vasumathiIBM/CVE-remediator",
-    "github:hacbs-release-tests/collectors-no-cve-33ee2e9b",
-    "github:rpancham/vllm-cve-tracker",
-    "github:anurag-rvnkr1/CVE-Lookup-Platform",
-    "github:oscerd/CVE-2026-55993",
     "github:123456170/VulnCopilot-AI-Powered-Vulnerability-Remediation-SBOM-CVE-Match-RAG-Patch-Auto-PR",
     "github:rock4andruw/rhel-cve-tool",
     "github:Preacher98/Report-XZ-Utils-CVE-2024-3094",
@@ -5002,7 +4996,13 @@
     "github:vincentmungai/cve-sentinel-agent",
     "github:shaneisraeln/CVE-and-ATT-CK",
     "github:Christbowel/CVE-2026-82104-POC",
-    "github:Tusshar08/CVE-Search"
+    "github:Tusshar08/CVE-Search",
+    "github:Christbowel/CVE-2026-155101-POC",
+    "github:Stickman230/CVE_Watcher",
+    "github:MhdAsfan/cve-hall-of-fame",
+    "github:TanjimTuhin/cvepic",
+    "github:D0R07HY/Dorothy-CVE-Hunt",
+    "github:googlesky/CVE-2026-159417"
   ],
   "source_id": "github_trending",
   "stats": {
