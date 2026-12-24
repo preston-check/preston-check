@@ -1,13 +1,8 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-24T17:40:02.501980+00:00",
-  "last_successful_fetch": "2026-12-24T17:40:05.537712+00:00",
+  "last_run": "2026-12-24T22:45:57.007280+00:00",
+  "last_successful_fetch": "2026-12-24T22:46:00.540530+00:00",
   "processed_ids": [
-    "github:123456170/VulnCopilot-AI-Powered-Vulnerability-Remediation-SBOM-CVE-Match-RAG-Patch-Auto-PR",
-    "github:rock4andruw/rhel-cve-tool",
-    "github:Preacher98/Report-XZ-Utils-CVE-2024-3094",
-    "github:Truyn/cvetochny-gorod-theme",
-    "github:hacbs-release-tests/collectors-no-cve-4c7c38ea",
     "github:Kha-Beleh/PoC-CVE-2025-69420",
     "github:yeahhbean/CVE-2026-45729",
     "github:hacbs-release-tests/collectors-no-cve-800912d2",
@@ -5002,7 +4997,12 @@
     "github:MhdAsfan/cve-hall-of-fame",
     "github:TanjimTuhin/cvepic",
     "github:D0R07HY/Dorothy-CVE-Hunt",
-    "github:googlesky/CVE-2026-159417"
+    "github:googlesky/CVE-2026-159417",
+    "github:Amir1453/sh-03l-cve-2026-25262",
+    "github:lohiya-saurabh/cve-triage",
+    "github:yam0822/ai-cve-lab-public",
+    "github:AwesomeHyper/CVE-2026-97935",
+    "github:lucacapacci/euvd_cve_id"
   ],
   "source_id": "github_trending",
   "stats": {
