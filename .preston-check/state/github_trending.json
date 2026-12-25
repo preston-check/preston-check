@@ -1,15 +1,8 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-25T03:00:09.364196+00:00",
-  "last_successful_fetch": "2026-12-25T03:00:13.424013+00:00",
+  "last_run": "2026-12-25T10:17:32.029554+00:00",
+  "last_successful_fetch": "2026-12-25T10:17:35.409203+00:00",
   "processed_ids": [
-    "github:hacbs-release-tests/collectors-no-cve-39a6f48d",
-    "github:gagaltotal/CVE-2026-63030-CVE-2026-60137-wp2shell-poc",
-    "github:geekvoice408/cve-dashboard",
-    "github:stoic-crawler/CVE-2025-64512",
-    "github:johnnygreeme/CVE-2023-21817",
-    "github:DanielKevinn/CVE-2021-4376",
-    "github:Frankfurt-AI-Safety/llm-cve-dynamics",
     "github:zlatatikhomirova/cve-patch-annotator",
     "github:hacbs-release-tests/collectors-no-cve-9dd282e0",
     "github:dhpup/akp-platform-cve",
@@ -5002,7 +4995,14 @@
     "github:Jafaral/cve",
     "github:massyn/nvd-cve-web",
     "github:cipheryx/CVE-2026-72585-PoC",
-    "github:googlesky/CVE-2026-159580"
+    "github:googlesky/CVE-2026-159580",
+    "github:NanalyCollins/cve-2026-143466-sukisu-nova",
+    "github:adeptum-labs/cve-emergency-monitor",
+    "github:stevenyu113228/cve-2026-114015-unifi-mitm",
+    "github:dang061222/vku-cve-security",
+    "github:xiki45/airdrop-ios-cve-2026-114015",
+    "github:ogatomo21/CVE-2026-101107",
+    "github:johnathanhuutri/CVEReport"
   ],
   "source_id": "github_trending",
   "stats": {
