@@ -1,12 +1,8 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-24T22:45:57.007280+00:00",
-  "last_successful_fetch": "2026-12-24T22:46:00.540530+00:00",
+  "last_run": "2026-12-25T03:00:09.364196+00:00",
+  "last_successful_fetch": "2026-12-25T03:00:13.424013+00:00",
   "processed_ids": [
-    "github:Kha-Beleh/PoC-CVE-2025-69420",
-    "github:yeahhbean/CVE-2026-45729",
-    "github:hacbs-release-tests/collectors-no-cve-800912d2",
-    "github:ozcanpng/CVE-2024-9264",
     "github:hacbs-release-tests/collectors-no-cve-39a6f48d",
     "github:gagaltotal/CVE-2026-63030-CVE-2026-60137-wp2shell-poc",
     "github:geekvoice408/cve-dashboard",
@@ -5002,7 +4998,11 @@
     "github:lohiya-saurabh/cve-triage",
     "github:yam0822/ai-cve-lab-public",
     "github:AwesomeHyper/CVE-2026-97935",
-    "github:lucacapacci/euvd_cve_id"
+    "github:lucacapacci/euvd_cve_id",
+    "github:Jafaral/cve",
+    "github:massyn/nvd-cve-web",
+    "github:cipheryx/CVE-2026-72585-PoC",
+    "github:googlesky/CVE-2026-159580"
   ],
   "source_id": "github_trending",
   "stats": {
