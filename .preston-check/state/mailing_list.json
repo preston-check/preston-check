@@ -1,7 +1,7 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-26T18:49:37.170906+00:00",
-  "last_successful_fetch": "2026-12-26T18:49:37.171506+00:00",
+  "last_run": "2026-12-26T23:38:08.462079+00:00",
+  "last_successful_fetch": "2026-12-26T23:38:08.462569+00:00",
   "processed_ids": [
     "oss-security:2026/05/08/9",
     "oss-security:2026/05/08/8",
@@ -3180,7 +3180,11 @@
     "oss-security:2026/12/26/4",
     "oss-security:2026/12/26/3",
     "oss-security:2026/12/26/2",
-    "oss-security:2026/12/26/1"
+    "oss-security:2026/12/26/1",
+    "oss-security:2026/12/26/16",
+    "oss-security:2026/12/26/15",
+    "oss-security:2026/12/26/14",
+    "oss-security:2026/12/26/13"
   ],
   "source_id": "mailing_list",
   "stats": {
