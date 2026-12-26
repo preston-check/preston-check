@@ -1,15 +1,8 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-25T22:45:49.304042+00:00",
-  "last_successful_fetch": "2026-12-25T22:45:52.926620+00:00",
+  "last_run": "2026-12-26T02:55:05.767979+00:00",
+  "last_successful_fetch": "2026-12-26T02:55:10.011994+00:00",
   "processed_ids": [
-    "github:4minx/CVE-2026-14266",
-    "github:soralis0912/CVE-2026-43499-aristotle-apk",
-    "github:sumanshusohal/OHCAM-CVE-to-ATTACK",
-    "github:sachinlalms/sach-cve-checker",
-    "github:nahamsec/wp-cve-intel",
-    "github:m-misiura/cves",
-    "github:corelight/CVE-2022-26937",
     "github:lfparizzi/CVE-TIP-120-Sensitive-information-disclosure",
     "github:jeonghyeonbag98-boop/cvent-dashboard-apps-script",
     "github:uroszeradjanin/cvecaramagic",
@@ -5002,7 +4995,14 @@
     "github:twinforces/cve-terminator",
     "github:YasserCherfaoui/cve-pentesting-labs",
     "github:whoistekendra/cve-list-",
-    "github:cygorithmIT/CVE-DASHBOARD"
+    "github:cygorithmIT/CVE-DASHBOARD",
+    "github:Keller-EC/CVE-2026-142748",
+    "github:Exploit-Garbage/0day-Rubbish",
+    "github:joomo-enterprises/anacron-cve-2026-159651",
+    "github:joomo-enterprises/ios-cve-2026-145459",
+    "github:joomo-enterprises/docker-engine-cve-2026-92543",
+    "github:yokkesan/cve-hunt-kit",
+    "github:estebanzarate/CVE-2026-63077-JetBrains-TeamCity-Unauthenticated-RCE-PoC"
   ],
   "source_id": "github_trending",
   "stats": {
