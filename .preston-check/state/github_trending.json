@@ -1,15 +1,8 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-26T02:55:05.767979+00:00",
-  "last_successful_fetch": "2026-12-26T02:55:10.011994+00:00",
+  "last_run": "2026-12-26T09:45:03.901949+00:00",
+  "last_successful_fetch": "2026-12-26T09:45:07.223681+00:00",
   "processed_ids": [
-    "github:lfparizzi/CVE-TIP-120-Sensitive-information-disclosure",
-    "github:jeonghyeonbag98-boop/cvent-dashboard-apps-script",
-    "github:uroszeradjanin/cvecaramagic",
-    "github:hacbs-release-tests/collectors-no-cve-01d17473",
-    "github:hacbs-release-tests/collectors-no-cve-61cd1f0f",
-    "github:0xBlackash/CVE-2026-64600",
-    "github:s-p4rk/CVE-2018-6574",
     "github:hacbs-release-tests/collectors-no-cve-1bd9b9c7",
     "github:FernandoCassioDev/CVE-2015-1328",
     "github:abdirahmancadiir7-cmyk/CVE-Vulnerability-Scanner",
@@ -5002,7 +4995,14 @@
     "github:joomo-enterprises/ios-cve-2026-145459",
     "github:joomo-enterprises/docker-engine-cve-2026-92543",
     "github:yokkesan/cve-hunt-kit",
-    "github:estebanzarate/CVE-2026-63077-JetBrains-TeamCity-Unauthenticated-RCE-PoC"
+    "github:estebanzarate/CVE-2026-63077-JetBrains-TeamCity-Unauthenticated-RCE-PoC",
+    "github:karup/cveque",
+    "github:karup/cveque-lib",
+    "github:YstronTek/fk-linux-cve",
+    "github:insanityatitsfinest/CveHunter",
+    "github:andrewkumbula/cvetopt",
+    "github:Overflow91/cvewatch",
+    "github:rafa-fmartin/cve-report"
   ],
   "source_id": "github_trending",
   "stats": {
