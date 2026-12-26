@@ -1,7 +1,7 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-25T22:50:43.561067+00:00",
-  "last_successful_fetch": "2026-12-25T22:50:43.561902+00:00",
+  "last_run": "2026-12-26T05:49:44.915274+00:00",
+  "last_successful_fetch": "2026-12-26T05:49:44.915872+00:00",
   "processed_ids": [
     "defillama:Mt. Gox:1308441600",
     "defillama:Bitcoinica:1330560000",
@@ -1356,7 +1356,8 @@
     "defillama:Onyx:1798070400",
     "defillama:chain#gnoland",
     "defillama:Sifi:1798156800",
-    "defillama:7790"
+    "defillama:7790",
+    "defillama:8544"
   ],
   "source_id": "defillama_hacks",
   "stats": {
