@@ -1,7 +1,7 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-25T21:02:51.501668+00:00",
-  "last_successful_fetch": "2026-12-25T21:02:51.501949+00:00",
+  "last_run": "2026-12-26T01:08:16.920016+00:00",
+  "last_successful_fetch": "2026-12-26T01:08:16.920293+00:00",
   "processed_ids": [
     "CVE-2026-6973",
     "CVE-2026-0300",
@@ -1876,7 +1876,7 @@
   ],
   "source_id": "kev",
   "stats": {
-    "total_fetched": 3695883,
+    "total_fetched": 3697750,
     "total_relevant": 1870
   }
 }
