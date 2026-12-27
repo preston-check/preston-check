@@ -1,17 +1,8 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-27T07:04:06.344491+00:00",
-  "last_successful_fetch": "2026-12-27T07:04:10.404109+00:00",
+  "last_run": "2026-12-27T14:27:48.183373+00:00",
+  "last_successful_fetch": "2026-12-27T14:27:51.113605+00:00",
   "processed_ids": [
-    "github:hacbs-release-tests/collectors-no-cve-7f114f88",
-    "github:opensource-arrozconpollo191/CVE-2026-41089-Netlogon-RCE",
-    "github:hacbs-release-tests/collectors-no-cve-d41b288c",
-    "github:boobalover7/YellowKey-Bitlocker-CVE-2026-45585",
-    "github:mariakrusty/cvetbar-site",
-    "github:electricsheep08/CVE-2025-27520",
-    "github:oscerd/CVE-2026-49042",
-    "github:sbimoxa/cve-2021-43798-lab",
-    "github:s-vx/CVE-2025-63408",
     "github:borland6/IHS_HIGH_CVE",
     "github:hacbs-release-tests/collectors-no-cve-29991486",
     "github:hacbs-release-tests/collectors-no-cve-a73fe1e6",
@@ -5002,7 +4993,16 @@
     "github:tiwarijonathan03/winrar-business-7-11",
     "github:ribeirosiddharth/eclipse-php-2024-12",
     "github:ffexy/cve-2026-53488",
-    "github:mkashifsec/CVE"
+    "github:mkashifsec/CVE",
+    "github:n3th4ck3rx/cvequery",
+    "github:btstevens1984az/CVE-Radar",
+    "github:u3211426934-ui/iqoo16-cve-2026-143204",
+    "github:89159147801-star/cvetnik",
+    "github:id-er2/cve",
+    "github:TheAslanDev/CVE-2026-39987-marimo-Pre-Auth-RCE",
+    "github:Rahil-butani/cve-skill-forge",
+    "github:natanseng/CVEs-estatisticas",
+    "github:khoaanh10/cve-kev-security-radar"
   ],
   "source_id": "github_trending",
   "stats": {
