@@ -1,7 +1,7 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-26T21:47:06.442783+00:00",
-  "last_successful_fetch": "2026-12-26T21:47:06.443338+00:00",
+  "last_run": "2026-12-27T05:40:34.465425+00:00",
+  "last_successful_fetch": "2026-12-27T05:40:34.466067+00:00",
   "processed_ids": [
     "defillama:Mt. Gox:1308441600",
     "defillama:Bitcoinica:1330560000",
@@ -1358,7 +1358,9 @@
     "defillama:Sifi:1798156800",
     "defillama:7790",
     "defillama:8544",
-    "defillama:9755"
+    "defillama:9755",
+    "defillama:Launchnodes (Lido):1798156800",
+    "defillama:BOSS Token:1798243200"
   ],
   "source_id": "defillama_hacks",
   "stats": {
