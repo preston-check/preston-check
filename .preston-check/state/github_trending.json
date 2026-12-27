@@ -1,13 +1,8 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-27T19:38:50.000196+00:00",
-  "last_successful_fetch": "2026-12-27T19:38:53.693667+00:00",
+  "last_run": "2026-12-27T23:43:48.173427+00:00",
+  "last_successful_fetch": "2026-12-27T23:43:51.901296+00:00",
   "processed_ids": [
-    "github:0xgh057r3c0n/CVE-2026-9198",
-    "github:dmcdtc/openvz-cve-patch-2026",
-    "github:Martin-Jin/CVEditor",
-    "github:lanepriest/cveejv",
-    "github:fangtang7/CVE",
     "github:letsr00t/CVE-2026-43494-PinTheft-PoC",
     "github:bobroberts2639/Pangolin-Nostromo-CVE-datamap-pwa-4",
     "github:4minx/CVE-2026-50522",
@@ -5002,7 +4997,12 @@
     "github:dillsh/cve-core",
     "github:riddhinsanghvi/CVE_Patch_Finder",
     "github:laddp/redhat-cve-summarizer",
-    "github:DilaraIleri/jquery-xss-cve-2020-11022"
+    "github:DilaraIleri/jquery-xss-cve-2020-11022",
+    "github:Christbowel/GHSA-ppcf-545x-q33p-POC",
+    "github:superslop/CVE-2026-160591",
+    "github:Scorpion3de/CVE-Check",
+    "github:edoardottt/missing-cve-nuclei-templates",
+    "github:J4ck3LSyN-Gen2/CVESniff"
   ],
   "source_id": "github_trending",
   "stats": {
