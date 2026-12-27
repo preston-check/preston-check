@@ -1,12 +1,8 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-27T00:36:42.156097+00:00",
-  "last_successful_fetch": "2026-12-27T00:36:45.316184+00:00",
+  "last_run": "2026-12-27T07:04:06.344491+00:00",
+  "last_successful_fetch": "2026-12-27T07:04:10.404109+00:00",
   "processed_ids": [
-    "github:ebrasha/abdal-cve-2026-63030",
-    "github:ebrasha/abdal-cve-2026-60137",
-    "github:NurSima1471/cve-analyzer-assistant",
-    "github:hacbs-release-tests/collectors-no-cve-505ce8a6",
     "github:hacbs-release-tests/collectors-no-cve-7f114f88",
     "github:opensource-arrozconpollo191/CVE-2026-41089-Netlogon-RCE",
     "github:hacbs-release-tests/collectors-no-cve-d41b288c",
@@ -5002,7 +4998,11 @@
     "github:matos-ai/sourcing-cve",
     "github:crestanij/cve-link",
     "github:api-evangelist/cvent-hospitality-cloud",
-    "github:BasGame1/aosp-cve"
+    "github:BasGame1/aosp-cve",
+    "github:tiwarijonathan03/winrar-business-7-11",
+    "github:ribeirosiddharth/eclipse-php-2024-12",
+    "github:ffexy/cve-2026-53488",
+    "github:mkashifsec/CVE"
   ],
   "source_id": "github_trending",
   "stats": {
