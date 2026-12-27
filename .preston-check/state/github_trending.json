@@ -1,15 +1,8 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-27T14:27:48.183373+00:00",
-  "last_successful_fetch": "2026-12-27T14:27:51.113605+00:00",
+  "last_run": "2026-12-27T19:38:50.000196+00:00",
+  "last_successful_fetch": "2026-12-27T19:38:53.693667+00:00",
   "processed_ids": [
-    "github:borland6/IHS_HIGH_CVE",
-    "github:hacbs-release-tests/collectors-no-cve-29991486",
-    "github:hacbs-release-tests/collectors-no-cve-a73fe1e6",
-    "github:hacbs-release-tests/collectors-no-cve-f84265d9",
-    "github:ardakrg/CVE-2026-51592",
-    "github:DavidTen1/CveDatasetFisher",
-    "github:shkz-x/CVE-Disclosures",
     "github:0xgh057r3c0n/CVE-2026-9198",
     "github:dmcdtc/openvz-cve-patch-2026",
     "github:Martin-Jin/CVEditor",
@@ -5002,7 +4995,14 @@
     "github:TheAslanDev/CVE-2026-39987-marimo-Pre-Auth-RCE",
     "github:Rahil-butani/cve-skill-forge",
     "github:natanseng/CVEs-estatisticas",
-    "github:khoaanh10/cve-kev-security-radar"
+    "github:khoaanh10/cve-kev-security-radar",
+    "github:superslop/CVE-2026-160584",
+    "github:superslop/CVE-2026-160569",
+    "github:Fadiminuru05/apache-cve-2021-41773-lab",
+    "github:dillsh/cve-core",
+    "github:riddhinsanghvi/CVE_Patch_Finder",
+    "github:laddp/redhat-cve-summarizer",
+    "github:DilaraIleri/jquery-xss-cve-2020-11022"
   ],
   "source_id": "github_trending",
   "stats": {
