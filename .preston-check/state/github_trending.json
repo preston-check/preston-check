@@ -1,14 +1,8 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-26T20:47:49.900814+00:00",
-  "last_successful_fetch": "2026-12-26T20:47:54.030580+00:00",
+  "last_run": "2026-12-27T00:36:42.156097+00:00",
+  "last_successful_fetch": "2026-12-27T00:36:45.316184+00:00",
   "processed_ids": [
-    "github:NursultanKoshoev11/CVESearch",
-    "github:ange-primiterra/CVE-2026-47761",
-    "github:vulnerability-lookup/cve-attack-mapping-paper",
-    "github:avidzcheetah/CVE-Triage-Patch-agent",
-    "github:razureink/cve-2021-44228-log4shell_rce_reproduction",
-    "github:shinthink/CVE-2026-63030",
     "github:ebrasha/abdal-cve-2026-63030",
     "github:ebrasha/abdal-cve-2026-60137",
     "github:NurSima1471/cve-analyzer-assistant",
@@ -5002,7 +4996,13 @@
     "github:rgai-cvelist/RG-CVE-REPORT-GW",
     "github:jni2000/cve-bin-tool-tester",
     "github:Kelnor/CVE-2021-4034_Verification",
-    "github:n4sm/CVEs"
+    "github:n4sm/CVEs",
+    "github:Keller-EC/NemesIIS",
+    "github:hacbs-release-tests/collectors-no-cve-0241d005",
+    "github:matos-ai/sourcing-cve",
+    "github:crestanij/cve-link",
+    "github:api-evangelist/cvent-hospitality-cloud",
+    "github:BasGame1/aosp-cve"
   ],
   "source_id": "github_trending",
   "stats": {
