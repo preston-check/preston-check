@@ -1,7 +1,7 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-27T13:10:03.338728+00:00",
-  "last_successful_fetch": "2026-12-27T13:10:03.339120+00:00",
+  "last_run": "2026-12-27T22:13:41.263477+00:00",
+  "last_successful_fetch": "2026-12-27T22:13:41.264011+00:00",
   "processed_ids": [
     "CVE-2026-119456",
     "CVE-2026-119464",
