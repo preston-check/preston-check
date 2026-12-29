@@ -1,11 +1,8 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-29T17:09:16.537432+00:00",
-  "last_successful_fetch": "2026-12-29T17:09:19.867447+00:00",
+  "last_run": "2026-12-29T23:27:56.922815+00:00",
+  "last_successful_fetch": "2026-12-29T23:28:00.275359+00:00",
   "processed_ids": [
-    "github:fusiondrive/CVE-2026-43499-S24U",
-    "github:CerberusMrXi/cPanel-WHM-CVE-2026-41940-auth-bypass-exploit",
-    "github:AskelaToN/ptbud-cve-index",
     "github:whoamicrash/sheetratexploit",
     "github:2twjwh4ynm-rgb/guula-cvecara",
     "github:gragot257/cveeim",
@@ -5002,7 +4999,10 @@
     "github:clare8151214/cve-2026-91115-lab",
     "github:CrashizVok/CVE-2026-154827",
     "github:FatBrother1/CVE-2026-97935-f171",
-    "github:Teycir/mcp-gateway-registry-cve"
+    "github:Teycir/mcp-gateway-registry-cve",
+    "github:roman-sv-sec/CVE-2026-154017",
+    "github:KanameRana0222/xperia-xzs-cve-2019-2215-temproot",
+    "github:googlesky/CVE-2026-161950"
   ],
   "source_id": "github_trending",
   "stats": {
