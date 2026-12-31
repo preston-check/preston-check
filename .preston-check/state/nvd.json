@@ -1,7 +1,7 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-31T14:30:40.465066+00:00",
-  "last_successful_fetch": "2026-12-31T14:30:40.465787+00:00",
+  "last_run": "2026-12-31T23:32:37.816074+00:00",
+  "last_successful_fetch": "2026-12-31T23:32:37.816955+00:00",
   "processed_ids": [
     "CVE-2026-156839",
     "CVE-2025-71487",
