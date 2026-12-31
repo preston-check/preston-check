@@ -1,15 +1,8 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2026-12-30T20:45:12.172832+00:00",
-  "last_successful_fetch": "2026-12-30T20:45:17.155512+00:00",
+  "last_run": "2026-12-31T01:39:27.526546+00:00",
+  "last_successful_fetch": "2026-12-31T01:39:30.864841+00:00",
   "processed_ids": [
-    "github:theopaid/CVE-2026-66731-Negative-Chunk-Size-Parsing-Causes-Memory-Corruption-leading-to-Server-Crash",
-    "github:hacbs-release-tests/collectors-no-cve-43fb273e",
-    "github:theopaid/CVE-2026-66730-Infinite-Loop-DoS-in-facil.io-MIME-Parser",
-    "github:theopaid/CVE-2026-66729-Out-of-Bounds-Read-in-facil.io-MIME-Parser-leads-to-Server-Crash",
-    "github:anonymous99-Rise/CVE",
-    "github:HieuPenguinnn/WordPress-CVE",
-    "github:doyeonyeah/devin-cve-remediation",
     "github:KawaiiHachimi/CVE-2026-43499-pgp110",
     "github:mac-123456789-lab/CVE-2026-39875-macOS-CUPS-LPE",
     "github:saadhassan77/CVE-2025-64512---pdfminer.six-Remote-Code-Execution-RCE-",
@@ -5002,7 +4995,14 @@
     "github:Nxploited/CVE-2026-154967",
     "github:Osman-adam/CS50-Cybersecurity-Final-Project-CVE-2026-23760-SmarterMail-Ransomware-Operations",
     "github:suominen/CVE-2026-107493",
-    "github:sudfiona/FBI-WAF"
+    "github:sudfiona/FBI-WAF",
+    "github:Ritesh-Root/cve-lite-vscode",
+    "github:Ahmadkashif/cvejudge",
+    "github:david-botelho-mariano/CVE-2026-132825",
+    "github:nicksctf-art/wazuh-cve-rules",
+    "github:mariedieng105-dotcom/cvExpress",
+    "github:superslop/CVE-2026-162003",
+    "github:piratemoo/389-Directory-Server-CVE-2026-115422-nday"
   ],
   "source_id": "github_trending",
   "stats": {
