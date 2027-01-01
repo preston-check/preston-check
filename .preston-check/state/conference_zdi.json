@@ -1,7 +1,7 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2027-01-01T06:48:06.653285+00:00",
-  "last_successful_fetch": "2027-01-01T06:48:06.653572+00:00",
+  "last_run": "2027-01-01T19:48:39.853938+00:00",
+  "last_successful_fetch": "2027-01-01T19:48:39.854272+00:00",
   "processed_ids": [
     "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-307/",
     "zdi:http://www.zerodayinitiative.com/advisories/ZDI-26-306/",
