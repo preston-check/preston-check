@@ -1,15 +1,8 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2027-01-01T06:38:21.884893+00:00",
-  "last_successful_fetch": "2027-01-01T06:38:24.728168+00:00",
+  "last_run": "2027-01-01T15:45:28.625921+00:00",
+  "last_successful_fetch": "2027-01-01T15:45:31.421574+00:00",
   "processed_ids": [
-    "github:ZeroXSHDW/NIST_NVD_CVE_2.0_Convertor_JSON_To_XSLX",
-    "github:hacbs-release-tests/collectors-no-cve-a3f72090",
-    "github:hacbs-release-tests/collectors-no-cve-289980a5",
-    "github:jim-lahey69/snow-cve-risk-framework",
-    "github:leosp1983/cve-redhat",
-    "github:gabrielmicro1/cve-harden",
-    "github:JionaDev/VisionOneCVE",
     "github:mpecheux/cvesteph",
     "github:thijor/cvep-literature",
     "github:ywh-jfellus/CVE-2026-65761",
@@ -5002,7 +4995,14 @@
     "github:cvesource/cvesource.github.io",
     "github:HarithBUGbounty/MevaceAI",
     "github:charithherath251/CVE-2026-145538",
-    "github:Sylith-Stack/yasa-oscp-repro"
+    "github:Sylith-Stack/yasa-oscp-repro",
+    "github:cipheryx/CVE-2026-71206-PoC",
+    "github:cipheryx/CVE-2026-71204-PoC",
+    "github:Nixiv512/Weekly-Major-CVE-Report",
+    "github:RaminNietzsche/CVE-Radar",
+    "github:ashrafzaryouh/CVE-2027-21409",
+    "github:hendraadwii/SigapCVE",
+    "github:jgamblin/2026CVEBlog"
   ],
   "source_id": "github_trending",
   "stats": {
