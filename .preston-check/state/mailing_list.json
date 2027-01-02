@@ -1,7 +1,7 @@
 {
   "consecutive_failures": 0,
-  "last_run": "2027-01-02T05:58:42.381362+00:00",
-  "last_successful_fetch": "2027-01-02T05:58:42.381790+00:00",
+  "last_run": "2027-01-02T13:32:51.999430+00:00",
+  "last_successful_fetch": "2027-01-02T13:32:51.999998+00:00",
   "processed_ids": [
     "oss-security:2026/05/08/9",
     "oss-security:2026/05/08/8",
@@ -3269,7 +3269,8 @@
     "oss-security:2027/01/01/5",
     "oss-security:2027/01/01/4",
     "oss-security:2027/01/01/3",
-    "oss-security:2027/01/02/1"
+    "oss-security:2027/01/02/1",
+    "oss-security:2027/01/02/2"
   ],
   "source_id": "mailing_list",
   "stats": {
